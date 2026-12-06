@@ -335,3 +335,9 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
   - `lost` also fires when boundary review rejected everything, so the fallback trigger label says `proposals_lost_in_alignment` for those.
   - The 15 s value comes from one source. Re-measure on 2 more streams.
 
+## C14. HIGH. DeepSeek credits exhausted; every LLM stage now runs on local Qwen4-35B-A3B. CHANGED 2026-12-06
+- `ai.provider: local`, `ai.model: qwen4-35b-a3b` via llama-swap (`http://127.0.0.1:8081/v1`). `ai.fallback_providers: []` so an empty DeepSeek balance never burns a failed call per request. Captions (`export.captions.model`) use the same local model; `caption_hinglish` routes any non-`deepseek-*` model to llama-swap with thinking off.
+- Strict JSON on local: llama.cpp grammar via `response_format: json_object`; thinking goes to `reasoning_content` and counts against `max_tokens`. `reasoning_effort` is DeepSeek-only and is not sent; an explicit effort turns `enable_thinking` on.
+- llama-server reports the GGUF path as `model`, so the caption model check accepts a `.gguf` path on the local route and records it in evidence.
+- Measured: cold load + 527-token JSON answer 25 s, ~86 tok/s decode; Roman Hindi of a short Devanagari line correct with thinking off.
+- **Unmeasured (OPEN):** editorial quality vs DeepSeek V4 Pro on real streams (discovery/boundary/final review), prefill time for a 180k-char Devanagari transcript section (timeout raised to 1200 s for this), Roman-Hindi accuracy at clip scale, and SEO title quality. Judge the first real run's proposals and holds before trusting unattended uploads.

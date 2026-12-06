@@ -1,4 +1,7 @@
-"""Exact Flash Roman-Hindi processing, preserving source word intervals.
+"""Roman-Hindi processing on one exact configured model, preserving source word intervals.
+
+Routes: a `deepseek-*` model goes to the DeepSeek API; any other model name is a
+llama-swap model on LOCAL_LLM_BASE_URL (default http://127.0.0.1:8081/v1).
 
 This is contextual romanization with flagged lexical correction proposals, NOT
 listening verification. Source token intervals remain estimates, not newly forced
@@ -22,11 +25,20 @@ def _digits(text):
     return re.findall(r"\d+", normalized)
 
 
+def _route(model: str):
+    if model.startswith("deepseek"):
+        key = os.getenv("DEEPSEEK_API_KEY")
+        if not key:
+            raise ValueError("Exact Flash captions require DEEPSEEK_API_KEY")
+        return "deepseek", os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1"), key
+    return "local", os.getenv("LOCAL_LLM_BASE_URL", "http://127.0.0.1:8081/v1"), os.getenv("LOCAL_LLM_API_KEY", "local")
+
+
 def romanize_words_flash(words: list[dict], *, context: str = "", timeout: int = 120,
-                         allow_documented_successor: bool = False):
-    key = os.getenv("DEEPSEEK_API_KEY")
-    if not key:
-        raise ValueError("Exact Flash captions require DEEPSEEK_API_KEY")
+                         allow_documented_successor: bool = False, model: str = MODEL):
+    provider, endpoint, key = _route(model)
+    if provider == "local":
+        timeout = max(timeout, 600)  # first call may load the model
     if not words:
         raise ValueError("No source words for Flash captions")
     source = [{"id": i, "source": str(w.get("word", w.get("text", ""))).strip()}
@@ -49,21 +61,27 @@ def romanize_words_flash(words: list[dict], *, context: str = "", timeout: int =
     )
     payload = {"context": context[:12000], "source_words": source}
     input_json = json.dumps(payload, ensure_ascii=False, sort_keys=True)
-    body = {"model": MODEL, "messages": [{"role": "system", "content": instructions},
+    body = {"model": model, "messages": [{"role": "system", "content": instructions},
             {"role": "user", "content": input_json}], "temperature": 0.1,
             "max_tokens": min(16000, max(2048, len(words) * 100)),
-            "thinking": {"type": "disabled"},
             "response_format": {"type": "json_object"}}
-    endpoint = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1").rstrip("/")
+    if provider == "deepseek":
+        body["thinking"] = {"type": "disabled"}
+    else:
+        body["chat_template_kwargs"] = {"enable_thinking": False}
+    endpoint = endpoint.rstrip("/")
     request = urllib.request.Request(endpoint + "/chat/completions",
         data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
     with urllib.request.urlopen(request, timeout=timeout) as response:
         raw = json.loads(response.read().decode("utf-8"))
     returned = raw.get("model")
-    successor = allow_documented_successor and returned == "deepseek-flash"
-    if returned != MODEL and not successor:
-        raise ValueError(f"Flash model mismatch: requested {MODEL}, returned {returned}")
+    successor = provider == "deepseek" and allow_documented_successor and returned == "deepseek-flash"
+    # llama-server reports the GGUF path, not the llama-swap name it was routed by.
+    local_match = provider == "local" and isinstance(returned, str) and (
+        returned == model or returned.lower().endswith(".gguf"))
+    if returned != model and not successor and not local_match:
+        raise ValueError(f"Flash model mismatch: requested {model}, returned {returned}")
     choice = raw["choices"][0]
     if choice.get("finish_reason") not in (None, "stop"):
         raise ValueError("Incomplete Flash caption response")
@@ -95,13 +113,13 @@ def romanize_words_flash(words: list[dict], *, context: str = "", timeout: int =
             uncertainties.append({**entry, "source": original["source"],
                                   "start": word["start"], "end": word["end"]})
     evidence = {"schema_version": 1, "prompt_version": PROMPT_VERSION,
-        "requested_model": MODEL, "returned_model": returned,
+        "requested_model": model, "returned_model": returned,
         "exact_original_version_satisfied": not successor,
         "documented_service_version": "DeepSeek-V4.1-Flash-1017" if successor else None,
         "model_resolution_note": ("Original V4 Flash retired; explicitly allowed documented V4.1 successor, NOT original V4"
                                   if successor else "Exact requested model ID returned"),
         "model_resolution_reference": "https://api-docs.deepseek.com/quick_start/pricing" if successor else None,
-        "provider": "deepseek", "created_at": datetime.now(timezone.utc).isoformat(),
+        "provider": provider, "created_at": datetime.now(timezone.utc).isoformat(),
         "input_sha256": hashlib.sha256(input_json.encode()).hexdigest(),
         "input": payload, "raw_content": content,
         "words": converted, "uncertainties": uncertainties,

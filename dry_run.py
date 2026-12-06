@@ -508,11 +508,11 @@ def _api_intercept_context(video_path: str):
             raise RuntimeError("Dry-run has no urllib fixture for this request")
         body = json.loads(request.data)
         payload = json.loads(body["messages"][-1]["content"])
-        if body.get("model") != "deepseek-v4-flash" or "source_words" not in payload:
+        if not body.get("model") or "source_words" not in payload:
             raise RuntimeError("Dry-run refuses unrecognized urllib network access")
         entries = [{"id": word["id"], "roman": word["source"], "uncertain": False, "reason": ""}
                    for word in payload["source_words"]]
-        return io.BytesIO(json.dumps({"model": "deepseek-v4-flash", "choices": [
+        return io.BytesIO(json.dumps({"model": body["model"], "choices": [
             {"finish_reason": "stop", "message": {"content": json.dumps({"words": entries})}}]}).encode())
 
     def _fake_generate_seo_text(self, prompt="", system_instruction=None, reasoning_effort=None):
@@ -1210,8 +1210,10 @@ def dry_run(url: str,
     validation["portrait_exports"] = portrait_exports
     validation["stadium_exports"] = stadium_exports
     sdk_calls = globals().get("_editorial_sdk_requests", [])
-    validation["editorial_high_requests"] = sum(r["reasoning_effort"] == "high" and
-        r["extra_body"] == {"thinking": {"type": "enabled"}} for r in sdk_calls)
+    validation["editorial_high_requests"] = sum(
+        (r["reasoning_effort"] == "high" and r["extra_body"] == {"thinking": {"type": "enabled"}})
+        or r["extra_body"] == {"chat_template_kwargs": {"enable_thinking": True}}  # local route
+        for r in sdk_calls)
     validation["boundary_review_requests"] = sum(r.get("stage") == "boundary_review" for r in sdk_calls)
     if not skip_export and not skip_highlight:  # editorial curation is the only selection path
         if cfg["export"].get("composition") == "portrait-caption-v1" and portrait_exports != len(result.exported):

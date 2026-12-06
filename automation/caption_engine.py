@@ -372,8 +372,8 @@ def prepare_clip_captions(
 
     if require_word_timing:
         if hinglish_model is not None:
-            if hinglish_model != "deepseek-v4-flash":
-                raise ValueError("Caption route requires exact deepseek-v4-flash")
+            if not isinstance(hinglish_model, str) or not hinglish_model.strip():
+                raise ValueError("Caption route requires an exact configured model name")
             from automation.caption_hinglish import romanize_words_flash
             from automation.speech_alignment import words_in_range
             words = words_in_range(transcript_segments, clip_start, clip_end)
@@ -381,7 +381,7 @@ def prepare_clip_captions(
                                 if float(s.get("end", 0)) > clip_start - 2
                                 and float(s.get("start", 0)) < clip_end + 2)
             converted, evidence = romanize_words_flash(words, context=context,
-                allow_documented_successor=allow_documented_successor)
+                allow_documented_successor=allow_documented_successor, model=hinglish_model)
             evidence.update({"clip_source_start": clip_start, "clip_source_end": clip_end})
             output_dir.mkdir(parents=True, exist_ok=True)
             (output_dir / "caption_processing.json").write_text(
