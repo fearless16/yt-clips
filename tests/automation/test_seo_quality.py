@@ -26,6 +26,7 @@ class TestGroqProvider:
     def test_groq_in_failover_chain(self):
         from utils.ai_client import AIClient
         ai = AIClient()
+        ai._fallbacks = list(AIClient.DEFAULT_FAILOVER)  # config may set [] (local-only)
         chain = ai._get_failover_chain("opencode")
         assert "groq" in chain
 

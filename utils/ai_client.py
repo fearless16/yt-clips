@@ -111,7 +111,13 @@ class AIClient:
                    "nvidia/llama-3.3-nemotron-super-49b-v1.5"],
         "groq": ["llama-3.3-70b-versatile", "meta-llama/llama-4-scout-17b-16e-instruct"],
         "deepseek": ["deepseek-v4-pro", "deepseek-chat", "deepseek-reasoner"],
+        # llama-swap on this machine (OpenAI-compatible); model ids = llama-swap names.
+        "local": ["qwen4-35b-a3b", "qwen3.8-27b", "gemma-4-31b-it"],
     }
+
+    # Default cloud failover order. `ai.fallback_providers` in config overrides it;
+    # an empty list means "configured provider only" (e.g. local with no credits).
+    DEFAULT_FAILOVER = ["deepseek", "opencode", "openrouter", "nvidia", "groq"]
 
     # Per-provider rate limit overrides. Groq has strict TPM limits.
     PROVIDER_RATE_LIMITS = {
@@ -120,6 +126,7 @@ class AIClient:
         "nvidia": {"capacity": 30.0, "refill_per_sec": 0.5},
         "groq": {"capacity": 10.0, "refill_per_sec": 0.15},  # ~6K TPM limit
         "deepseek": {"capacity": 30.0, "refill_per_sec": 0.5},
+        "local": {"capacity": 1000.0, "refill_per_sec": 100.0},  # own hardware, serialised by llama-swap
     }
 
     # Per-model timeouts (seconds) for non-blocking race.
@@ -139,6 +146,13 @@ class AIClient:
         self.deepseek_base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
         self.ollama_url = "http://localhost:11434/api/generate"
         ai_cfg = _cfg.get("ai", {})
+        self.local_base_url = os.getenv("LOCAL_LLM_BASE_URL", ai_cfg.get("local_base_url", "http://127.0.0.1:8081/v1"))
+        self.local_api_key = os.getenv("LOCAL_LLM_API_KEY", "local")  # llama-swap ignores it
+        self.local_model = ai_cfg.get("local_model", "qwen4-35b-a3b")
+        self.local_thinking = bool(ai_cfg.get("local_thinking", True))
+        self.local_timeout = float(ai_cfg.get("local_timeout_seconds", 600))
+        fallbacks = ai_cfg.get("fallback_providers")
+        self._fallbacks = list(self.DEFAULT_FAILOVER if fallbacks is None else fallbacks)
         self._provider = ai_cfg.get("provider", "opencode")
         self._model = ai_cfg.get("model", "mimo-v2.5-pro")
         self._last_provider = None
@@ -260,11 +274,19 @@ class AIClient:
             return cls._provider_cooldown_until.get(provider, 0.0) > time.time()
 
     def _get_failover_chain(self, start_provider: str) -> List[str]:
-        chain = ["deepseek", "opencode", "openrouter", "nvidia", "groq"]
-        if start_provider in chain:
-            chain.remove(start_provider)
-            chain.insert(0, start_provider)
-        return chain
+        fallbacks = getattr(self, "_fallbacks", self.DEFAULT_FAILOVER)
+        chain = [p for p in fallbacks if p != start_provider]
+        return [start_provider] + chain
+
+    def _provider_enabled(self, provider: str) -> bool:
+        """Configured route or a configured fallback, and its credential exists."""
+        if provider != getattr(self, "_provider", None) and                 provider not in getattr(self, "_fallbacks", self.DEFAULT_FAILOVER):
+            return False
+        keys = {"opencode": "opencode_api_key", "nvidia": "nvidia_api_key",
+                "groq": "groq_api_key", "deepseek": "deepseek_api_key"}
+        if provider in ("local", "openrouter"):
+            return True
+        return bool(getattr(self, keys.get(provider, ""), None))
 
     def _select_model_for_provider(self, provider: str, prefer_model: Optional[str] = None) -> str:
         models = self.PROVIDER_MODELS.get(provider, [])
@@ -299,6 +321,8 @@ class AIClient:
                 return self.generate_groq(prompt, system_instruction)
             elif provider == "deepseek":
                 return self.generate_deepseek(prompt, system_instruction)
+            elif provider == "local":
+                return self.generate_local(prompt, system_instruction)
             else:
                 raise ValueError(f"Unknown provider {provider}")
         finally:
@@ -313,7 +337,8 @@ class AIClient:
             "opencode": {"in": 0.0, "out": 0.0},
             "openrouter": {"in": 0.0, "out": 0.0},
             "nvidia": {"in": 0.07, "out": 0.07},
-            "ollama": {"in": 0.0, "out": 0.0}
+            "ollama": {"in": 0.0, "out": 0.0},
+            "local": {"in": 0.0, "out": 0.0},
         }
         rate = rates.get(provider, {"in": 0.50, "out": 0.50})
         cost = (in_tokens * rate["in"] + out_tokens * rate["out"]) / 1_000_000
@@ -339,18 +364,7 @@ class AIClient:
 
         chain = self._get_failover_chain(prefer_provider or self._provider)
 
-        available_chain = []
-        for p in chain:
-            if p == "opencode" and self.opencode_api_key:
-                available_chain.append(p)
-            elif p == "openrouter":
-                available_chain.append(p)  # hardcoded key
-            elif p == "nvidia" and self.nvidia_api_key:
-                available_chain.append(p)
-            elif p == "groq" and self.groq_api_key:
-                available_chain.append(p)
-            elif p == "deepseek" and self.deepseek_api_key:
-                available_chain.append(p)
+        available_chain = [p for p in chain if self._provider_enabled(p)]
 
         errors = []
         retryable_seen = False
@@ -434,6 +448,7 @@ class AIClient:
             "openrouter": (os.getenv("OPENROUTER_API_KEY"), "https://openrouter.ai/api/v1"),
             "nvidia": (self.nvidia_api_key, self.nvidia_base_url),
             "groq": (self.groq_api_key, self.groq_base_url),
+            "local": (self.local_api_key, self.local_base_url),
         }
         if provider not in routes:
             raise ValueError(f"Strict JSON is unsupported for configured provider {provider}")
@@ -456,6 +471,13 @@ class AIClient:
             kwargs["reasoning_effort"] = reasoning_effort or "low"
             if reasoning_effort:
                 kwargs["extra_body"] = {"thinking": {"type": "enabled"}}
+        elif provider == "local":
+            # Qwen-style templates: thinking stays in reasoning_content and
+            # counts against max_tokens; JSON grammar applies to content only.
+            # An explicit reasoning_effort always thinks; otherwise ai.local_thinking decides.
+            think = bool(reasoning_effort) or self.local_thinking
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": think}}
+            timeout = max(timeout, self.local_timeout)
         self._last_provider, self._last_model = provider, model
         start = time.monotonic()
         with OpenAI(api_key=key, base_url=base_url, timeout=timeout, max_retries=0) as client:
@@ -712,6 +734,32 @@ class AIClient:
             raise ValueError(f"DeepSeek returned empty (finish_reason={response.choices[0].finish_reason})")
         return content.strip()
 
+    # --- Local (llama-swap / llama.cpp) ---
+
+    def generate_local(self, prompt: str, system_instruction: Optional[str] = None) -> str:
+        client = OpenAI(api_key=self.local_api_key, base_url=self.local_base_url,
+                        timeout=self.local_timeout, max_retries=0)
+        messages = []
+        if system_instruction:
+            messages.append({"role": "system", "content": system_instruction})
+        messages.append({"role": "user", "content": prompt})
+        model = self._model if self._model in self.PROVIDER_MODELS["local"] else self.local_model
+        self._last_provider, self._last_model = "local", model
+        t0 = time.monotonic()
+        response = client.chat.completions.create(
+            model=model, messages=messages, temperature=0.7, max_tokens=8192,
+            extra_body={"chat_template_kwargs": {"enable_thinking": self.local_thinking}},
+        )
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        tokens = getattr(response.usage, "total_tokens", 0) if getattr(response, "usage", None) else 0
+        log.info("LLM: local/%s (%dms, %d tokens)", model, duration_ms, tokens,
+                 extra={"stage": "llm_generate", "duration_ms": duration_ms,
+                        "metadata": {"provider": "local", "model": model, "tokens": tokens}})
+        content = response.choices[0].message.content
+        if not content:
+            raise ValueError(f"Local model returned empty (finish_reason={response.choices[0].finish_reason})")
+        return content.strip()
+
     def get_used_provider(self) -> str:
         return self._last_provider or self._provider
 
@@ -729,6 +777,8 @@ class AIClient:
             available["groq"] = self.PROVIDER_MODELS["groq"]
         if self.deepseek_api_key:
             available["deepseek"] = self.PROVIDER_MODELS["deepseek"]
+        if self._provider_enabled("local"):
+            available["local"] = self.PROVIDER_MODELS["local"]
         return available
 
     # --- SEO-SPECIFIC (restricted to OpenCode Go) ---
@@ -752,11 +802,13 @@ class AIClient:
         Raises:
             RuntimeError: If all OpenCode Go models fail.
         """
-        available = [(provider, model) for provider, model in self.SEO_PREFERRED_MODELS
-                     if (provider == "deepseek" and getattr(self, "deepseek_api_key", None))
-                     or (provider == "opencode" and getattr(self, "opencode_api_key", None))]
+        preferred = list(self.SEO_PREFERRED_MODELS)
+        if getattr(self, "_provider", None) == "local":
+            preferred.insert(0, ("local", self._model))
+        available = [(provider, model) for provider, model in preferred
+                     if provider in ("local", "deepseek", "opencode") and self._provider_enabled(provider)]
         if not available:
-            raise RuntimeError("DeepSeek or OpenCode API key required for SEO")
+            raise RuntimeError("No SEO route: ai.provider=local or a DeepSeek/OpenCode API key required")
         call_options = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
 
         errors = []

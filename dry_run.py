@@ -415,6 +415,11 @@ def _api_intercept_context(video_path: str):
     _jpeg_buffer = io.BytesIO()
     _FixtureImage.new("RGB", (1080, 1920), (25, 35, 55)).save(_jpeg_buffer, format="JPEG")
     _cover_fixture_bytes = _jpeg_buffer.getvalue()
+    _served_cover = {"bytes": _cover_fixture_bytes}
+    # Source frame grabs are real 16:9 JPEGs so cover analysis runs for real.
+    _jpeg_buffer = io.BytesIO()
+    _FixtureImage.new("RGB", (1920, 1080), (60, 90, 70)).save(_jpeg_buffer, format="JPEG")
+    _frame_fixture_bytes = _jpeg_buffer.getvalue()
     _fixture_thumb_url = "https://i.ytimg.com/vi/test_video_id/custom.jpg"
     _fixture_videos = {}
 
@@ -503,11 +508,11 @@ def _api_intercept_context(video_path: str):
             raise RuntimeError("Dry-run has no urllib fixture for this request")
         body = json.loads(request.data)
         payload = json.loads(body["messages"][-1]["content"])
-        if body.get("model") != "deepseek-v4-flash" or "source_words" not in payload:
+        if not body.get("model") or "source_words" not in payload:
             raise RuntimeError("Dry-run refuses unrecognized urllib network access")
         entries = [{"id": word["id"], "roman": word["source"], "uncertain": False, "reason": ""}
                    for word in payload["source_words"]]
-        return io.BytesIO(json.dumps({"model": "deepseek-v4-flash", "choices": [
+        return io.BytesIO(json.dumps({"model": body["model"], "choices": [
             {"finish_reason": "stop", "message": {"content": json.dumps({"words": entries})}}]}).encode())
 
     def _fake_generate_seo_text(self, prompt="", system_instruction=None, reasoning_effort=None):
@@ -635,6 +640,8 @@ def _api_intercept_context(video_path: str):
                     source_start = float(cmd[cmd.index("-ss")+1]) if "-ss" in cmd else 0
                     _audio_ranges[str(out_path)] = (source_start, source_start+duration)
                     out_path.write_bytes(_make_valid_wav_bytes(16000))
+                elif out_path.suffix == ".jpg":
+                    out_path.write_bytes(_frame_fixture_bytes)
                 else:
                     out_path.write_bytes(b"F" * 1024 * 500)
             return subprocess.CompletedProcess(cmd, 0, _empty(), _empty())
@@ -700,8 +707,17 @@ def _api_intercept_context(video_path: str):
                 return request
             svc.videos().insert.side_effect = _fake_insert
             # thumbnails().set() → executed
-            svc.thumbnails().set().execute.return_value = {"items": [{
-                "shortsAspectRatio": {"url": _fixture_thumb_url, "width": 1080, "height": 1920}}]}
+            # The fake CDN serves back exactly the cover that was set, so the
+            # real pixel verification runs against the real rendered cover.
+            def _fake_thumbnail_set(**kwargs):
+                uploaded = getattr(kwargs.get("media_body"), "_filename", None)
+                if uploaded and Path(uploaded).is_file():
+                    _served_cover["bytes"] = Path(uploaded).read_bytes()
+                request = MagicMock()
+                request.execute.return_value = {"items": [{
+                    "shortsAspectRatio": {"url": _fixture_thumb_url, "width": 1080, "height": 1920}}]}
+                return request
+            svc.thumbnails().set.side_effect = _fake_thumbnail_set
             def _fake_video_readback(**kwargs):
                 video_id = kwargs["id"]
                 item = {"id": video_id}
@@ -827,56 +843,6 @@ def _api_intercept_context(video_path: str):
         img.save.side_effect = save
         return img
 
-    # ── 7. Pillow ImageEnhance ─────────────────────────────────────────────
-
-    class _FakeEnhancer:
-        def enhance(self, factor):
-            return _fake_pil_open()
-
-    def _fake_image_enhance(*args, **kwargs):
-        return _FakeEnhancer()
-
-    # ── 8. Pillow ImageFont ────────────────────────────────────────────────
-
-    class _FakeFont:
-        @staticmethod
-        def truetype(*args, **kwargs):
-            return _FakeFont()
-        def getbbox(self, text):
-            return (0, 0, len(text) * 10, 20)
-        def getlength(self, text):
-            return len(text) * 10
-        def set_variation_by_axes(self, axes):
-            pass
-
-    # ── 9. Pillow ImageDraw ────────────────────────────────────────────────
-
-    class _FakeDraw:
-        def __init__(self, *args, **kwargs):
-            pass
-        def text(self, *args, **kwargs):
-            pass
-        def rectangle(self, *args, **kwargs):
-            pass
-        def rounded_rectangle(self, *args, **kwargs):
-            pass
-        def ellipse(self, *args, **kwargs):
-            pass
-        def line(self, *args, **kwargs):
-            pass
-        def textlength(self, text, **kwargs):
-            return len(text) * 10
-        def textbbox(self, *args, **kwargs):
-            return (0, 0, 100, 20)
-        def multiline_textbbox(self, *args, **kwargs):
-            return (0, 0, 100, 20)
-
-    # ── 10. Pillow ImageFilter ─────────────────────────────────────────────
-
-    class _FakeFilter:
-        def __init__(self, *args, **kwargs):
-            pass
-
     # ── 11. requests — HTTP for trends ─────────────────────────────────────
 
     _fake_response = MagicMock()
@@ -884,7 +850,7 @@ def _api_intercept_context(video_path: str):
     _fake_response.text = "<html>fake</html>"
     _fake_response.content = b"fake"
     _fake_response.headers = {"Content-Type": "image/jpeg"}
-    _fake_response.iter_content.side_effect = lambda **_kw: iter([_cover_fixture_bytes])
+    _fake_response.iter_content.side_effect = lambda **_kw: iter([_served_cover["bytes"]])
     _fake_response.__enter__.return_value = _fake_response
     _fake_response.__exit__.return_value = False
     _fake_response.json.return_value = {"items": []}
@@ -1008,15 +974,8 @@ def _api_intercept_context(video_path: str):
         patch("youtube_transcript_api.YouTubeTranscriptApi", _FakeYouTubeTranscriptApi),
         # PIL
         patch("PIL.Image.open", _fake_pil_open),
-        patch("PIL.Image.new", _fake_pil_open),
-        patch("PIL.Image.alpha_composite", lambda *_: _fake_pil_open()),
-        patch("PIL.ImageEnhance.Contrast", _fake_image_enhance),
-        patch("PIL.ImageEnhance.Brightness", _fake_image_enhance),
-        patch("PIL.ImageEnhance.Sharpness", _fake_image_enhance),
-        patch("PIL.ImageDraw.Draw", _FakeDraw),
-        patch("PIL.ImageFont.truetype", _FakeFont.truetype),
-        patch("PIL.ImageFilter.GaussianBlur", _FakeFilter),
-        patch("PIL.ImageStat.Stat", lambda *_: type("Stats", (), {"mean": [128.0], "var": [50.0]})()),
+        # Compositing is local and deterministic: run the real cover design
+        # on the fixture frames so composition errors cannot hide.
         # requests
         patch("requests.Session", _FakeSession),
         patch("requests.get", lambda *_a, **_kw: _fake_response),
@@ -1251,8 +1210,10 @@ def dry_run(url: str,
     validation["portrait_exports"] = portrait_exports
     validation["stadium_exports"] = stadium_exports
     sdk_calls = globals().get("_editorial_sdk_requests", [])
-    validation["editorial_high_requests"] = sum(r["reasoning_effort"] == "high" and
-        r["extra_body"] == {"thinking": {"type": "enabled"}} for r in sdk_calls)
+    validation["editorial_high_requests"] = sum(
+        (r["reasoning_effort"] == "high" and r["extra_body"] == {"thinking": {"type": "enabled"}})
+        or r["extra_body"] == {"chat_template_kwargs": {"enable_thinking": True}}  # local route
+        for r in sdk_calls)
     validation["boundary_review_requests"] = sum(r.get("stage") == "boundary_review" for r in sdk_calls)
     if not skip_export and not skip_highlight:  # editorial curation is the only selection path
         if cfg["export"].get("composition") == "portrait-caption-v1" and portrait_exports != len(result.exported):

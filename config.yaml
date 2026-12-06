@@ -53,6 +53,10 @@ transcription:
   alignment_model: "large-v3-turbo"     # shortlisted ranges only
   alignment_fallback_model: "small"     # one explicit retry on a different model; never fabricate/drop bad word intervals
   alignment_context_seconds: 2.0        # preserve neighboring speech when checking cut boundaries
+  # First retry: same model, wider decode window. whisper.cpp turbo skips speech on short
+  # windows (C13). Measured on 8 real ranges (RcwjmWblA-U): 3 s-only clean anchors 1/8,
+  # 15 s-only 2/8, 3 s then 15 s 3/8; no single width dominates, so both are tried.
+  alignment_retry_context_seconds: 15.0
 # ─── Highlight Detection ──────────────────────────────────────────────────────
 highlight:
   # Clip LENGTH bounds live in clip_selection.output_*_duration (one source, C11).
@@ -177,7 +181,7 @@ export:
     style: "portrait-glass-v1"    # legacy portrait; stadium profile forces its own 96px reference style
     from_bottom: 0.20            # legacy neon position only; portrait uses shared face-safe geometry
     max_words_per_cue: 4         # Micro-chunking (2-4 words per card, no walls of text)
-    model: "deepseek-v4-flash"   # exact contextual Roman Hindi; no silent provider/model fallback
+    model: "qwen4-35b-a3b"       # Roman Hindi route: llama-swap name, or deepseek-v4-flash for DeepSeek. No silent fallback
     allow_documented_successor: true  # V4 retired: explicitly accept official deepseek-flash (V4.1); record actual ID
 
 # ─── YouTube Upload ──────────────────────────────────────────────────────────
@@ -277,8 +281,17 @@ seo:
 
 # ── AI SEO & Automation ────────────────────────────────────────────────────────
 ai:
-  provider: "deepseek"          # deepseek | opencode (Go) | nvidia
-  model: "deepseek-v4-pro"      # exact API model ID; no silent alias
+  # Local first (2026-12-06): no DeepSeek credits. llama-swap serves Qwen4-35B-A3B
+  # (MoE, 3B active, ~85 tok/s on this box, JSON grammar + thinking supported).
+  provider: "local"             # local | deepseek | opencode (Go) | nvidia
+  model: "qwen4-35b-a3b"        # llama-swap model name (see ~/llama.cpp/llama-swap.yaml)
+  local_base_url: "http://127.0.0.1:8081/v1"
+  local_model: "qwen4-35b-a3b"
+  local_thinking: true          # reasoning_content kept out of the answer; costs tokens/time
+  local_timeout_seconds: 1200   # cold load + ~60k-token Hindi transcript prefill + thinking (unmeasured at full size)
+  # Cloud failover after the configured provider. [] = local only, so an
+  # exhausted DeepSeek balance never burns a call per request.
+  fallback_providers: []
   # Provider chain priority:
   # 1. OpenCode Go: mimo-v2.5-pro
   # 2. OpenCode Go: deepseek-v4-pro
@@ -323,8 +336,10 @@ thumbnail:
   text_color: "#FFFFFF"
   stroke_color: "#000000"
   stroke_width: 8
-  # Auto A/B testing: how many variants to generate
-  variants_count: 3
+  # Source cover (automation/cover_frames.py + cover_design.py "spotlight-v2"):
+  # frames sampled across the clip; each is scored on face expression and
+  # masked for burned-in stream text (chat, scorecard, callouts).
+  candidate_frames: 16
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 clip_selection:

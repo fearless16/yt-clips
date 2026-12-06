@@ -4,7 +4,6 @@ import subprocess
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
 from utils.config import load_config
@@ -112,9 +111,10 @@ class ThumbnailGenerator:
         return True
 
     def _generate_source_cover(self, clip: Path, metadata: dict, edit_path: Path, output: Path):
-        """Shortlist real retained frames; technical ranking is NOT emotion review."""
-        from PIL import ImageStat
+        """Expressive, overlay-free real frame from the full source; see automation/cover_frames."""
         from automation.artifacts import atomic_json
+        from automation.cover_design import compose_cover
+        from automation.cover_frames import analyse_candidates
 
         edit = json.loads(edit_path.read_text(encoding="utf-8"))
         source = Path(edit["source_path"])
@@ -124,46 +124,36 @@ class ThumbnailGenerator:
         cover_text = str(metadata.get("cover_text") or "").strip()
         if not 1 <= len(cover_text.split()) <= 3:
             raise ValueError("Cover text needs one to three deliberate words; review instead of guessing/truncating")
-        candidates = []
-        crop = edit.get("active_crop")
-        prefilter = ""
-        if isinstance(crop, dict):
-            x, y, w, h = (int(crop[key]) for key in ("x", "y", "width", "height"))
-            if min(x, y) < 0 or min(w, h) <= 0:
-                raise ValueError("Invalid source cover crop")
-            prefilter = f"crop={w}:{h}:{x}:{y},"
-        # Keep clean source camera frames, not padded portrait screenshots.
-        fit = prefilter.rstrip(",") or "null"
+        # Full source frames, not the portrait crop: the crop often contains a
+        # chat callout, and the analysis needs the whole frame to avoid it.
+        count = int(self.config.get("candidate_frames", 16))
+        margin = min(0.5, (end - start) * 0.04)
         # Keep the shortlist as review evidence; never overwrite source-side JPGs.
         directory = Path(tempfile.mkdtemp(prefix=f"{clip.stem}-cover-", dir=clip.parent))
-        for index in range(12):
-            timestamp = start + (end - start) * (index + 0.5) / 12
+        frames = []
+        for index in range(count):
+            timestamp = start + margin + (end - start - 2 * margin) * (index + 0.5) / count
             frame = directory / f"candidate-{index:02d}.jpg"
             subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{timestamp:.6f}",
-                            "-i", str(source), "-frames:v", "1", "-vf", fit, str(frame)],
+                            "-i", str(source), "-frames:v", "1", "-q:v", "2", str(frame)],
                            check=True, capture_output=True, timeout=45)
-            with Image.open(frame) as image:
-                grayscale = image.convert("L")
-                luma = ImageStat.Stat(grayscale).mean[0]
-                detail = ImageStat.Stat(grayscale.filter(ImageFilter.FIND_EDGES)).var[0]
-            candidates.append({"path": str(frame.resolve()), "source_time": timestamp,
-                               "luma": luma, "edge_variance": detail,
-                               "technical_score": detail if 25 <= luma <= 235 else -1})
-        winner = max(candidates, key=lambda item: item["technical_score"])
-        if winner["technical_score"] < 0:
-            raise ValueError("All cover frames failed exposure screening")
-        from automation.cover_design import compose_cover
-        with Image.open(winner["path"]) as image:
-            cover, design = compose_cover(image, None, cover_text)
+            frames.append((timestamp, frame))
+        analysis = analyse_candidates(frames)
+        winner, (x, y, w, h) = analysis["selected"], analysis["window"]
+        with Image.open(winner.path) as image:
+            cover, design = compose_cover(image, {"x": x, "y": y, "width": w, "height": h},
+                                          cover_text, winner.face)
         if self.config.get("add_logo", False):
             logo = self.config.get("template_path")
             if logo and Path(logo).is_file():
                 cover = self._add_logo(cover, logo)
         cover.save(output, quality=95)
         atomic_json(self._cover_evidence_path or clip.with_name(f"{clip.stem}_cover.json"), {
-            "source_path": str(source.resolve()), "selected": winner, "candidates": candidates,
+            "source_path": str(source.resolve()), "selected": winner.evidence(),
+            "candidates": [item.evidence() for item in analysis["candidates"]],
+            "window": analysis["window"], "overlay_mask_coverage": analysis["mask_coverage"],
             "text": cover_text, "review_status": "NOT CHECKED",
-            "selection_method": "technical sharpness/exposure ranking only; expression/context require owner review",
+            "selection_method": "; ".join(analysis["methods"]) + "; ranking is not editorial approval",
             "design": design,
         })
         return True
@@ -310,86 +300,3 @@ if __name__ == "__main__":
         process_all_thumbnails(sys.argv[1])
     else:
         log.error("Usage: python thumbnail.py <shorts_directory>")
-
-
-def generate_thumbnail_variants(video_path: str, metadata: dict, count: int = 3) -> List[str]:
-    """
-    Generate multiple thumbnail variants for A/B testing.
-    
-    Args:
-        video_path: Path to the video file
-        metadata: Metadata dict with title, clip_id, etc.
-        count: Number of variants to generate (default: 3)
-        
-    Returns:
-        List of paths to generated thumbnail variants
-    """
-    import shutil
-    generator = ThumbnailGenerator()
-    video_file = Path(video_path)
-    output_dir = video_file.parent
-    
-    variants = []
-    
-    base_thumb = output_dir / "thumbnail.jpg"
-    if not base_thumb.exists():
-        meta_path = video_file.with_name(f"{video_file.stem}_metadata.json")
-        if meta_path.exists():
-            generator.generate_for_clip(str(video_file), str(meta_path), str(base_thumb))
-    
-    # Create variants by copying and modifying
-    base_title = metadata.get("title", "Cricket Highlights")
-    
-    for i in range(count):
-        variant_output = output_dir / f"thumbnail_v{i+1}.jpg"
-        
-        try:
-            # Copy base thumbnail
-            if base_thumb.exists():
-                shutil.copy(base_thumb, variant_output)
-                
-                # Modify with variant text
-                from PIL import Image, ImageDraw, ImageFont
-                
-                img = Image.open(variant_output)
-                draw = ImageDraw.Draw(img)
-                w, h = img.size
-                
-                # Variant titles
-                if i == 0:
-                    text = base_title[:45]
-                elif i == 1:
-                    text = f"{base_title[:40]} 🔥"
-                else:
-                    text = f"🏏 {base_title[:40]}"
-                
-                font_size = int(h * 0.07)
-                try:
-                    font = ImageFont.truetype(generator.font_path, font_size)
-                except OSError:
-                    font = ImageFont.load_default()
-                
-                bbox = draw.textbbox((0, 0), text, font=font)
-                text_w = bbox[2] - bbox[0]
-                text_h = bbox[3] - bbox[1]
-                
-                x = (w - text_w) // 2
-                y = h - text_h - 100
-                
-                # Clear area and redraw
-                draw.rectangle([x-5, y-5, x+text_w+5, y+text_h+30], fill="#00000080")
-                draw.text((x+2, y+2), text, font=font, fill="#000000")
-                draw.text((x, y), text, font=font, fill="#FFFFFF")
-                
-                img.save(variant_output, quality=95)
-                variants.append(str(variant_output))
-            else:
-                # Fallback: create placeholder
-                variants.append(str(base_thumb) if base_thumb.exists() else str(video_file.with_suffix(".txt")))
-                
-        except Exception as e:
-            log.error(f"Failed to generate variant {i+1}: {e}")
-            if base_thumb.exists():
-                variants.append(str(base_thumb))
-    
-    return variants

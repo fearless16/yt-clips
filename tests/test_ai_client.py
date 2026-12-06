@@ -361,6 +361,7 @@ class TestGenerateSeoText:
     def test_seo_text_raises_without_any_supported_key(self):
         """No supported credentials means no inference, even with a local .env."""
         ai = AIClient()
+        ai._provider = "deepseek"  # cloud route; the local route needs no key
         ai.opencode_api_key = None
         ai.deepseek_api_key = None
         with pytest.raises(RuntimeError, match="API key required"):
