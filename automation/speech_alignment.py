@@ -73,12 +73,50 @@ def _anchor_span(words, phrase, *, closing=False):
     return best[2] if closing else best[1]
 
 
+def alignment_plan(config: dict) -> list[tuple[str, float]]:
+    """Ordered fresh-ASR attempts as (model, decode context seconds).
+
+    whisper.cpp turbo on a short window skips whole stretches of speech, most
+    often the opening line (C13, run 64af9b5f: cues 1083-1084 missing from a
+    32 s window, present in a 50 s one). The first retry therefore widens the
+    decode window on the primary model; only then does the model change.
+    Context is decoding input only: anchors still search range +/- shift.
+    """
+    transcription = config.get("transcription", {})
+    shift = float(config.get("clip_selection", {}).get("alignment_max_boundary_shift", 3))
+    base = max(float(transcription.get("alignment_context_seconds", 2)), shift)
+    primary = transcription.get("alignment_model", "medium")
+    plan = [(primary, base)]
+    wide = transcription.get("alignment_retry_context_seconds")
+    if wide is not None and math.isfinite(float(wide)) and float(wide) > base:
+        plan.append((primary, float(wide)))
+    plan.append((transcription.get("alignment_fallback_model", "large-v3-turbo"), base))
+    return list(dict.fromkeys(plan))
+
+
+def caption_coverage(caption_text: str, words: list[dict]) -> float:
+    """Share (0-1) of the caption's letters that the ASR words also contain, in order.
+
+    Used only to choose WHICH raw attempt a reviewer sees; it never passes or
+    holds a cut.
+    """
+    from difflib import SequenceMatcher
+    key = _anchor_key(caption_text)
+    if not key:
+        return 0.0
+    heard = "".join(_anchor_key(w.get("word", "")) for w in words)
+    blocks = SequenceMatcher(None, key, heard, autojunk=False).get_matching_blocks()
+    return sum(block.size for block in blocks) / len(key)
+
+
 def align_candidate(video_path: str, candidate: dict, config: dict, cache_dir, *,
-                    allow_boundary_review: bool = False) -> dict:
+                    allow_boundary_review: bool = False, plan=None) -> dict:
     """Resolve proposed cuts to real ASR words; semantic approval is invalidated.
 
     Raw attempts are immutable, source/config keyed artifacts. Supplied word
-    evidence is never retranscribed. Fresh ASR gets at most one explicit retry.
+    evidence is never retranscribed. Fresh ASR follows ``alignment_plan`` (or the
+    given ``plan``). When every attempt misses, boundary review gets the attempt
+    whose words best cover the caption text, not simply the last (weakest) one.
     No deletion of invalid words, confidence inflation or proportional timing.
     """
     from automation.artifacts import atomic_json
@@ -92,16 +130,15 @@ def align_candidate(video_path: str, candidate: dict, config: dict, cache_dir, *
     shift = float(selection.get("alignment_max_boundary_shift", 3))
     if not math.isfinite(shift) or shift <= 0:
         raise ValueError("Invalid alignment boundary shift")
-    models = list(dict.fromkeys([transcription.get("alignment_model", "medium"),
-               transcription.get("alignment_fallback_model", "large-v3-turbo")]))
     supplied = candidate.get("speech_segments")
-    attempts = []
+    steps = [("supplied", None)] if supplied is not None else list(plan or alignment_plan(config))
+    if not steps:
+        raise ValueError("Empty alignment plan")
+    phrases = bool(candidate.get("opening_phrase") or candidate.get("closing_phrase"))
+    attempts, review_pool = [], []
     cache_dir = Path(cache_dir)
     cache_dir.mkdir(parents=True, exist_ok=True)
-    for attempt, model in enumerate(models if supplied is None else ["supplied"]):
-        # More surrounding speech worsened the recorded fast-Hindi failure.
-        # Change models once, not both model and context length at once.
-        context = max(float(transcription.get("alignment_context_seconds", 2)), shift)
+    for attempt, (model, context) in enumerate(steps):
         identity = {"version": 2, "source": _fingerprint(video_path), "range": [start, end],
                     "model": model, "context": context, "language": transcription.get("language", "hi"),
                     "decoding": dict(ASR_DECODING)}
@@ -139,7 +176,7 @@ def align_candidate(video_path: str, candidate: dict, config: dict, cache_dir, *
             nearby = [w for w in all_words if w["end"] > max(0, start-shift)
                       and w["start"] < end+shift]
             needs_review = False
-            if candidate.get("opening_phrase") or candidate.get("closing_phrase"):
+            if phrases:
                 try:
                     first = _anchor_span(nearby, candidate.get("opening_phrase"))
                     last = _anchor_span(nearby, candidate.get("closing_phrase"), closing=True)
@@ -147,10 +184,12 @@ def align_candidate(video_path: str, candidate: dict, config: dict, cache_dir, *
                         raise ValueError("Source phrase anchors are reversed")
                     resolved_start, resolved_end = nearby[first]["start"], nearby[last]["end"]
                 except ValueError:
-                    if not allow_boundary_review or (supplied is None and attempt < len(models)-1):
-                        raise  # try the explicit fallback before editorial repair
+                    # Fresh ASR tries every plan step first; editorial repair then
+                    # gets the best-covering attempt (after the loop).
+                    if not allow_boundary_review or supplied is None:
+                        raise
                     needs_review = True
-            if not (candidate.get("opening_phrase") or candidate.get("closing_phrase")) or needs_review:
+            if not phrases or needs_review:
                 if any(w["end"] <= w["start"] and start <= w["start"] <= end for w in nearby):
                     raise ValueError("Invalid word timestamp inside proposed range")
                 retained = [w for w in nearby if w["end"] > start and w["start"] < end]
@@ -166,7 +205,7 @@ def align_candidate(video_path: str, candidate: dict, config: dict, cache_dir, *
             if issues:
                 raise ValueError("; ".join(issues))
             retained = words_in_range(segments, resolved_start, resolved_end)
-            attempts.append({"model": model, "path": str(path), "issues": []})
+            attempts.append({"model": model, "context": context, "path": str(path), "issues": []})
             result = copy.deepcopy(candidate)
             result.update(start=resolved_start, end=resolved_end, speech_segments=segments,
                           text=" ".join(str(w.get("word", "")).strip() for w in retained),
@@ -178,22 +217,28 @@ def align_candidate(video_path: str, candidate: dict, config: dict, cache_dir, *
             result["semantic_review"] = "NOT CHECKED"
             return result
         except (ValueError, TypeError, KeyError, RuntimeError, OSError) as exc:
-            attempts.append({"model": model, "path": str(path), "issues": [str(exc)]})
-            if (allow_boundary_review and supplied is None and nearby and segments is not None
-                    and attempt == len(models)-1
-                    and (candidate.get("opening_phrase") or candidate.get("closing_phrase"))):
-                # Cue edges are proposals, not final cuts. A malformed word or
-                # oversized context at an edge may be excluded by a fresh,
-                # contiguous word-ID edit. Preserve ALL raw evidence here;
-                # _repair_boundaries validates every word in the actual span
-                # before it can reach final completeness review or export.
-                result = copy.deepcopy(candidate)
-                result.update(speech_segments=segments, boundary_review_required=True,
-                    boundary_words=nearby, proposed_source_range=[start, end],
-                    boundary_method="pending_source_word_review", alignment_attempts=attempts)
-                set_completeness(result, "UNVERIFIED")
-                result["semantic_review"] = "NOT CHECKED"
-                return result
+            attempts.append({"model": model, "context": context, "path": str(path), "issues": [str(exc)]})
+            if supplied is None and nearby and segments is not None:
+                retained = [w for w in nearby if w["end"] > start and w["start"] < end]
+                review_pool.append((caption_coverage(candidate.get("text", ""), retained), -attempt,
+                                    attempt, segments, nearby))
+    if allow_boundary_review and phrases and review_pool:
+        # Cue edges are proposals, not final cuts. A malformed word or
+        # oversized context at an edge may be excluded by a fresh, contiguous
+        # word-ID edit. Preserve ALL raw evidence; _repair_boundaries validates
+        # every word in the actual span before final review or export. The
+        # reviewer sees the attempt that heard most of the caption speech
+        # (ties: earlier plan step), never just the last fallback.
+        coverage, _, chosen, segments, nearby = max(review_pool, key=lambda r: (r[0], r[1]))
+        result = copy.deepcopy(candidate)
+        result.update(speech_segments=segments, boundary_review_required=True,
+            boundary_words=nearby, proposed_source_range=[start, end],
+            boundary_method="pending_source_word_review", alignment_attempts=attempts,
+            boundary_evidence={"attempt": chosen, "model": attempts[chosen]["model"],
+                               "context": attempts[chosen]["context"], "caption_coverage": round(coverage, 3)})
+        set_completeness(result, "UNVERIFIED")
+        result["semantic_review"] = "NOT CHECKED"
+        return result
     raise ValueError("Speech alignment unresolved: " + "; ".join(a["issues"][0] for a in attempts))
 
 
@@ -331,10 +376,18 @@ def transcribe_range(video_path: str, start: float, end: float, *, model_name="m
     Path(temp_dir).mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="clip-asr-", dir=temp_dir) as folder:
         audio = Path(folder) / "speech.wav"
-        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{context_start:.6f}", "-i", video_path,
-                        "-t", f"{context_end-context_start:.6f}",
-                        "-vn", "-ac", "1", "-ar", "16000", str(audio)],
-                       capture_output=True, check=True, timeout=180)
+        try:
+            subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-ss", f"{context_start:.6f}", "-i", video_path,
+                            "-t", f"{context_end-context_start:.6f}",
+                            "-vn", "-ac", "1", "-ar", "16000", str(audio)],
+                           capture_output=True, check=True, timeout=180)
+        except subprocess.CalledProcessError as exc:
+            # SubprocessError is not a RuntimeError/OSError: unwrapped, one bad
+            # range escaped every per-clip handler and aborted the run (A2).
+            tail = (exc.stderr or b"").decode("utf-8", "replace").strip()[-300:]
+            raise RuntimeError(f"ffmpeg audio extraction failed (exit {exc.returncode}): {tail}") from exc
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError(f"ffmpeg audio extraction timed out after {exc.timeout}s") from exc
         with _LOCK:
             asr = whisper_cpp.run_whisper_cli(
                 audio, model_name=model_name, language=language or "hi", scratch=Path(folder),

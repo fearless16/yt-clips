@@ -53,6 +53,10 @@ transcription:
   alignment_model: "large-v3-turbo"     # shortlisted ranges only
   alignment_fallback_model: "small"     # one explicit retry on a different model; never fabricate/drop bad word intervals
   alignment_context_seconds: 2.0        # preserve neighboring speech when checking cut boundaries
+  # First retry: same model, wider decode window. whisper.cpp turbo skips speech on short
+  # windows (C13). Measured on 8 real ranges (RcwjmWblA-U): 3 s-only clean anchors 1/8,
+  # 15 s-only 2/8, 3 s then 15 s 3/8; no single width dominates, so both are tried.
+  alignment_retry_context_seconds: 15.0
 # ─── Highlight Detection ──────────────────────────────────────────────────────
 highlight:
   # Clip LENGTH bounds live in clip_selection.output_*_duration (one source, C11).
@@ -323,8 +327,10 @@ thumbnail:
   text_color: "#FFFFFF"
   stroke_color: "#000000"
   stroke_width: 8
-  # Auto A/B testing: how many variants to generate
-  variants_count: 3
+  # Source cover (automation/cover_frames.py + cover_design.py "spotlight-v2"):
+  # frames sampled across the clip; each is scored on face expression and
+  # masked for burned-in stream text (chat, scorecard, callouts).
+  candidate_frames: 16
 
 # ── Logging ──────────────────────────────────────────────────────────────────
 clip_selection:

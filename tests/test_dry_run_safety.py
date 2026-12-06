@@ -5,7 +5,7 @@ import pytest
 from dry_run import _fake_ffmpeg_output, _isolated_run
 
 
-def test_dry_run_stubs_support_aurora_cover_without_hiding_composition_errors(tmp_path, monkeypatch):
+def test_dry_run_stubs_support_cover_without_hiding_composition_errors(tmp_path, monkeypatch):
     from dry_run import _api_intercept_context
     from automation.cover_design import compose_cover
     from PIL import Image
@@ -14,7 +14,7 @@ def test_dry_run_stubs_support_aurora_cover_without_hiding_composition_errors(tm
         cover, evidence = compose_cover(Image.new("RGB", (1080, 1920)), None, "PEHLE OVER MEIN?")
         cover.save(tmp_path / "cover.jpg")
     assert (tmp_path / "cover.jpg").is_file()
-    assert evidence["design"] == "aurora-v1"
+    assert evidence["design"] == "spotlight-v2"
 
 
 @pytest.mark.parametrize("outcome", ["exception", "silent_missing"])

@@ -68,6 +68,12 @@ Review: no code changed. Rehaul on 2026-11-27: see **Fix log** at the end. Statu
 - Delivery then waits up to 180 s for processing plus 90 s to verify, per clip.
 - Whether the Shorts feed shows custom thumbnails is UNVERIFIED. Blocking delivery on it is disproportionate. **Fix:** make the cover best-effort after the video is live.
 
+## C8b. MEDIUM. The auto cover showed stream chat and a random frame. FIXED 2026-11-27 (branch feat/reusable-thumbnail)
+- Old `thumbnail.py::_generate_source_cover` took 12 frames inside the portrait `active_crop`, ranked them by edge variance only, and boxed the winner (`cover_design` "aurora-v1"). On `Iv07M7UbJwg` clip1 the chat callout covered half the face, and the frame was a mid-blink look-down.
+- **Fix:** `automation/cover_frames.py` samples 16 full-source frames. Each is scored with MediaPipe blendshapes (smile, jaw, brows, open eyes, frontal) plus face sharpness. Burned-in overlays are masked with CRAFT text boxes (easyocr), merged into panels. The candidate plus its neighbours are masked, because intermittent callouts only matter when they are on screen. Then a face-anchored window that touches no overlay is solved. `cover_design` "spotlight-v2" lays out the head at the top, zoomed from the landmarks (upscale ≤2x, no ML upscaler needed at 1440p), with the hook under the mouth and clear of the feed's bottom band. Faces present but no clean window → raise, and the upload proceeds without a cover (C8). No faces → largest clean window.
+- If easyocr is unavailable on every frame, the analysis raises instead of shipping an unmasked cover, which could show chat. This replaces the old all-frames exposure raise; it is not an added hold. Text printed on the speaker's clothing or a background banner is masked like an overlay, so it can block every window (false-hold risk, unmeasured).
+- Measured: 4/4 real clips across 2 streams (`Iv07M7UbJwg` clip1/2, `wRP_KO9vP5g` clip1/2) produced chat-free covers, 24–40 s per clip on CPU (OCR dominates). The `Iv07M7UbJwg` clips needed the 0.86-chin fallback because the callout sits right under the chin. Unmeasured: the hit rate on other streams and layouts, and CTR. Judge it on `shorts_intelligence` impressions→views, not on how it looks.
+
 ## C9. MEDIUM. Upload errors are swallowed and quota is unhandled. FIXED
 - `upload.py:502-504` returns None. `orchestrator.py:919-920` then raises the generic "upload returned no video ID", and the real API reason is lost (A13).
 - There is no `quotaExceeded`/`uploadLimitExceeded` handling anywhere, so the loop keeps calling the API.
@@ -281,3 +287,51 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
 - `VIDEO_UPLOAD_UNKNOWN` (ambiguous insert) still has no scripted reconcile. Needs a channel lookup by title/receipt time.
 - C10 test-polluted log.
 - Measure real Hinglish ASR confidence and gap distributions, then revisit `MIN_MEAN_PROBABILITY=0.4` and `EDGE_GAP_SECONDS=1.5` (A7).
+
+## C13. CRITICAL. whisper.cpp alignment drops speech, so every editorial pick dies. FIXED 2026-11-28 (zero-length words still OPEN; see fix below)
+- Run: DeepSeek gave 12 good proposals (scores 70-88). 0 drafts came out. selected=0, review_candidates=0, ABORT "no approved drafts".
+- **Root cause (measured):** whisper.cpp large-v3-turbo on the short alignment window (range ±3 s) **skips whole stretches of speech**, usually the opening line. Example: cues 1083-1084 ("रोहित शर्मा जैसे ही आया ना तो वो बाहुबली…") are missing from the 31.8 s window. They are present when the same audio is decoded in a 50 s window. Flags are not the cause: `-ml 1 -sow`, `-mc 0` and default context all give identical text. The window and the model are the cause.
+- Effect: opening/closing anchors resolved on turbo for only 1 of 8 ranges (20-22, and that was 8.0 s, under the 10 s floor). One more (67-75) resolved, then hit a zero-length word.
+- `speech_alignment.align_candidate:150` discards turbo on anchor failure and retries `small`. Boundary review is then built from **small's words** (the worse transcript). The LLM rejected 5/6 as "garbled ASR".
+- This regressed with commit 20ee6b2 (whisper.cpp only). The f7b0c7c8 success used faster-whisper CPU turbo. The earlier GPU measurement checked zero-length/overlap words on 5 ranges, not content completeness.
+- Secondary defects on the same path:
+  - `_BOUNDARIES` prompt never states the 10-38 s bound that `_repair_boundaries:326` enforces. `_proposal` has no min-duration check, so ~11 s caption ranges tighten below 10 s and die.
+  - `_recover_speech_rejections` is dead with the current config. It skips any item with a `small` attempt (always present) and only reads final-review rejections. The "garbled" rejections come from boundary review.
+  - `max_alignment_candidates: 8` is cumulative across rounds. Round 2 aligned 2 of 5 new proposals. The other 3 (scores 82/78/74) were dropped with **no hold recorded** (A13).
+  - The LLM works but output is zero: heuristic fallback runs only on provider error (A6: never zero).
+  - Status `REVIEW_REQUIRED` with 0 review candidates. Nothing to review, and a rerun replays the cached LLM answers and speech cache, so it fails identically (A4: no exit).
+- **Measured before fix (8 real ranges, RcwjmWblA-U, turbo, anchors + `alignment_issues`):**
+
+  | Range (cues) | 3 s ctx | 8 s ctx | 15 s ctx |
+  |---|---|---|---|
+  | 637-644 | miss | open only | both, zero-length word |
+  | 545-554 | open only | open only | open only |
+  | 105-111 | open only | both, zero-length word | **clean 17.0 s** |
+  | 1083-1090 | miss | open only | **clean 22.4 s** |
+  | 20-22 | **clean, but 8.0 s (< 10 s floor)** | close only | miss |
+  | 222-228 | miss | both, zero-length word | miss |
+  | 1007-1013 | close only | close only | close only |
+  | 67-75 | both, zero-length word | open only | open only |
+
+  No width dominates. 3 s alone gives 1/8 clean anchors, 15 s alone 2/8, and 3 s then 15 s 3/8. The fix below turns those into drafts.
+- **Fix 2026-11-28:**
+  - `speech_alignment.alignment_plan`: the plan is primary@`alignment_context_seconds`, then primary@`alignment_retry_context_seconds` (15), then fallback@base. Every fresh step runs before editorial repair.
+  - On a full miss, boundary review gets the attempt with the highest `caption_coverage`, recorded in `boundary_evidence`.
+  - `_BOUNDARIES` payload/prompt now carries `duration_bounds_seconds` and `max_edge_shift_seconds`.
+  - `_recover_speech_rejections` continues the plan from the last tried step (`plan=` kwarg). It is live again.
+  - Budget-dropped proposals are recorded as holds.
+  - Proposals that all die before final review trigger `heuristic_fallback` (owner-only, `trigger: proposals_lost_in_alignment`).
+  - Status `REVIEW_REQUIRED` now means only: provider error, a fallback that also produced nothing, or only invented proposals. An editorial "nothing good" verdict with holds is `NO_PUBLISHABLE_CANDIDATES` (an honest empty run).
+  - Regression tests: `tests/automation/test_alignment_plan_c13.py`.
+- **Fix 2026-11-28, review pass 2 (same path):**
+  - `_repair_boundaries` silently dropped every candidate that boundary review rejected or did not answer. In 64af9b5f, 5 of 6 were rejected with 1 hold recorded, and round 2 returned `cuts: []`. Each pending item now records a hold: `Boundary review rejected: <reason>` or `Boundary review returned no cut or rejection`, with `cue_range` (A13).
+  - The `_BOUNDARIES` prompt was a second content gate (A1) with cricket-only framing. It rejected banter as "off-topic social media/dance, no clear cricket setup/payoff", which contradicts `_DISCOVER`/`_REVIEW`. It is now a cut edit only: it rejects only when no span meets the word/duration/shift rules, and it must answer every candidate. The prompt change invalidates the cached boundary answers for this source.
+  - `transcribe_range`: ffmpeg `CalledProcessError`/`TimeoutExpired` are `SubprocessError`, not RuntimeError/OSError. Every handler missed them, so one bad range aborted stage 3-5 for the whole run (A2). They are now re-raised as RuntimeError with the stderr tail, which makes them a per-proposal hold.
+  - Regression tests were added to `tests/automation/test_alignment_plan_c13.py`.
+- **Still OPEN:**
+  - Zero-length words (whisper.cpp heuristic timing) inside anchored spans hold 3 of 8 ranges as "Invalid word timestamp". The no-repair policy is unchanged. Next options: measure `--dtw large.v3.turbo` or a VAD model on these ranges (A7).
+  - `export.py:1938` (cue-only input) still transcribes at `alignment_context_seconds` (2 s, narrower than alignment's 3 s base, no 15 s retry). It also re-runs `alignment_issues` on already-aligned segments (A1 re-check).
+  - Budget exhaustion in round 2 (`Editorial provider-call budget exhausted`) is treated as a provider error, so fallback runs with `trigger: provider_error` after round 1 was already judged.
+  - `lost` also fires when boundary review rejected everything, so the fallback trigger label says `proposals_lost_in_alignment` for those.
+  - The 15 s value comes from one source. Re-measure on 2 more streams.
+
