@@ -35,7 +35,7 @@ def load_config(path: str = "config.yaml") -> Config:
         print(f"⚠️ Warning: Config file not found at {config_path}. Using empty defaults.")
         result = Config({})
     else:
-        with config_path.open("r") as f:
+        with config_path.open("r", encoding="utf-8") as f:
             data = yaml.safe_load(f) or {}
             result = Config(data)
     

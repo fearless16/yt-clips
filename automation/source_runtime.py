@@ -45,6 +45,8 @@ def source_runtime(url):
     try:
         runtime = copy.deepcopy(shared)
         paths = runtime.setdefault("paths", {})
+        # Publish slots are shared by every stream: scheduling reads reservations here.
+        paths.setdefault("shorts_root", str(paths.get("shorts", "shorts")))
         for name in ("input", "transcripts", "highlights", "shorts"):
             base = Path(paths.get(name, name))
             paths[name] = str(base if base.name == source_id else base / source_id)

@@ -16,7 +16,7 @@ def load(path: str | None = None) -> dict:
         return {}
     if yaml is None:
         raise RuntimeError("PyYAML is required for config loading")
-    with p.open("r") as f:
+    with p.open("r", encoding="utf-8") as f:
         return yaml.safe_load(f) or {}
 
 

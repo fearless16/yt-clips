@@ -1,0 +1,42 @@
+"""Code removed in the 2026-12-07 cleanup (docs/PIPELINE_CLEANUP_PLAN-2026-12.md, Phase 1).
+
+Each path was unreachable from the pipeline entry points or was theatre telemetry
+(recorded, never read). Bring one back only with a caller that decides something.
+"""
+
+import subprocess
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+REMOVED = (
+    "automation/colab.py", "automation/kaggle.py", "automation/env.py",
+    "automation/worker.py", "worker.py", "automation/memory", "automation/providers",
+    "automation/packaging_design.py", "automation/instagram/integration.py",
+    "utils/face_restore.py", "utils/ocr.py", "video_analyzer.py", "prompts.py",
+    # Phase 1b: the post-hoc dead-day shift caused duplicate publish times (B3);
+    # avoid_days now lives in scheduler.generate_schedule(skip_days=...).
+    "automation/scheduling.py",
+)
+
+
+def test_removed_modules_stay_removed():
+    assert [path for path in REMOVED if (ROOT / path).exists()] == []
+
+
+def test_no_tracked_code_imports_a_removed_module():
+    patterns = ["automation.memory", "automation.providers", "automation.colab",
+                "automation.kaggle", "automation.env", "automation.worker",
+                "packaging_design", "instagram.integration", "face_restore",
+                "utils.ocr", "import video_analyzer", "import prompts", "from prompts",
+                "import worker", "from worker",
+                "automation.scheduling", "from automation import scheduling"]
+    # --untracked: a new file that is not yet `git add`-ed must be caught before commit.
+    args = ["git", "grep", "-n", "-w", "-F", "--untracked"]
+    for pattern in patterns:
+        args += ["-e", pattern]
+    args += ["--", "*.py", ":!face_os", ":!tests/test_removed_junk.py"]
+    out = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
+    # git grep exits 1 for "no match"; anything else (128 = git error) must not pass silently.
+    assert out.returncode in (0, 1), out.stderr
+    assert out.stdout == "", out.stdout

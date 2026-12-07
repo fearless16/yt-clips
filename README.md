@@ -240,7 +240,8 @@ Output: `reports/analytics/analytics_report.html`
 | `AGENTS.md` | Source of truth, testing gates, module pointers |
 | `face_os/STATE.md` | Face OS state reference & drift status |
 | `automation/AGENTS.md` | Orchestrator + learning ownership rules |
-| `docs/REPOSITORY_CLEANUP_20261104.md` | Main integration, removed unused modules and preserved cleanup candidates |
+| `docs/PIPELINE_CLEANUP_PLAN-2026-12.md` | Pipeline cleanup plan: removed junk (evidence), owner decisions, quality and refactor TODOs |
+| `docs/REPOSITORY_CLEANUP_20261104.md` | Earlier cleanup (Nov 2026), superseded by the plan above |
 
 ---
 

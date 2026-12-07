@@ -52,21 +52,20 @@ def test_module_isolation_excludes_dependencies_and_face_os():
     assert not dry_run._project_module(SimpleNamespace(__file__=str(root / "face_os/pipeline.py")))
 
 
-def test_isolation_preserves_live_runtime_stores(tmp_path, monkeypatch):
+def test_isolation_preserves_live_runtime_config(tmp_path, monkeypatch):
     import automation.orchestrator as orchestrator
-    original_store, original_health = orchestrator._DECISION_STORE, orchestrator._PROVIDER_HEALTH
+    original = object()
+    monkeypatch.setattr(orchestrator, "_CONFIG", original)
     monkeypatch.chdir(tmp_path)
     (tmp_path / "config.yaml").write_text("paths: {}\n")
 
     @_isolated_run
     def exercise():
-        assert orchestrator._DECISION_STORE is not original_store
-        assert orchestrator._PROVIDER_HEALTH is not original_health
+        assert orchestrator._CONFIG is not original
         return {}
 
     exercise()
-    assert orchestrator._DECISION_STORE is original_store
-    assert orchestrator._PROVIDER_HEALTH is original_health
+    assert orchestrator._CONFIG is original
 
 
 @pytest.mark.parametrize("output", ["-", "pipe:1", "NUL", "/dev/null"])

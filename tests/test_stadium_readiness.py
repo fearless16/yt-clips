@@ -85,7 +85,6 @@ def test_real_portrait_resume_is_not_misclassified_by_stadium_default(tmp_path, 
     monkeypatch.setattr(orchestrator, "_CONFIG", config)
     grade = Mock(return_value=None)  # No real processing/move in this routing test.
     monkeypatch.setitem(sys.modules, "ref_grade", SimpleNamespace(grade_video=grade))
-    monkeypatch.setattr("automation.seo.analytics.Analytics.get_summary", lambda *_: {})
     monkeypatch.setattr("shorts_intelligence.bridge.shadow_status", lambda *_: {})
     result = orchestrator.run("https://youtu.be/test", skip_download=True, skip_transcribe=True,
         skip_highlight=True, skip_export=True, skip_seo=True, mode="ref_grade", existing_exports_dir=str(batch))

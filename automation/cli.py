@@ -68,26 +68,6 @@ def setup_argparse():
         help="Skip enhancement phase (stage 6b)",
     )
     parser.add_argument(
-        "--dry-run", action="store_true", default=False,
-        help="Print what would be done without executing",
-    )
-    parser.add_argument(
-        "--override", choices=["keep", "reject", "rerank"], default=None,
-        help="Human override action",
-    )
-    parser.add_argument(
-        "--override-clip-id", type=str, default=None,
-        help="Clip ID for the override",
-    )
-    parser.add_argument(
-        "--memory-report", action="store_true", default=False,
-        help="Print memory usage report",
-    )
-    parser.add_argument(
-        "--status", action="store_true", default=False,
-        help="Print pipeline status",
-    )
-    parser.add_argument(
         "--version", action="store_true", default=False,
         help="Print version and exit",
     )
@@ -114,24 +94,6 @@ def main(args=None):
         from automation import VERSION
         print(VERSION)
         return 0
-    if parsed.memory_report:
-        print("Memory: OK")
-        return 0
-    if parsed.status:
-        print("Pipeline: idle")
-        return 0
-    if parsed.dry_run:
-        print("Dry run: no pipeline execution")
-        return 0
-    if parsed.override is not None:
-        from automation.memory.decision_store import DecisionStore
-        from automation.orchestrator import Orchestrator
-        clip_id = parsed.override_clip_id or "unknown"
-        orch = Orchestrator(decision_store=DecisionStore())
-        orch.emit_event(clip_id, "manual_override", {"override": parsed.override})
-        print(f"Override {parsed.override} recorded for clip {clip_id}")
-        return 0
-
     if parsed.learn:
         from automation.seo.analytics import (
             generate_daily_insights,

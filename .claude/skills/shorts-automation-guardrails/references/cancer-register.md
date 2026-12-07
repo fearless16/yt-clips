@@ -58,7 +58,7 @@ Review: no code changed. Rehaul on 2026-11-27: see **Fix log** at the end. Statu
 - `Gameplay coverage held` = 22 in real runs (third-largest hold).
 - **Fix direction:** make portrait-of-own-stream the default. Run gameplay only as a measured A/B arm through `shorts_intelligence`.
 
-## C7. MEDIUM. Schedule collisions and expired schedules. COLLISIONS FIXED; expired-schedule hold OPEN
+## C7. MEDIUM. Schedule collisions and expired schedules. COLLISIONS FIXED (scoped-run gap closed 2026-12-07); expired-schedule hold OPEN
 - `scheduler.py:198-224` builds slots from "now" without reading existing receipts or scheduled videos. Two runs on the same day stack. A lone clip always lands at 19:00 (`:157-160`).
 - `youtube_delivery.py:175-177`: once a persisted `publish_at` passes, the delivery is held permanently ("explicit reconciliation required"). That is likely, given that review is slow (C1).
 - `config.yaml:247-250` sets `avoid_days`/`priority_days` from about 200 Shorts with a median of about 325 views. That is overfitting (A9).
@@ -86,7 +86,7 @@ Review: no code changed. Rehaul on 2026-11-27: see **Fix log** at the end. Statu
 ## C11. LOW. Duration rules contradict each other. FIXED 2026-11-27
 - `highlight.target_duration: 15` against output 10–38 s. Proposals are allowed up to 44 s (`editorial_planner.py:177`), but alignment requires 10–38 s. An LLM-chosen 40 s complete thought is accepted, then held.
 
-## C12. LOW (process). Plan sprawl.
+## C12. LOW (process). Plan sprawl. ROOT FIXED 2026-12-07 (4 root plans moved to `docs/archive/`)
 - The repo root has 4 review/strategy docs (about 1400 lines) and `docs/` has 12 more. Earlier sessions added gates and docs, but nothing reached a receipt (A8).
 
 ---
@@ -361,3 +361,26 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
     - Measured on VG3Egu-Ip5Y (55 min): 14 applied in 22 s, 13 judged right. One harmful fix passed: "ब्रार" -> "बर". Temperature 0 so a rerun gives the same fixes.
   - **Text vs timing** (`automation/transcript_words.py`): the transcript words inside a cut are timed by spreading the ASR span over their letters (measured 0.052 s per letter on these streams). `edit.json` keeps `text` = the retained ASR words (the dry-run contract) and adds `display_text` = the transcript text; captions and final review use the transcript text, marked `text_source`.
   - **Review cache evidence:** final review shows transcript text, which an ASR re-decode does not change, so a re-decoded cut reused its old attestation. `_Requests.ask(..., evidence=)` now keys on the retained ASR scripts without sending them; a changed script gets a fresh review.
+
+---
+
+## Fix log 2026-12-07: junk removal (plan `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`, Phase 1)
+- **Evidence:** AST import reachability from the real entry points, dead-config grep, theatre-telemetry check (A5/A11).
+- **Removed modules:** `automation/{colab,kaggle,env,worker,packaging_design}.py`, `automation/providers/`, `automation/memory/`,
+  `automation/instagram/integration.py`, `seo/analytics.Analytics`, the `Orchestrator` class and stage 9a/9d,
+  `utils/{face_restore,ocr}.py`, root `worker.py`, `video_analyzer.py`, `prompts.py`, with their tests and 2 locked xfails.
+- **Removed CLI flags:** `--dry-run`, `--override`, `--override-clip-id`, `--memory-report`, `--status` (each printed a fixed string or wrote to a store lost at exit).
+- **Removed dead config:** 21 keys and 2 whole sections (`upload_schedule.prime_time`, `testing`), no value changes (parsed diff).
+- **Repair found by the dry run:** `post_edit._duration` parsed bare ffprobe text; it now reads JSON, which also works under the dry-run stub. Before this, stage 9 Long-form failed in the dry run.
+- **Guard:** `tests/test_removed_junk.py` fails if a removed path returns or any `*.py` imports a removed module.
+- **North star unchanged** (deleting code does not ship Shorts): funnel `mp4=41 meta=15 review=15 receipts=2 seo_failed=1`.
+- **Still open, owner decision:** D1–D5 in the plan (CUDA premium stack, `--mode` enhancement, hook overlay, Instagram, default composition = C6).
+
+## Fix log 2026-12-07: Phase 1b bug hunt
+
+Evidence: one read-only agent over the pipeline and the Phase 1 diff; every finding re-read against the code. Details and table: `docs/PIPELINE_CLEANUP_PLAN-2026-12.md` Phase 1b.
+- **C7 re-opened and fixed.** `--source-scoped` (always on in `run_pipeline.bat`) narrowed `occupied_publish_times` to one stream's folder, so two streams stacked at 19:00. `source_runtime` now keeps `paths.shorts_root`; scheduling reads reservations from it. The Thursday shift ran after the collision filter and produced duplicate `publish_at`; `avoid_days` is now `skip_days` inside `scheduler.generate_schedule`, `automation/scheduling.py` and dead `priority_days` deleted.
+- **In-pipeline editing never shipped an effect.** The `alimiter` sample-peak limit let SFX reach −0.08 dBTP after AAC (QC ceiling −1 dBTP), so `finish_clip` failed QC and threw away the pause trim too. Now a 4× oversampled limiter (measured −3.17 dBTP, QC PASS on a real clip) and a trim-only fallback when effects fail.
+- **Smaller:** finish timeline returned after replace (B4); long-form keyed per file for QUICK runs + atomic write (B5); dead `quality_score` slot ranking removed (B6, A5); UTF-8 config reads (B7); `_duration` carries the ffprobe error (B8, A13); `_qc.json` refreshed after finishing (B9).
+- **Guard:** `tests/automation/test_phase1b_fixes.py` (7 tests). Tests 1269 passed + 2 xfail; `dry_run.py` PASS.
+- **North star unchanged:** funnel `mp4=41 meta=15 review=15 receipts=2 seo_failed=1`. B1 is the first fix in this pass that changes what a published Short looks like.

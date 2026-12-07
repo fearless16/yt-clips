@@ -18,7 +18,6 @@ def runtime(tmp_path, monkeypatch):
         "thumbnail": {"enabled": False},
     }
     monkeypatch.setattr(orchestrator, "_CONFIG", config)
-    monkeypatch.setattr("automation.seo.analytics.Analytics.get_summary", lambda *_: {})
     monkeypatch.setattr("shorts_intelligence.bridge.shadow_status", lambda *_: {})
     monkeypatch.setattr("shorts_intelligence.bridge.record_exported", lambda *_: 0)
     sync = Mock()
@@ -248,14 +247,6 @@ def test_thumbnail_failure_reaches_pipeline_result(runtime, tmp_path, monkeypatc
     assert result.exported == [batch / "clip1.mp4"]
     assert result.thumbnails_generated == 0
     assert next(stage for stage in result.stage_results if stage["stage"] == "thumbnails")["status"] == "partial"
-
-
-def test_ranker_prompt_cannot_excuse_missing_context():
-    import prompts
-
-    for prompt in (prompts.HIGHLIGHT_RANKER_USER_TEMPLATE, prompts.CANDIDATE_EVAL_SYSTEM):
-        assert "unless they are extremely strong" not in prompt
-        assert "necessary setup" in prompt.lower()
 
 
 def test_resume_dir_rejects_escape_and_nested_review(runtime, tmp_path):

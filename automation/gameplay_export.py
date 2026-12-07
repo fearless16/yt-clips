@@ -234,6 +234,10 @@ def render_gameplay_clip(source, start, end, output, analysis, transcript, confi
         timeline, finish = finish_clip(output, timeline, config)
         atomic_json(output.with_name(output.stem+"_finish.json"), finish)
         evidence["finish"] = {k: finish.get(k) for k in ("status", "removed_seconds", "error")}
+        if finish.get("status") == "finished":
+            # _qc.json must describe the delivered file, not the pre-finish render
+            # (release review reads it when the orchestrator recheck is off).
+            check_delivery(output, expected_duration=timeline[-1]["output_end"])
     evidence["media_sha256"] = sha256(output)
     atomic_json(output.with_name(output.stem+"_gameplay.json"), evidence)
     analysis["gameplay_layout"] = evidence

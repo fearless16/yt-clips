@@ -128,8 +128,12 @@ def cut_command(source, output, keeps, *, crf=18, preset="medium"):
 
 def _duration(path):
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
-                          "-of", "csv=p=0", str(path)], capture_output=True, text=True, timeout=60)
-    return float(out.stdout.strip())
+                          "-of", "json", str(path)], capture_output=True, text=True, timeout=60)
+    try:
+        return float(json.loads(out.stdout)["format"]["duration"])
+    except (ValueError, KeyError, TypeError):
+        raise ValueError(f"ffprobe could not read the duration of {path} "
+                         f"(exit {out.returncode}): {out.stderr.strip()[-300:]}") from None
 
 
 def output_words(captions_path, timeline):
@@ -156,6 +160,7 @@ def finish_clip(clip, timeline, config, *, ai=None):
     evidence = {"schema_version": 1, "options": opts, "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
     if not opts["enabled"]:
         return timeline, {**evidence, "status": "disabled"}
+    replaced = False
     try:
         words = output_words(clip.with_name(clip.stem + "_captions.json"), timeline)
         duration = _duration(clip)
@@ -172,39 +177,69 @@ def finish_clip(clip, timeline, config, *, ai=None):
         events = []
         # The effects pass re-encodes, so only then is a near-lossless intermediate worth it.
         effects = bool(opts["effects"] and words)
-        with tempfile.TemporaryDirectory(prefix="finish_", dir=clip.parent) as scratch:
-            work, final = clip, Path(scratch) / "final.mp4"
+        new_timeline = compose_timeline(timeline, keeps)
+        target = sum(p["output_end"] - p["output_start"] for p in new_timeline)
+        from automation.delivery_qc import check_delivery
+        # Cleanup of the scratch folder can hit a Windows file lock after the clip is
+        # already replaced; that must not turn a finished clip into a "failed" one.
+        with tempfile.TemporaryDirectory(prefix="finish_", dir=clip.parent,
+                                         ignore_cleanup_errors=True) as scratch:
+            work, final = clip, None
             if removed > 0:
-                work = Path(scratch) / "trimmed.mp4"  # near-lossless intermediate
+                work = Path(scratch) / "trimmed.mp4"
                 subprocess.run(cut_command(clip, work, keeps, crf=10 if effects else opts["crf"],
                                            preset="veryfast" if effects else opts["preset"]),
                                check=True, capture_output=True, timeout=1800)
                 words = [{**w, "start": remap(w["start"], keeps), "end": remap(w["end"], keeps)} for w in words]
                 duration = _duration(work)
             if effects:
-                from automation import effects_layer as fx
-                stock = fx.load_stock_index()
-                if opts["planner"] == "llm":
-                    from automation.edit_plan import plan_with_llm
-                    events, evidence["edit_plan"] = plan_with_llm(words, duration, stock, ai=ai, seed=clip.stem)
-                else:
-                    events = fx.plan_events(words, duration, stock, seed=clip.stem)
-                fx.render(work, final, events, duration, Path(scratch) / "fx", crf=opts["crf"],
-                          preset=opts["preset"])
-            elif removed > 0:
+                try:
+                    events, final = _render_effects(clip, work, Path(scratch), words, duration,
+                                                    opts, evidence, target, ai=ai)
+                except Exception as exc:  # the pause trim alone is still worth shipping
+                    events = []
+                    evidence["effects_error"] = f"{type(exc).__name__}: {exc}"[:400]
+                    log.warning("[%s] effects pass failed, keeping the pause trim: %s", clip.stem, exc)
+            if final is None and removed > 0:
                 final = work
-            else:
+                if effects:  # `work` is the near-lossless intermediate: encode it for delivery
+                    final = Path(scratch) / "trimmed_final.mp4"
+                    subprocess.run(cut_command(clip, final, keeps, crf=opts["crf"], preset=opts["preset"]),
+                                   check=True, capture_output=True, timeout=1800)
+                qc = check_delivery(final, target)
+                if qc.get("status") != "PASS":
+                    raise ValueError("finished file failed delivery QC: " + "; ".join(qc.get("errors", [])))
+            if final is None:
                 return timeline, {**evidence, "status": "unchanged"}
-            new_timeline = compose_timeline(timeline, keeps)
-            from automation.delivery_qc import check_delivery
-            qc = check_delivery(final, sum(p["output_end"] - p["output_start"] for p in new_timeline))
-            if qc.get("status") != "PASS":
-                raise ValueError("finished file failed delivery QC: " + "; ".join(qc.get("errors", [])))
+            duration_after = round(_duration(final), 3)
             os.replace(final, clip)
-        evidence.update(status="finished", duration_after=round(_duration(clip), 3),
+            replaced = True
+        evidence.update(status="finished", duration_after=duration_after,
                         effects=[{"kind": e.kind, "start": e.start, "cue": e.cue,
                                   "pick": e.text or e.tag} for e in events])
         return new_timeline, evidence
     except Exception as exc:  # the plain render is still a valid Short
+        error = f"{type(exc).__name__}: {exc}"[:400]
+        if replaced:  # the file on disk is the finished one; its timeline must match it
+            log.warning("[%s] finished, but post-replace step failed: %s", clip.stem, exc)
+            return new_timeline, {**evidence, "status": "finished", "warning": error}
         log.warning("[%s] finishing pass failed, keeping the plain render: %s", clip.stem, exc)
-        return timeline, {**evidence, "status": "failed", "error": f"{type(exc).__name__}: {exc}"[:400]}
+        return timeline, {**evidence, "status": "failed", "error": error}
+
+
+def _render_effects(clip, work, scratch, words, duration, opts, evidence, target, *, ai=None):
+    """Plan and render the effects pass. Returns (events, file) or raises with the reason."""
+    from automation import effects_layer as fx
+    from automation.delivery_qc import check_delivery
+    stock = fx.load_stock_index()
+    if opts["planner"] == "llm":
+        from automation.edit_plan import plan_with_llm
+        events, evidence["edit_plan"] = plan_with_llm(words, duration, stock, ai=ai, seed=clip.stem)
+    else:
+        events = fx.plan_events(words, duration, stock, seed=clip.stem)
+    final = scratch / "final.mp4"
+    fx.render(work, final, events, duration, scratch / "fx", crf=opts["crf"], preset=opts["preset"])
+    qc = check_delivery(final, target)
+    if qc.get("status") != "PASS":
+        raise ValueError("effects render failed delivery QC: " + "; ".join(qc.get("errors", [])))
+    return events, final

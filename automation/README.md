@@ -1,111 +1,50 @@
-# automation — yt-clips Pipeline
+# automation — the cricket Shorts pipeline
 
-A standalone pipeline module for yt-clips with zero FaceOS dependencies.
-Built for speed, low token usage, and parallel agent safety on Colab/Kaggle.
+Rules for agents: `automation/AGENTS.md` (guardrails, north star, change protocol).
+Plan and open TODOs: `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`, `docs/ROADMAP-2026-12.md`.
 
-## Architecture
-
-```
-automation/
-├── __init__.py      Package exports + VERSION
-├── _cache.py        TTL + LRU cache (thread-safe), 4 global singletons
-├── config.py        Cached YAML config with dot-notation get()
-├── env.py           Colab/Kaggle detection, nvidia-smi GPU queries
-├── memory.py        /proc/meminfo reader, ring buffer, sparkline, backpressure
-├── transcript.py    YouTube transcript fetcher (API → yt-dlp, 1h cache)
-├── worker.py        ParallelPool (threading + Semaphore, batch backpressure)
-├── orchestrator.py  8-phase pipeline runner
-├── cli.py           CLI entry point with subcommands
-└── README.md        This file
-```
-
-## Key Design Decisions
-
-### 1. Caching (all external queries)
-- `TTLCache` in `_cache.py` — LRU eviction + TTL expiry, thread-safe
-- 4 pre-configured singletons: CONFIG, TRANSCRIPT, GPU, MEMORY
-- Repeat calls within TTL return cached results, zero network/disk cost
-
-### 2. Memory Tracking
-- Only reads `/proc/meminfo` (Colab/Linux). macOS detected as `env="local"`
-- `_RingBuffer` (60-sample deque) for usage history
-- `emit_graph()` — 8-level Unicode sparkline
-- `ensure_free()` — blocks until ≥N GB free, or timeout
-- `safe_batch_size()` / `safe_workers()` — halve on low memory
-
-### 3. Parallel Workers
-- `ParallelPool` — threading + `Semaphore`, no process pool
-- `batch_run()` — calls `ensure_free()` between every batch
-- `_ControlledFuture` — thin wrapper over `concurrent.futures.Future`
-
-### 5. Lazy Imports
-- Every module uses deferred imports for heavy packages (yaml, cv2, yt-dlp)
-- `orchestrator.py` lazy-imports each pipeline phase
-- CLI flags only import their required submodules
-
-## CLI Usage
+## Run it
 
 ```bash
-# Full pipeline
-python -m automation.cli https://youtu.be/dQw4w9WgXcQ
+# Full run, local only (no upload)
+.venv\Scripts\python.exe -m automation.cli <youtube-url> --source-scoped --skip-instagram
 
-# With sync + upload
-python -m automation.cli https://youtu.be/dQw4w9WgXcQ --sync --upload
+# Full run + Drive sync + scheduled YouTube upload
+.venv\Scripts\python.exe -m automation.cli <youtube-url> --source-scoped --sync --upload --schedule --skip-instagram
 
-# Skip phases
-python -m automation.cli https://youtu.be/dQw4w9WgXcQ --skip-download --skip-highlight
+# Re-run later stages on an existing batch
+.venv\Scripts\python.exe -m automation.cli <url> --skip-download --skip-transcribe --skip-highlight --skip-export --export-dir shorts/<batch>
 
-# Diagnostics
-python -m automation.cli --memory-report
-python -m automation.cli --gpu-info
-python -m automation.cli --fetch-transcript https://youtu.be/dQw4w9WgXcQ
+# Owner review of held clips (one y/n per clip)
+.venv\Scripts\python.exe -m automation.release_review review shorts/ --open
 
-# Advanced
-python -m automation.cli --sync-only
-python -m automation.cli --auto-pilot https://youtube.com/@channel
+# Real outcomes (the only learner)
+.venv\Scripts\python.exe -m shorts_intelligence sync
+.venv\Scripts\python.exe -m shorts_intelligence status
 ```
 
-## Programmatic API
+`run_pipeline.bat` is a menu over the same commands.
 
-```python
-# Transcript
-from automation.transcript import fetch
-data = fetch("https://youtu.be/dQw4w9WgXcQ")
-print(data["source"], len(data["segments"]))
+## Stages (`orchestrator.run`)
 
-# Memory
-from automation.memory import memory_report, emit_graph
-print(memory_report()["free_gb"], "GB free")
-print(emit_graph())
+| # | Stage | Module |
+|---|---|---|
+| 1 | Download / Drive pull | `download.py`, `sync.py` |
+| 2 | Transcript (YouTube captions → whisper.cpp), LLM name fix | `transcript.py`, `transcript_fix.py`, `utils/whisper_cpp.py` |
+| 3–5 | Discovery → LLM editorial curation → word alignment | `clip_selection/pipeline.py`, `editorial_planner.py`, `speech_alignment.py` |
+| 6 | Render (stadium gameplay or portrait), captions, finish pass (pause trim + edit plan + effects), SEO | `export.py`, `gameplay_export.py`, `stadium_*`, `portrait_*`, `caption_engine.py`, `post_edit.py`, `edit_plan.py`, `effects_layer.py`, `seo/seo.py` |
+| QC | Decode + A/V + format check per clip | `delivery_qc.py` |
+| 7 | Cover, release review (hash-bound) | `thumbnail.py`, `cover_frames.py`, `cover_design.py`, `release_review.py` |
+| 8 | Drive sync, scheduled upload with receipts | `sync.py`, `scheduler.py`, `scheduling.py`, `upload.py`, `youtube_delivery.py` |
+| 9 | Long-form 12–14 min edit (output only) | `longform/` |
 
-# Workers
-from automation.worker import ParallelPool
-pool = ParallelPool(max_workers=2)
-results = pool.map(lambda x: x * 2, [1, 2, 3])
-pool.shutdown()
+Learning lives only in `shorts_intelligence/`. Per-clip sidecars next to each
+`clipN.mp4` (`_edit.json`, `_metadata.json`, `_qc.json`, `_cover.json`, `_review.json`,
+`_delivery.json`, …) are the contract between stages.
 
-# Config
-from automation.config import get
-print(get("paths.input", "default"))
-
-# Full pipeline
-from automation.orchestrator import run
-result = run("https://youtu.be/dQw4w9WgXcQ", auto_sync=True)
-print(result.exported, result.failures)
-```
-
-## Running Tests
+## Tests
 
 ```bash
-.venv/bin/python -m pytest tests/test_automation.py -v
+.venv\Scripts\python.exe -m pytest tests/ -v --ignore=tests/test_face_detect.py
+.venv\Scripts\python.exe dry_run.py https://youtu.be/test --skip-download --skip-transcribe
 ```
-
-45 tests covering all 9 submodules with edge cases:
-- Cache TTL expiry, LRU eviction, thread safety
-- Config missing-file fallback, dot-notation default
-- Memory report keys, ensure_free type, sparkline empty
-- Video ID extraction (5 formats), VTT parsing (2 timestamp formats)
-- Env detection (local), GPU info shape, tunnel status shape
-- Worker submit/map/batch/shutdown/shutdown-after-submit
-- PipelineResult defaults
-- CLI --help and --memory-report

@@ -21,30 +21,6 @@ def test_learn_command_syncs_canonical_intelligence_without_url(monkeypatch, cap
     assert '"cricket":200' in output
 
 
-def test_worker_report_reads_canonical_report(monkeypatch, capsys):
-    import worker
-    import shorts_intelligence.reporting as reporting
-
-    monkeypatch.setattr(
-        reporting,
-        "load_report",
-        lambda config_path="config.yaml": {
-            "store": {"shorts": 213, "cricket": 200, "snapshots": 381},
-            "model": {"observations": 200},
-            "recommendations": [],
-            "evaluation": {"status": "ok", "beats_baseline": True},
-            "top_shorts": [],
-        },
-    )
-
-    worker.print_learnings()
-
-    output = capsys.readouterr().out
-    assert "213" in output
-    assert "200" in output
-    assert "SEOLearner" not in output
-
-
 def test_disabled_intelligence_never_opens_source_or_database(monkeypatch):
     import automation.seo.analytics as analytics
     from shorts_intelligence.config import RuntimeConfig

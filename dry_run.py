@@ -64,18 +64,8 @@ REQUIRED_CONFIG_KEYS = [
 
 EXPECTED_PHASE_STAGES = [
     "transcript_fetch", "download", "transcribe", "highlight", "export",
-    "enhancement", "seo", "thumbnails", "sync", "upload", "analytics",
-    "shorts_intelligence", "provider_health", "event_store_validation",
-]
-
-REQUIRED_PROMPTS = [
-    "HIGHLIGHT_RANKER_SYSTEM", "HIGHLIGHT_RANKER_USER_TEMPLATE",
-    "CANDIDATE_EVAL_SYSTEM", "CANDIDATE_EVAL_USER_TEMPLATE",
-    "SEO_SYSTEM", "SEO_USER_TEMPLATE",
-    "ANALYTICS_SYSTEM", "ANALYTICS_USER_TEMPLATE",
-    "ORCHESTRATOR_SYSTEM",
-    "DEFAULT_SCORING_WEIGHTS", "MIN_QUALITY_THRESHOLD",
-    "MAX_SELECTED_CLIPS", "MAX_CANDIDATES",
+    "enhancement", "seo", "thumbnails", "sync", "upload", "longform",
+    "shorts_intelligence",
 ]
 
 
@@ -330,13 +320,6 @@ def _run_in_sandbox(function, args, kwargs, sandbox: Path, keep: bool):
             if hasattr(module, attr):
                 saved.append((module, attr, getattr(module, attr)))
                 setattr(module, attr, None)
-        if name == "automation.orchestrator":
-            from automation.memory.decision_store import DecisionStore
-            from automation.providers.provider_health import ProviderHealth
-            for attr, replacement in (("_DECISION_STORE", DecisionStore()),
-                                      ("_PROVIDER_HEALTH", ProviderHealth())):
-                saved.append((module, attr, getattr(module, attr)))
-                setattr(module, attr, replacement)
     # Provider token buckets/cooldowns are class-level: each sandboxed run starts fresh.
     from utils.ai_client import AIClient
     for attr in ("_provider_token_buckets", "_provider_cooldown_until"):
@@ -1061,11 +1044,6 @@ def dry_run(url: str,
              skip_sync, skip_seo, auto_sync, auto_upload, auto_schedule, mode)
     log.info("=" * 64)
 
-    from automation.memory.decision_store import DecisionStore as _DS
-    decision_store = _DS()
-    decision_store.clear()
-    event_count_before = 0
-
     validation = {
         "transcript_phase_ran": False,
         "transcript_corrected": False,
@@ -1098,8 +1076,6 @@ def dry_run(url: str,
                 _mod.cfg = _real_cfg
         with _api_intercept_context(video_path):
             import automation.orchestrator as orchestrator
-            decision_store = orchestrator._DECISION_STORE
-            event_count_before = decision_store.count()
             handler = JsonStreamHandler(cap_buf)
             orchestrator.log.addHandler(handler)
             try:
@@ -1284,18 +1260,6 @@ def dry_run(url: str,
     if not struct_records:
         result.failures.append("acceptance: no structured pipeline records captured")
 
-    prompts_ok = True
-    try:
-        import prompts as _p
-        for name in REQUIRED_PROMPTS:
-            if not hasattr(_p, name):
-                prompts_ok = False
-                log.warning("Missing prompt: %s", name)
-    except Exception as e:
-        prompts_ok = False
-        log.warning("Prompts module import failed: %s", e)
-
-    event_count_new = decision_store.count() - event_count_before
 
     return {
         "run_id": rid,
@@ -1313,9 +1277,6 @@ def dry_run(url: str,
         "logged_stages": logged_stages,
         "skipped_stages": skipped_stages,
         "validation": validation,
-        "prompts_ok": prompts_ok,
-        "event_count": event_count_new,
-        "event_types": sorted({event.event_type.value for event in decision_store.get_all_events()}),
         "export_expected": not skip_export,
         "instagram_expected": not skip_export and not skip_seo and os.environ.get("YT_CLIPS_SKIP_INSTAGRAM") != "1",
     }
@@ -1391,34 +1352,24 @@ def _print_validation_report(result: dict):
     print(f"        failure marker written:  {'PASS' if v['seo_marker_written'] else 'n/a'}")
     print(f"        recovered on retry:      {v['seo_recovered']}")
     print()
-    print("  [5] Prompts module:")
-    prompts_ok = result.get("prompts_ok", False)
-    print(f"        all templates present: {'PASS' if prompts_ok else 'FAIL'}")
-    print()
     missing = expected_stages - logged
-    print("  [6] Phase coverage:")
+    print("  [5] Phase coverage:")
     print(f"        expected stages present: {sorted(expected_stages & logged)}")
     if missing:
         print(f"        not run (flag-dependent):{sorted(missing)}")
     print()
-    print("  [7] Event store (automation.decision_store):")
-    event_count = result.get("event_count", 0)
-    print(f"        events emitted:             {event_count}")
-    if event_count:
-        print(f"        event types:               {result.get('event_types', [])}")
-    print()
     insta_gate_ok = not result.get("instagram_expected", False) or _insta_stub_calls["count"] > 0
-    print("  [8] Instagram (stubbed, zero network):")
+    print("  [6] Instagram (stubbed, zero network):")
     print(f"        INSTA(STUB): "
           f"{'PASS' if insta_gate_ok else 'FAIL — stub never invoked'} "
           f"(calls={_insta_stub_calls['count']})")
     print()
-    print("  [9] Thumbnail artifacts (stubbed media; not visual approval):")
+    print("  [7] Thumbnail artifacts (stubbed media; not visual approval):")
     print(f"        expected/generated/preserved/missing: "
           f"{v.get('thumbnails_expected', 0)}/{v.get('thumbnails_generated', 0)}/"
            f"{v.get('thumbnails_preserved', 0)}/{v.get('thumbnails_missing', 0)}")
     print()
-    print("  [10] Editorial preflight (real validation, fixture ASR/HTTP):")
+    print("  [8] Editorial preflight (real validation, fixture ASR/HTTP):")
     print(f"        exports with matching word/edit evidence: {v.get('word_aligned_exports', 0)}")
     print(f"        explicit high-thinking SDK requests:     {v.get('editorial_high_requests', 0)}")
     print(f"        word-ID boundary review requests:        {v.get('boundary_review_requests', 0)}")
@@ -1431,7 +1382,7 @@ def _print_validation_report(result: dict):
             print(f"    - {f}")
     export_ok = not result.get("export_expected", True) or bool(result["exported"])
     ok = (cfg_ok == len(cfg_checks) and result["run_id"] and export_ok and
-          transcript_ok and prompts_ok and insta_gate_ok and
+          transcript_ok and insta_gate_ok and
           not v.get("thumbnails_missing", 0) and not result["failures"])
     print("=" * 70)
     print(f"  OVERALL: {'PASS ✅' if ok else 'CHECK ⚠'}")

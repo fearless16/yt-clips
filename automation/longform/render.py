@@ -8,6 +8,7 @@ MP4 chapters plus a description chapter list. No music, no added audio.
 """
 
 import json
+import os
 import subprocess
 from pathlib import Path
 
@@ -88,11 +89,14 @@ def render_plan(source, plan, out_dir, *, preset="medium"):
         meta += ["[CHAPTER]", "TIMEBASE=1/1000", f"START={int(chapter['start'] * 1000)}",
                  f"END={int(chapter['end'] * 1000)}", f"title={_meta(chapter['title'])}"]
     (parts_dir / "chapters.ffmeta").write_text("\n".join(meta) + "\n", encoding="utf-8")
-    final = out_dir / "longform.mp4"
+    # Written under a temporary name: the orchestrator treats any longform.mp4 as done,
+    # so a killed concat must never leave a truncated file under the final name.
+    final, partial = out_dir / "longform.mp4", out_dir / "longform.partial.mp4"
     subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "concat", "-safe", "0",
                     "-i", str(parts_dir / "list.txt"), "-i", str(parts_dir / "chapters.ffmeta"),
                     "-map", "0", "-map_metadata", "1", "-map_chapters", "1", "-c", "copy",
-                    "-movflags", "+faststart", str(final)], check=True, capture_output=True, timeout=1800)
+                    "-movflags", "+faststart", str(partial)], check=True, capture_output=True, timeout=1800)
+    os.replace(partial, final)
     lines = youtube_chapters(chapters)
     (out_dir / "chapters.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     evidence = {"source": str(source), "title": plan.get("title"), "hook": plan.get("hook"),

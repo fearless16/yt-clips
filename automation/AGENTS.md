@@ -20,7 +20,8 @@ Learning ownership belongs exclusively to `shorts_intelligence/`:
 - policy changes require calibrated positive evidence;
 - complete-thought and clip boundaries are hard gates.
 
-The in-memory `DecisionStore` is runtime telemetry only. Do not add another
+There is no other learner: the in-memory `DecisionStore`, provider health and the
+`Analytics` summary were removed on 2026-12-07 (theatre telemetry). Do not add another
 persistent learner or analytics database.
 
 ```bash

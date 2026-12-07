@@ -4,6 +4,7 @@ One plan for: Shorts that grow the channel, 12–15 min 16:9 long-form cut from 
 (finished in Premiere Pro), plug-and-play modules, multiple thumbnail templates, and
 transcript-grounded metadata. Evidence: `docs/research/` (three reports, 2026-12-06). Defects and
 measurements: `.claude/skills/shorts-automation-guardrails/references/cancer-register.md`.
+Junk removal, quality TODOs and refactor order: `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`.
 
 Status legend: DONE · NEXT · LATER · DECIDE (owner decision needed).
 

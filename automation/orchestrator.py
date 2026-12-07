@@ -25,25 +25,17 @@ import json
 import logging
 import subprocess
 import time
-import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 from inspect import signature
 from pathlib import Path
-from typing import Any
 
-from automation.memory.event_models import EventType, ClipEvent
-from automation.memory.decision_store import DecisionStore
-from automation.providers.provider_health import ProviderHealth
 
 from utils.logger import get_logger, run_phase, new_run_id, log_skipped
 from automation.artifacts import read_metadata
 
 log = get_logger("orchestrator")
-
-_DECISION_STORE: DecisionStore = DecisionStore()
-_PROVIDER_HEALTH: ProviderHealth = ProviderHealth()
 
 
 def _should_upload(*, auto_upload: bool, has_auth: bool) -> bool:
@@ -61,27 +53,6 @@ def _abort_required_stage(
     result.total_seconds = time.monotonic() - started_at
     log.error("[ABORT] required stage failed: %s", failure)
     return result
-
-
-def _emit_event(
-    clip_id: str,
-    event_type: EventType,
-    payload: dict[str, Any] | None = None,
-) -> None:
-    event = ClipEvent(
-        event_id=f"evt-{uuid.uuid4().hex[:8]}",
-        clip_id=clip_id,
-        timestamp=datetime.now(timezone.utc).isoformat(),
-        event_type=event_type,
-        payload_json=json.dumps(payload or {}),
-    )
-    _DECISION_STORE.append_event(event)
-
-
-def _emit_infra_failed(clip_id: str, error: str, stage: str = "") -> None:
-    _emit_event(clip_id, EventType.infra_failed, {
-        "error": error, "stage": stage,
-    })
 
 
 @dataclass
@@ -409,9 +380,7 @@ def run(
                     download_from_drive(filenames=None, dest_dir=shorts_dir)
                     skip_download = True
                     skip_transcribe = True
-                _PROVIDER_HEALTH.record_success("drive")
             except Exception as e:
-                _PROVIDER_HEALTH.record_failure("drive")
                 return _abort_required_stage(result, start, f"stage1b: {e}")
 
         # ── Stage 1c: Download ──────────────────────────────────
@@ -423,10 +392,8 @@ def run(
                     stem = Path(video_path).stem
                     transcript_path = str(Path(transcripts_dir) / f"{stem}.json")
                     highlights_path = str(Path(highlights_dir) / f"{stem}.yaml")
-                    _PROVIDER_HEALTH.record_success("download")
                     ph.set(video_path=video_path)
             except Exception as e:
-                _PROVIDER_HEALTH.record_failure("download")
                 return _abort_required_stage(result, start, f"stage1c: {e}")
         else:
             log_skipped(log, "Download", "download", rid, "--skip-download; using local input", video_path=video_path)
@@ -444,9 +411,7 @@ def run(
                         ph.set(source=result.transcript_source, segments=len(t_data["segments"]))
                     else:
                         raise Exception("Failed to fetch or generate transcript")
-                _PROVIDER_HEALTH.record_success("transcriber")
             except Exception as e:
-                _PROVIDER_HEALTH.record_failure("transcriber")
                 return _abort_required_stage(result, start, f"stage2: {e}")
 
         elif Path(transcript_path).is_file():
@@ -483,28 +448,9 @@ def run(
                         ph.outcome("review", reason="no approved drafts")
                         return _abort_required_stage(result, start,
                                                      "stage3-5: editorial review required; no approved drafts")
-                    for rank_idx, h in enumerate(highlights, 1):
-                        cid = f"{stem}/{h['id']}"
-                        _emit_event(cid, EventType.candidate_created, {
-                            "text": h.get("text", ""),
-                            "start": h.get("start"),
-                            "end": h.get("end"),
-                        })
-                        _emit_event(cid, EventType.candidate_scored, {
-                            "score": h.get("score", 0.0),
-                            "dimension_scores": h.get("dimension_scores", {}),
-                        })
-                        _emit_event(cid, EventType.candidate_ranked, {
-                            "rank": rank_idx,
-                            "total": len(highlights),
-                        })
-
-                    _PROVIDER_HEALTH.record_success("llm")
                     if not highlights:
                         ph.outcome("empty", reason=result.selection_status)
             except Exception as e:
-                _PROVIDER_HEALTH.record_failure("llm")
-                _emit_infra_failed(stem, str(e), stage="stage3-5")
                 return _abort_required_stage(result, start, f"stage3-5: {e}")
         else:
             log_skipped(log, "Discovery + selection", "highlight", rid, "--skip-highlight")
@@ -533,11 +479,6 @@ def run(
                         result.exported = exc.exported
                         result.failures.append(f"stage6: {exc}")
                         ph.outcome("partial" if result.exported else "failed", failures=len(exc.failures))
-                        _emit_infra_failed(stem, str(exc), stage="stage6")
-                    for clip_path in result.exported:
-                        _emit_event(f"{stem}/{clip_path.stem}", EventType.exported, {
-                            "path": str(clip_path),
-                        })
                     if result.exported:
                         try:
                             from shorts_intelligence.bridge import record_exported
@@ -565,17 +506,11 @@ def run(
                     # SEO is now handled per-clip inside export_all()
                     if not skip_seo and result.exported:
                         result.seo_generated = sum(read_metadata(p) is not None for p in result.exported)
-                    if any(f.startswith("stage6:") for f in result.failures):
-                        _PROVIDER_HEALTH.record_failure("export")
-                    else:
-                        _PROVIDER_HEALTH.record_success("export")
                     ph.set(exported=len(result.exported),
                            seo_generated=result.seo_generated)
                     if not result.exported and not result.failures:
                         ph.outcome("empty", reason="no clips exported")
             except Exception as e:
-                _PROVIDER_HEALTH.record_failure("export")
-                _emit_infra_failed(stem, str(e), stage="stage6")
                 result.failures.append(f"stage6: {e}")
         else:
             try:
@@ -646,9 +581,7 @@ def run(
 
                     result.exported = enhanced
                     ph.set(enhanced=len(result.exported), mode=mode)
-                _PROVIDER_HEALTH.record_success("enhancement")
             except Exception as e:
-                _PROVIDER_HEALTH.record_failure("enhancement")
                 result.failures.append(f"stage6b: {e}")
 
         if cfg.get("delivery_qc", {}).get("enabled", False):
@@ -723,9 +656,7 @@ def run(
                     from sync import sync_to_drive
                     export_folder = str(result.exported[0].parent)
                     sync_to_drive(folder_path=export_folder)
-                _PROVIDER_HEALTH.record_success("drive")
             except Exception as e:
-                _PROVIDER_HEALTH.record_failure("drive")
                 result.failures.append(f"stage8a: {e}")
         elif result.exported:
             log_skipped(log, "Drive sync", "sync", rid, "sync not requested or explicitly skipped")
@@ -782,50 +713,17 @@ def run(
                         # Do not feed them a newly jittered time on every retry;
                         # the uploader must validate/reuse (or hold) its receipt.
                         new_deliveries = [clip for clip in eligible if not receipt_path(clip).exists()]
-                        clip_scores: dict[str, float] = {}
-                        for clip_path in new_deliveries:
-                            meta_path = clip_path.with_name(
-                                f"{clip_path.stem}_metadata.json"
-                            )
-                            if meta_path.exists():
-                                try:
-                                    with open(meta_path) as f:
-                                        meta = json.load(f)
-                                    score = (
-                                        meta.get("quality_score")
-                                        or meta.get("seo_score")
-                                        or 0.0
-                                    )
-                                    clip_scores[clip_path.stem] = float(score)
-                                except (ValueError, OSError):
-                                    pass
+                        # Selection order is already best-first; slots are spaced
+                        # against every stream's reservations (shorts_root), and
+                        # avoid_days never produce a slot (scheduler.generate_schedule).
                         assignments = assign_clips_to_slots(
                             clips=[p.stem for p in new_deliveries],
                             interval_hours=interval,
-                            clip_scores=clip_scores or None,
                             schedule_config=cfg.get("upload_schedule", {}),
-                            occupied=occupied_publish_times(paths.get("shorts", "shorts")),
+                            occupied=occupied_publish_times(
+                                paths.get("shorts_root") or paths.get("shorts", "shorts")),
                         ) if new_deliveries else []
                         slot_map = {stem: dt for stem, dt in assignments}
-
-                        # Dead-day gating: if any slot lands on a dead day,
-                        # shift it to the next suitable upload day
-                        from automation.scheduling import is_dead_day, next_upload_day
-                        shifted = 0
-                        for stem, dt in list(slot_map.items()):
-                            day_name = dt.strftime("%A").lower()
-                            if is_dead_day(day_name):
-                                new_dt = next_upload_day(dt)
-                                slot_map[stem] = new_dt
-                                shifted += 1
-                                log.warning(
-                                    "Dead-day gate: %s shifted from %s (%s) → %s (%s)",
-                                    stem, day_name, dt.isoformat(),
-                                    new_dt.strftime("%A").lower(), new_dt.isoformat(),
-                                )
-                        if shifted:
-                            log.info("Dead-day gate shifted %d/%d clips",
-                                     shifted, len(slot_map))
 
                         log.info("Schedule generated for %d clips",
                                  len(assignments))
@@ -855,12 +753,6 @@ def run(
                             if not isinstance(video_id, str) or not video_id.strip():
                                 raise RuntimeError("upload returned no video ID (see upload log for cause)")
                             result.uploaded_count += 1
-                            _emit_event(
-                                f"{stem}/{clip_path.stem}",
-                                EventType.published,
-                                {"privacy": "scheduled" if auto_schedule else privacy, "publish_at": publish_at,
-                                 "youtube_video_id": str(video_id) if video_id else None},
-                            )
                             if video_id:
                                 try:
                                     from shorts_intelligence.bridge import record_upload
@@ -876,10 +768,6 @@ def run(
                                         e,
                                     )
                         except Exception as e:
-                            _emit_infra_failed(
-                                f"{stem}/{clip_path.stem}", str(e),
-                                stage="stage8b_upload",
-                            )
                             log.error("Upload failed for %s: %s",
                                       clip_path.name, e, exc_info=True)
                             result.failures.append(
@@ -894,15 +782,12 @@ def run(
                                         + ", ".join(p.name for p in pending))
                                 break
 
-                    if result.uploaded_count:
-                        _PROVIDER_HEALTH.record_success("youtube")
                     ph.set(uploaded=result.uploaded_count,
                            skipped_no_meta=skipped_no_meta)
                     upload_failures = sum(failure.startswith("stage8b") for failure in result.failures)
                     if upload_failures:
                         ph.outcome("partial", failures=upload_failures)
             except Exception as e:
-                _PROVIDER_HEALTH.record_failure("youtube")
                 result.failures.append(f"stage8b: {e}")
         elif result.exported:
             reason = (
@@ -912,17 +797,7 @@ def run(
             )
             log_skipped(log, "YouTube upload", "upload", rid, reason)
 
-    # Stage 9: telemetry and canonical persistence
     if result.exported:
-        try:
-            with run_phase(log, "stage 9a Analytics", "analytics", run_id=rid):
-                from automation.seo.analytics import Analytics
-                a = Analytics(_DECISION_STORE)
-                summary = a.get_summary()
-                log.debug("[analytics] summary: %s", summary)
-        except Exception as e:
-            result.failures.append(f"stage9a: {e}")
-
         # ── Stage 9: Long-form edit (after Shorts are delivered) ─────
         # One 16:9 edit per stream: the local LLM picks the best parts, code
         # checks them, pauses are cut, chapters written. Never uploaded here
@@ -933,7 +808,14 @@ def run(
                 with run_phase(log, "stage 9 Long-form", "longform", run_id=rid) as ph:
                     from automation.longform.__main__ import make_longform
                     parent = Path(video_path).parent
-                    source_id = parent.name if parent.resolve() != Path(input_dir).resolve() else match_key
+                    source_id = parent.name
+                    if parent.resolve() == Path(input_dir).resolve():
+                        # Unscoped runs (QUICK: youtu.be/local) reuse input/video.mp4 for
+                        # every stream, so the URL alone cannot tell streams apart.
+                        import hashlib
+                        from automation.speech_alignment import _fingerprint
+                        digest = hashlib.sha1(repr(_fingerprint(video_path)).encode()).hexdigest()[:10]
+                        source_id = f"{match_key or 'local'}-{digest}"
                     lf_out = Path(lf_cfg.get("output", "longform")).resolve()
                     done = list((lf_out / source_id).glob("*/longform.mp4"))
                     from automation.post_edit import _duration
@@ -948,23 +830,6 @@ def run(
                         ph.set(status="made", duration=made.get("duration"))
             except Exception as e:
                 log.warning("[stage9] Long-form edit failed (Shorts unaffected): %s", e)
-
-        # Runtime provider health is observational only.
-        try:
-            with run_phase(log, "stage 9d Provider Health",
-                           "provider_health", run_id=rid):
-                for provider in ("transcript", "download", "transcriber", "llm",
-                                 "export", "enhancement", "drive", "youtube"):
-                    stats = _PROVIDER_HEALTH.get_stats(provider)
-                    if stats["total_calls"]:
-                        log.log(logging.WARNING if stats["failures"] else logging.DEBUG,
-                            "[provider_health] %s: status=%s calls=%d ok=%d fail=%d",
-                            provider, stats["status"].value,
-                            stats["total_calls"], stats["successes"],
-                            stats["failures"],
-                        )
-        except Exception as e:
-            result.failures.append(f"stage9d: {e}")
 
         try:
             from shorts_intelligence.bridge import shadow_status
@@ -983,114 +848,3 @@ def run(
                 log.warning("[db_sync] Failed: %s", e)
 
     return result
-
-
-# ═══════════════════════════════════════════════════════════════════════════
-# Orchestrator class — lightweight wrapper for programmatic use
-# ═══════════════════════════════════════════════════════════════════════════
-
-_STAGES = [
-    "download", "transcribe", "score", "rank",
-    "export", "seo", "upload", "cleanup",
-]
-
-_STAGE_EVENT_MAP: dict[str, str] = {
-    "score": "candidate_scored",
-    "rank": "candidate_ranked",
-    "export": "exported",
-    "upload": "published",
-}
-
-
-class Orchestrator:
-    def __init__(
-        self,
-        decision_store: DecisionStore | None = None,
-        clip_scorer: Any = None,
-        clip_ranker: Any = None,
-    ) -> None:
-        self._decision_store: DecisionStore = (
-            decision_store if decision_store is not None else DecisionStore()
-        )
-        self._clip_scorer = clip_scorer
-        self._clip_ranker = clip_ranker
-        self._pipeline_running: bool = False
-        self._last_run: str | None = None
-        self._events_emitted: int = 0
-
-    def run_pipeline(
-        self,
-        url: str,
-        clip_data: dict | None = None,
-        stages: dict[str, bool] | None = None,
-    ) -> dict[str, Any]:
-        self._pipeline_running = True
-        effective_stages = stages if stages is not None else {}
-        clip_id = f"clip-{uuid.uuid4().hex[:8]}"
-        data: dict[str, Any] = {"clip_id": clip_id, "url": url}
-        if clip_data is not None:
-            data.update(clip_data)
-        self.emit_event(clip_id, "candidate_created", {"url": url})
-        stages_completed: list[str] = []
-        errors: list[dict[str, str]] = []
-        for stage_name in _STAGES:
-            if effective_stages.get(stage_name, True):
-                try:
-                    stage_result = self._run_stage(stage_name, data)
-                    stages_completed.append(stage_name)
-                    data.update(stage_result)
-                    event_type = _STAGE_EVENT_MAP.get(stage_name)
-                    if event_type is not None:
-                        self.emit_event(clip_id, event_type, {"stage": stage_name})
-                except Exception as exc:
-                    errors.append({"stage": stage_name, "error": str(exc)})
-        self._pipeline_running = False
-        self._last_run = datetime.now(timezone.utc).isoformat()
-        return {
-            "url": url,
-            "stages_completed": stages_completed,
-            "events_emitted": self._events_emitted,
-            "errors": errors,
-        }
-
-    def _run_stage(self, name: str, data: dict[str, Any]) -> dict[str, Any]:
-        if name == "score" and self._clip_scorer is not None:
-            return self._clip_scorer.score(data)
-        if name == "rank" and self._clip_ranker is not None:
-            clips = data.get("clips", [data])
-            ranked = self._clip_ranker.rank(clips)
-            return {
-                "ranked": ranked,
-                "rank": ranked[0].get("rank") if ranked else None,
-            }
-        return {**data, name: True}
-
-    def emit_event(
-        self,
-        clip_id: str,
-        event_type_str: str,
-        payload: dict[str, Any] | None = None,
-    ) -> None:
-        try:
-            event_type = EventType(event_type_str)
-        except ValueError:
-            raise ValueError(
-                f"Invalid event type: '{event_type_str}'. "
-                f"Valid types: {[e.value for e in EventType]}"
-            )
-        event = ClipEvent(
-            event_id=f"evt-{uuid.uuid4().hex[:8]}",
-            clip_id=clip_id,
-            timestamp=datetime.now(timezone.utc).isoformat(),
-            event_type=event_type,
-            payload_json=json.dumps(payload or {}),
-        )
-        self._decision_store.append_event(event)
-        self._events_emitted += 1
-
-    def get_pipeline_status(self) -> dict[str, Any]:
-        return {
-            "pipeline_running": self._pipeline_running,
-            "last_run": self._last_run,
-            "total_events": self._events_emitted,
-        }

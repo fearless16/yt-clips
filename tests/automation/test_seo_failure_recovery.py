@@ -28,9 +28,6 @@ def existing_export(tmp_path, monkeypatch):
         "upload_schedule": {"interval_hours": 1},
     })
     monkeypatch.setattr("thumbnail.process_all_thumbnails", lambda *_: None)
-    monkeypatch.setattr(
-        "automation.seo.analytics.Analytics.get_summary", lambda *_: {}
-    )
     monkeypatch.setattr("shorts_intelligence.bridge.shadow_status", lambda *_: {})
     monkeypatch.setattr("sync.sync_db_to_drive", lambda: None)
     return clip_path
@@ -98,7 +95,6 @@ def test_stage8b_retries_marker_once_before_scheduling_and_upload(
 
     monkeypatch.setattr("automation.seo.seo.retry_failed_seo", retry)
     monkeypatch.setattr("scheduler.assign_clips_to_slots", assign)
-    monkeypatch.setattr("automation.scheduling.is_dead_day", lambda *_: False)
     monkeypatch.setattr("upload.upload_video", upload)
     monkeypatch.setattr("shorts_intelligence.bridge.record_upload", lambda *_: None)
 
@@ -146,24 +142,12 @@ def test_stage8b_falsey_upload_is_failed_not_published(
         encoding="utf-8",
     )
     (existing_export.parents[2] / "yt_channel_token.json").write_text("{}")
-    emitted = []
-    infra_failures = []
     monkeypatch.setattr("upload.upload_video", lambda *_args, **_kwargs: None)
-    monkeypatch.setattr(
-        "automation.orchestrator._emit_event",
-        lambda *args: emitted.append(args),
-    )
-    monkeypatch.setattr(
-        "automation.orchestrator._emit_infra_failed",
-        lambda *args, **kwargs: infra_failures.append((args, kwargs)),
-    )
 
     result = _run_existing_export(auto_upload=True)
 
     assert result.uploaded_count == 0
     assert any("upload returned no video ID" in failure for failure in result.failures)
-    assert len(infra_failures) == 1
-    assert all(event[1].value != "published" for event in emitted)
 
 
 def test_stage8b_incomplete_thumbnail_is_not_counted_or_published(existing_export, monkeypatch):
@@ -172,17 +156,13 @@ def test_stage8b_incomplete_thumbnail_is_not_counted_or_published(existing_expor
     existing_export.with_name("clip1_metadata.json").write_text(
         json.dumps({"title": "grounded", "description": "specific clip context"}), encoding="utf-8")
     (existing_export.parents[2] / "yt_channel_token.json").write_text("{}")
-    emitted = []
-
     def incomplete(*_args, **_kwargs):
         raise DeliveryIncompleteError("already-uploaded-id", "thumbnail verification pending")
 
     monkeypatch.setattr("upload.upload_video", incomplete)
-    monkeypatch.setattr("automation.orchestrator._emit_event", lambda *args: emitted.append(args))
     result = _run_existing_export(auto_upload=True)
     assert result.uploaded_count == 0
     assert any("already-uploaded-id" in failure and "thumbnail" in failure for failure in result.failures)
-    assert all(event[1].value != "published" for event in emitted)
 
 
 def test_stage8b_schedules_only_clips_with_metadata_after_retry(
@@ -215,7 +195,6 @@ def test_stage8b_schedules_only_clips_with_metadata_after_retry(
         return [("clip2", datetime(2026, 8, 31, tzinfo=timezone.utc))]
 
     monkeypatch.setattr("scheduler.assign_clips_to_slots", assign)
-    monkeypatch.setattr("automation.scheduling.is_dead_day", lambda *_: False)
     monkeypatch.setattr(
         "upload.upload_video",
         lambda path, *_args, **_kwargs: uploads.append(path) or "video-id",

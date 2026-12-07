@@ -35,6 +35,11 @@ SAMPLE_RATE = 48000
 PANEL_INSET = 10
 PROGRESS_Y = 1838
 PROGRESS_H = 8
+# Delivery QC's ceiling is -1 dBTP (true peak). A sample-peak limiter at -2 dBFS let SFX
+# transients reach -0.08 dBTP after AAC, failing QC and discarding the whole finish.
+# Limit on a 4x oversampled signal (inter-sample peaks become samples) with encoder headroom.
+TRUE_PEAK_LIMITER = ("aresample=192000,alimiter=limit=0.66:attack=1:release=50:level=disabled,"
+                     "aresample=48000")
 
 # (pattern over roman words, stock tag). First match wins; phrases first.
 STOCK_CUES = [
@@ -365,7 +370,7 @@ def build_command(source, output, events, duration, scratch, *, start=0.0,
         n += 1
     labels = "[a0]" + "".join(f"[x{j}]" for j in range(len(audio)))
     mix.append(f"{labels}amix=inputs={len(audio) + 1}:duration=first:normalize=0,"
-               "alimiter=limit=0.79:level=disabled[aout]")  # -2 dBFS: QC ceiling is -1 dBTP
+               f"{TRUE_PEAK_LIMITER}[aout]")
     cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error", *inputs,
            "-filter_complex", ";".join(graph + mix), "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-r", str(FPS),
