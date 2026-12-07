@@ -12,6 +12,14 @@ paths:
 channel:
   id: "UCQtCMKPc41MHd7hujVuGm5g"        # your YouTube channel ID
   live_stream_url: "https://www.youtube.com/watch?v=qAA6KKwHLU8"              # static fallback (optional)
+longform:
+  # Stage 9: one 12-14 min 16:9 edit per stream (automation/longform), made after
+  # the Shorts. Local LLM picks the best complete thoughts; code checks ranges;
+  # pauses cut; chapters written. Output only (long-form upload is not built).
+  enabled: true
+  minutes: [12, 14]
+  min_stream_minutes: 30
+  output: longform
 release_review:
   required: true                      # exact media/metadata/cover/source hashes bound before publication
   # auto: clips whose machine checks all PASS are approved and scheduled
@@ -46,6 +54,9 @@ transcription:
   # (R9700): large-v3-turbo beat small on accuracy (names) and speed; -p 2 took 5 min of
   # audio from 41 s to 24 s.
   model: "large-v3-turbo"               # full-source transcript (fallback when no captions)
+  # YouTube captions are the primary transcript; the local LLM (ai.provider) fixes
+  # misheard cricket names in them, line-validated (automation/transcript_fix.py).
+  llm_name_fix: true
   language: "hi"                        # Hindi commentary
   beam_size: 5                          # measured setting; passed to whisper-cli -bs
   threads: 8                            # whisper-cli -t
@@ -149,6 +160,18 @@ export:
   # Hardware encoder — auto-detected in export.py; config is fallback
   encoder: "libx264"                      # h264_videotoolbox (Mac) | h264_nvenc (NVIDIA) | libx264 (CPU)
   encoder_preset: "medium"              # Only used by libx264; videotoolbox ignores this
+  # Finishing pass on every rendered gameplay Short (automation/post_edit.py):
+  # cut measured-silent pauses, then the local LLM's edit plan (memes, stock
+  # cutaways) rendered by effects_layer, one QC-checked encode. On any failure
+  # the plain render stays. No music is ever added (SFX are synthesized).
+  finish:
+    enabled: true
+    trim_pauses: true
+    max_pause: 0.45                     # silences longer than this shrink to a 0.24 s breath
+    silence_db: auto                    # 18 dB under this clip's own speech level
+    effects: true
+    planner: llm                        # llm | rules; a failed LLM plan falls back to rules
+    crf: 16                             # second encode of the Short: one notch finer keeps detail
   denoise_luma_spatial: 0.8              # mild webcam cleanup; preserve skin texture
   denoise_chroma_spatial: 0.6
   denoise_luma_temporal: 1.2

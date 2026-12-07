@@ -1,0 +1,70 @@
+import json
+
+import pytest
+
+from automation.longform import plan as lp
+from automation.longform.render import _stamp
+
+CUES = [{"id": i, "start": i * 10.0, "end": i * 10.0 + 9.5, "text": f"line {i}"} for i in range(120)]
+
+
+def test_prompt_numbers_cues_with_minutes():
+    prompt = lp.build_prompt(CUES[:7], (12, 14))
+    assert "c6@1:00 line 6" in prompt and "Target length: 12-14 minutes" in prompt
+
+
+def test_check_plan_turns_cue_ranges_into_seconds_with_reasons():
+    plan = {"segments": [
+        {"from": 0, "to": 5, "chapter": "Intro take", "why": "x"},          # 59.5 s
+        {"from": "c3", "to": "c8"},                                        # goes back in time
+        {"from": 10, "to": 10},                                            # 9.5 s: too short
+        {"from": 20, "to": 99},                                            # 799.5 s: too long
+        {"from": 200, "to": 201},                                          # not in transcript
+        {"from": "c30", "to": "c40", "chapter": "Bumrah ki pitai"}]}       # 109.5 s
+    segments, rejected = lp.check_plan(plan, CUES, (2, 3))
+    assert [(s["start"], s["end"], s["chapter"]) for s in segments] == [
+        (0.0, 59.5, "Intro take"), (300.0, 409.5, "Bumrah ki pitai")]
+    assert [r["reason"] for r in rejected] == [
+        "overlaps or goes back in time", "10 s is outside 15-180 s",
+        "800 s is outside 15-180 s", "cue ids not in the transcript"]
+
+
+def test_check_plan_trims_an_overlong_plan_and_refuses_a_thin_one():
+    plan = {"segments": [{"from": i * 10, "to": i * 10 + 8} for i in range(10)]}   # 10 x 89.5 s
+    segments, rejected = lp.check_plan(plan, CUES, (10, 12))
+    assert sum(s["end"] - s["start"] for s in segments) <= 12 * 60 * 1.1
+    assert rejected[-1]["reason"] == "over the target length"
+    with pytest.raises(ValueError, match="far under"):
+        lp.check_plan({"segments": [{"from": 0, "to": 3}]}, CUES, (12, 14))
+
+
+def test_plan_longform_uses_the_model_answer(tmp_path):
+    transcript = tmp_path / "video.json"
+    transcript.write_text(json.dumps({"segments": [
+        {"start": str(c["start"]), "end": str(c["end"]), "text": c["text"]} for c in CUES]}))
+
+    class FakeAI:
+        _provider, _model = "local", "fake"
+
+        def generate_json(self, prompt, **kwargs):
+            return json.dumps({"title": "T", "hook": "H", "segments": [{"from": 0, "to": 11, "chapter": "A"}]})
+
+    plan, evidence = lp.plan_longform(transcript, target_minutes=(2, 3), ai=FakeAI())
+    assert plan["title"] == "T" and plan["segments"][0]["end"] == 119.5
+    assert evidence["model"] == "local/fake" and evidence["cues"] == 120
+
+
+def test_chapter_stamps():
+    assert _stamp(0) == "0:00" and _stamp(75.9) == "1:15" and _stamp(3725) == "1:02:05"
+
+
+def test_ffmetadata_values_are_escaped_to_one_line():
+    from automation.longform.render import _meta
+    assert _meta("#IPL; a=b\\c\nnext") == r"\#IPL\; a\=b\\c next"
+
+
+def test_youtube_chapters_start_at_zero_and_fold_short_ones():
+    from automation.longform.render import youtube_chapters
+    chapters = [{"title": "A", "start": 0, "end": 9}, {"title": "B", "start": 9, "end": 60},
+                {"title": "C", "start": 60, "end": 65}, {"title": "D", "start": 65, "end": 120}]
+    assert youtube_chapters(chapters) == ["0:00 B", "1:05 D"]

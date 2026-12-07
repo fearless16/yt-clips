@@ -435,7 +435,8 @@ class AIClient:
 
     def generate_json(self, prompt: str, system_instruction: Optional[str] = None, *,
                       reasoning_effort: Optional[str] = None, max_tokens: int = 16384,
-                      timeout: float = 120) -> str:
+                      timeout: float = 120, thinking: Optional[bool] = None,
+                      temperature: Optional[float] = None) -> str:
         """Strict JSON on the configured route; no silent model/provider fallback.
 
         The caller owns bounded retries and semantic/schema validation. Never
@@ -465,6 +466,8 @@ class AIClient:
             "model": model, "messages": messages,
             "response_format": {"type": "json_object"}, "max_tokens": max_tokens,
         }
+        if temperature is not None:  # e.g. 0 for deterministic corrections
+            kwargs["temperature"] = temperature
         if provider == "deepseek":
             # V4 thinking defaults to high effort. Leave room for the final
             # decision instead of accepting a reasoning-budget-truncated reply.
@@ -474,8 +477,9 @@ class AIClient:
         elif provider == "local":
             # Qwen-style templates: thinking stays in reasoning_content and
             # counts against max_tokens; JSON grammar applies to content only.
-            # An explicit reasoning_effort always thinks; otherwise ai.local_thinking decides.
-            think = bool(reasoning_effort) or self.local_thinking
+            # An explicit reasoning_effort always thinks; otherwise an explicit
+            # thinking flag, then ai.local_thinking, decides.
+            think = bool(reasoning_effort) or (self.local_thinking if thinking is None else thinking)
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": think}}
             timeout = max(timeout, self.local_timeout)
         self._last_provider, self._last_model = provider, model

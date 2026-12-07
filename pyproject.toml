@@ -15,6 +15,7 @@ markers = [
     "gpu: marks GPU-dependent tests (skip when no CUDA available)",
     "slow: marks slow integration tests (deselect with '-m not slow')",
     "premium: marks premium feature tests (YOLO, FILM, GFPGAN)",
+    "real_name_fix: runs the real transcript_fix.fix_transcript_names (with a fake AI)",
 ]
 filterwarnings = [
     "ignore::DeprecationWarning",

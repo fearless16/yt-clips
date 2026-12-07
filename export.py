@@ -1923,6 +1923,7 @@ def export_all(
         """Worker function for parallel export."""
         idx, total, clip_id, start, end, info, analysis = args
         clip_transcript = info.get("speech_segments", transcript_segments or [])
+        retained_asr_text = None  # the edit script: ASR words actually cut
         if info.get("source_identity") is not None:
             from automation.speech_alignment import _fingerprint
             from shorts_intelligence.completeness import completeness_value
@@ -1954,10 +1955,25 @@ def export_all(
                 raise ValueError("Speech alignment held: " + "; ".join(issues))
             info = dict(info)
             from automation.speech_alignment import words_in_range
+            from automation.transcript_words import TranscriptMismatch, transcript_words
             # Contextual ASR segments can contain speech outside the cut. SEO
             # must describe retained words, not the surrounding argument.
             info["text"] = " ".join(str(w.get("word", w.get("text", ""))).strip()
                                     for w in words_in_range(clip_transcript, start, end))
+            retained_asr_text = info["text"]
+            # C14: the source transcript reads far better than range ASR. Its
+            # words, timed by the ASR above, drive captions and packaging; the
+            # cut itself was already checked on the ASR words.
+            try:
+                words, text_evidence = transcript_words(transcript_segments, clip_transcript, start, end)
+                info["text"] = " ".join(w["word"] for w in words)
+                clip_transcript = [{"start": start, "end": end, "text": info["text"], "words": words}]
+                text_evidence["text_source"] = "transcript"
+            except TranscriptMismatch as exc:
+                text_evidence = {"text_source": "asr", "reason": str(exc)}
+            atomic_json(out_dir / f"{clip_id}_text.json", {
+                "source_range": [start, end], "text": info["text"], **text_evidence,
+                "verification": "Transcript text at ASR word times; listening review required"})
         out_file = out_dir / f"{clip_id}.mp4"
         # Assign GPU round-robin for super-res workers
         device = None
@@ -1987,7 +2003,10 @@ def export_all(
                 "completeness": info.get("completeness"),
                 "semantic_review": info.get("semantic_review", "NOT CHECKED"),
                 "timeline": analysis.get("edit_timeline", []),
-                "text": info.get("text", ""),
+                # The cut's ASR words (checked against _speech.json); display_text
+                # is what captions and SEO used (see _text.json for its source).
+                "text": info.get("text", "") if retained_asr_text is None else retained_asr_text,
+                "display_text": info.get("text", ""),
                 "active_crop": analysis.get("export_strategy", {}).get("active_crop"),
                 "layout_type": analysis.get("layout", {}).get("layout_type"),
                 "portrait_layout": analysis.get("portrait_layout"),

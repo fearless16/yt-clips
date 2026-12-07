@@ -47,31 +47,35 @@ def test_decode_whisper_output_never_falls_back_to_single_byte_codecs():
 from transcribe import correct_segments_with_llm, transcribe
 from automation.transcript import fetch
 
+@pytest.mark.real_name_fix
 def test_correct_segments_with_llm_success():
+    """Whisper backup path: the same validated local-LLM name fix as captions."""
     mock_segments = [
-        {"start": 0.0, "end": 2.0, "text": "coaly hit a six"},
+        {"start": 0.0, "end": 2.0, "text": "kohly hit a six"},
         {"start": 2.0, "end": 4.0, "text": "bumra bowled a fast delivery"}
     ]
     with patch("utils.ai_client.AIClient") as MockAIClient:
         instance = MockAIClient.return_value
-        instance.groq_api_key = "test_key"
-        instance.generate_text.return_value = "0: Kohli hit a six\n1: Bumrah bowled a fast delivery"
-        
+        instance.generate_json.return_value = json.dumps({"fixes": [
+            {"i": 0, "text": "Kohli hit a six"}, {"i": 1, "text": "Bumrah bowled a fast delivery"}]})
+
         corrected = correct_segments_with_llm(mock_segments)
         assert corrected[0]["text"] == "Kohli hit a six"
         assert corrected[1]["text"] == "Bumrah bowled a fast delivery"
+        assert instance.generate_json.call_args.kwargs["thinking"] is False
 
+
+@pytest.mark.real_name_fix
 def test_correct_segments_with_llm_failure_recovery():
     mock_segments = [
-        {"start": 0.0, "end": 2.0, "text": "coaly hit a six"}
+        {"start": 0.0, "end": 2.0, "text": "kohly hit a six"}
     ]
     with patch("utils.ai_client.AIClient") as MockAIClient:
         instance = MockAIClient.return_value
-        instance.groq_api_key = "test_key"
-        instance.generate_text.side_effect = Exception("API error")
-        
+        instance.generate_json.side_effect = Exception("API error")
+
         corrected = correct_segments_with_llm(mock_segments)
-        assert corrected[0]["text"] == "coaly hit a six"
+        assert corrected[0]["text"] == "kohly hit a six"
 
 def _fake_asr(monkeypatch, segments=None, backend="rocm", language="hi", error=None):
     """Stub the audio extract and whisper.cpp run; the real CLI never starts in unit tests."""

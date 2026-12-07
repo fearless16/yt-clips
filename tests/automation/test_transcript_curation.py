@@ -192,7 +192,11 @@ def test_different_asr_wording_requires_explicit_word_id_edit_then_fresh_final_r
         [{"proposals": [proposal(i) for i in range(4)]}, edits, final()], segments)
     assert len(result) == 3
     assert ai.generate_json.call_count == 3
-    assert "kriket" in ai.generate_json.call_args_list[-1].args[0]
+    # The reviewer reads the caption transcript; the retained ASR wording stays the
+    # export script, and a different one gets a fresh review (cache evidence, C14).
+    review = json.loads(ai.generate_json.call_args_list[-1].args[0].split("\nPrevious response")[0])
+    assert all(c["text_source"] == "transcript" and "cricket" in c["text"] for c in review["candidates"])
+    assert all("kriket" in item["text"] for item in result)
     assert all(not item.get("boundary_review_required") for item in result)
     assert all(completeness_value(item) is True for item in result)
 

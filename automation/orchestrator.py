@@ -923,6 +923,32 @@ def run(
         except Exception as e:
             result.failures.append(f"stage9a: {e}")
 
+        # ── Stage 9: Long-form edit (after Shorts are delivered) ─────
+        # One 16:9 edit per stream: the local LLM picks the best parts, code
+        # checks them, pauses are cut, chapters written. Never uploaded here
+        # (long-form upload is not built); a failure never touches the Shorts.
+        lf_cfg = cfg.get("longform", {})
+        if lf_cfg.get("enabled", False) and not skip_export and not sample_minutes:
+            try:
+                with run_phase(log, "stage 9 Long-form", "longform", run_id=rid) as ph:
+                    from automation.longform.__main__ import make_longform
+                    parent = Path(video_path).parent
+                    source_id = parent.name if parent.resolve() != Path(input_dir).resolve() else match_key
+                    lf_out = Path(lf_cfg.get("output", "longform")).resolve()
+                    done = list((lf_out / source_id).glob("*/longform.mp4"))
+                    from automation.post_edit import _duration
+                    if done:
+                        ph.set(status="exists", path=str(done[0]))
+                    elif _duration(video_path) < 60 * float(lf_cfg.get("min_stream_minutes", 30)):
+                        ph.set(status="stream too short")
+                    else:
+                        made = make_longform(source_id, source=video_path, transcript=transcript_path,
+                                             minutes=tuple(lf_cfg.get("minutes", [12, 14])),
+                                             output=lf_out)
+                        ph.set(status="made", duration=made.get("duration"))
+            except Exception as e:
+                log.warning("[stage9] Long-form edit failed (Shorts unaffected): %s", e)
+
         # Runtime provider health is observational only.
         try:
             with run_phase(log, "stage 9d Provider Health",

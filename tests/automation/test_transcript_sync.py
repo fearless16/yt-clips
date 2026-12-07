@@ -26,6 +26,14 @@ def word(start, end, text="retained", probability=0.99):
     return {"start": start, "end": end, "word": text, "probability": probability}
 
 
+def spoken(start, end, text="retained", probability=0.99):
+    """Evenly spaced words of <=3.5 s: one ASR word over 5 s is swallowed speech (C14)."""
+    count = max(1, math.ceil((end - start) / 3.5))
+    step = (end - start) / count
+    return [word(start + i * step, end if i == count - 1 else start + (i + 1) * step, text, probability)
+            for i in range(count)]
+
+
 def test_loader_preserves_word_text_timing_and_provenance(tmp_path):
     segment = {"start": 10.25, "end": 20.75, "text": "corrected words",
                "words": [word(10.25, 20.75)], "timing_method": "reviewed alignment"}
@@ -68,7 +76,7 @@ def test_missing_or_empty_transcript_runs_contextual_asr(batch, monkeypatch, con
     if contents is not None:
         path.write_text(contents)
     segments = [{"start": 8.25, "end": 22.75, "text": "outside retained outside",
-        "words": [word(8.25, 9, "before"), word(10.25, 20.75), word(21, 22.75, "after")]}]
+        "words": [word(8.25, 9, "before"), *spoken(10.25, 20.75), word(21, 22.75, "after")]}]
     asr = Mock(return_value=segments)
     monkeypatch.setattr("automation.speech_alignment.transcribe_range", asr)
     outputs = run()
@@ -76,19 +84,24 @@ def test_missing_or_empty_transcript_runs_contextual_asr(batch, monkeypatch, con
     assert captured["segments"] == segments
     assert asr.call_args.kwargs["context_seconds"] == 2.0
     edit = json.loads(outputs[0].with_name("clip1_edit.json").read_text())
-    assert edit["text"] == "retained"  # no context leakage into packaging
+    assert edit["text"] == "retained retained retained"  # no context leakage into packaging
 
 
 def test_reviewed_words_are_reused_without_retranscription(batch, monkeypatch):
     path, captured, run = batch
-    segments = [{"start": 10.25, "end": 20.75, "text": "corrected retained",
-                 "words": [word(10.25, 20.75, "corrected retained")]}]
+    segments = [{"start": 10.25, "end": 20.75, "text": "corrected retained speech",
+                 "words": [word(10.25, 13.75, "corrected"), word(13.75, 17.25, "retained"),
+                           word(17.25, 20.75, "speech")]}]
     path.write_text(json.dumps({"segments": segments}))
     asr = Mock(side_effect=AssertionError("Do not replace existing word evidence"))
     monkeypatch.setattr("automation.speech_alignment.transcribe_range", asr)
     assert len(run()) == 1
-    assert captured["segments"] == segments
     asr.assert_not_called()
+    # Captions carry the transcript words, timed by the reused ASR letters (C14).
+    words = captured["segments"][0]["words"]
+    assert [w["word"] for w in words] == ["corrected", "retained", "speech"]
+    assert words[0]["start"] == 10.25 and words[-1]["end"] == 20.75
+    assert all(w["timing"] == "asr_letters" for w in words)
 
 
 def test_per_highlight_caption_opt_in_uses_same_asr_contract(batch, monkeypatch):
@@ -96,7 +109,7 @@ def test_per_highlight_caption_opt_in_uses_same_asr_contract(batch, monkeypatch)
     monkeypatch.setitem(export.cfg["export"], "captions", {"enabled": False, "require_word_timing": True})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {
         "export_strategy": {}, "layout": {"layout_type": "solo"}, "caption_overlay": {"enabled": True}})
-    asr = Mock(return_value=[{"start": 10.25, "end": 20.75, "words": [word(10.25, 20.75)]}])
+    asr = Mock(return_value=[{"start": 10.25, "end": 20.75, "words": spoken(10.25, 20.75)}])
     monkeypatch.setattr("automation.speech_alignment.transcribe_range", asr)
     assert len(run()) == 1
     asr.assert_called_once()
@@ -106,7 +119,8 @@ def test_missing_confidence_is_flagged_not_held_or_retranscribed(batch, monkeypa
     # Confidence is a caption-review flag (cancer register C2), never a cut-killer.
     path, _, run = batch
     path.write_text(json.dumps([{"start": 10.25, "end": 20.75, "words": [
-        {"start": 10.25, "end": 20.75, "word": "corrected"}]}]))
+        {"start": 10.25, "end": 13.75, "word": "corrected"}, {"start": 13.75, "end": 17.25, "word": "source"},
+        {"start": 17.25, "end": 20.75, "word": "words"}]}]))
     asr = Mock()
     monkeypatch.setattr("automation.speech_alignment.transcribe_range", asr)
     assert len(run()) == 1
@@ -129,7 +143,7 @@ def test_partial_word_evidence_is_held_without_overwriting_corrections(batch, mo
 @pytest.mark.parametrize("sync_result", [False, None])
 def test_failed_or_unknown_av_timing_holds_batch(batch, monkeypatch, sync_result):
     path, _, run = batch
-    path.write_text(json.dumps([{"start": 10.25, "end": 20.75, "words": [word(10.25, 20.75)]}]))
+    path.write_text(json.dumps([{"start": 10.25, "end": 20.75, "words": spoken(10.25, 20.75)}]))
     monkeypatch.setattr(export, "_validate_av_sync", lambda *a: sync_result)
     with pytest.raises(RuntimeError, match="encoded A/V timing failed or unavailable"):
         run()
@@ -142,14 +156,14 @@ def test_invalid_or_boundary_crossing_words_cannot_pass(bounds):
 
 
 def test_only_selected_words_affect_gaps_and_confidence():
-    segments = [{"words": [word(0, 1, probability=0), word(10, 20), word(99, 100, probability=0)]}]
+    segments = [{"words": [word(0, 1, probability=0), *spoken(10, 20), word(99, 100, probability=0)]}]
     assert alignment_issues(segments, 10, 20) == []
 
 
 @pytest.mark.parametrize("probability", [None, "unknown", math.nan, -0.1, 1.1])
 def test_invalid_confidence_is_an_explicit_flag_not_a_hold(probability):
     from automation.speech_alignment import alignment_flags
-    segments = [{"words": [word(10, 20, probability=probability)]}]
+    segments = [{"words": spoken(10, 20, probability=probability)}]
     assert alignment_issues(segments, 10, 20) == []
     assert any("confidence unavailable" in flag for flag in alignment_flags(segments, 10, 20))
 

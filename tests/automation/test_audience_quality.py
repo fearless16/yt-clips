@@ -43,6 +43,22 @@ def test_edge_dead_air_is_held_and_low_confidence_is_flagged():
         [{"words": [{"start": 10, "end": 11, "word": "x", "probability": 0.1}]}], 10, 11))
 
 
+def test_swallowed_speech_word_is_a_cut_defect():
+    """C14 run 0c8e1325: whisper.cpp returned one 16.8 s word over spoken speech."""
+    words = [{"start": 0.0, "end": 0.4, "word": "a", "probability": 0.9},
+             {"start": 0.4, "end": 17.2, "word": "bhi", "probability": 0.9},
+             {"start": 17.2, "end": 17.6, "word": "b", "probability": 0.9}]
+    issues = alignment_issues([{"words": words}], 0.0, 17.6)
+    assert any("Swallowed speech" in issue for issue in issues)
+
+
+def test_held_shout_under_limit_is_not_a_cut_defect():
+    words = [{"start": 0.0, "end": 0.4, "word": "a", "probability": 0.9},
+             {"start": 0.4, "end": 4.0, "word": "chhakkaaa", "probability": 0.9},
+             {"start": 4.0, "end": 4.4, "word": "b", "probability": 0.9}]
+    assert alignment_issues([{"words": words}], 0.0, 4.4) == []
+
+
 def test_edit_map_preserves_fractional_times_and_speed():
     part = RetainedPart(10.25, 20.75, 1.25)
     assert part.output_time(11.5) == 1

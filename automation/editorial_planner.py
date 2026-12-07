@@ -92,10 +92,15 @@ class _Requests:
                                "requests": self.cache, "calls_this_run": self.used,
                                "attempts": self.records, **self.state})
 
-    def ask(self, stage, payload, instruction, field):
+    def ask(self, stage, payload, instruction, field, evidence=None):
+        """``evidence`` joins the cache key without being sent: the review shows
+        transcript text, which a re-decoded ASR script does not change, yet a
+        changed script must not inherit its previous attestation."""
         identity = {"version": VERSION, "source": self.source, "route": self.route,
                     "stage": stage, "payload": payload, "system": instruction,
                     "settings": self.settings}
+        if evidence is not None:
+            identity["evidence"] = evidence
         key = _digest(identity)
         cached = self.cache.get(key)
         if isinstance(cached, dict) and isinstance(cached.get(field), list):
@@ -162,8 +167,10 @@ not a translation or a correction. Do not supply estimated word timestamps.
 """
 
 _REVIEW = """You are the final Shorts editor for a cricket live-stream channel; banter
-and live moments qualify on the same bar as cricket. The candidates now contain ONLY
-the actual retained word-timed speech, not surrounding caption text. Compare them
+and live moments qualify on the same bar as cricket. Each candidate's text is ONLY
+the speech retained inside its word-timed cut: text_source "transcript" is the
+stream's caption transcript cut at ASR word times (edge words may be off by one);
+"asr" is raw range ASR, which may join or mishear words. Compare them
 all, and choose the strongest 2-3 DISTINCT complete clips plus up to 3 ranked reserves.
 This is a target, never permission to approve weak or incomplete material. Each
 selection needs an understandable opening, necessary setup and a specific payoff
@@ -444,11 +451,33 @@ def _suggestions(candidates, section, limit=25):
     return hints
 
 
-def _review_payload(aligned, target, maximum):
-    return {"stage": "final_review", "target_min": target, "target_max": maximum,
-        "candidates": [{"candidate_id": i+1, "start": item["start"], "end": item["end"],
-            "text": item["text"], "source_cue_ids": item["source_cue_ids"]}
-                       for i, item in enumerate(aligned)]}
+def _review_text(item, segments):
+    """Transcript words for the aligned cut, timed by its ASR (C14: whisper text
+    made the reviewer reject complete thoughts as "mid-sentence")."""
+    from automation.transcript_words import transcript_text
+    text, evidence = item["text"], {"text_source": "asr", "reason": "no transcript or ASR words"}
+    if item.get("speech_segments") and segments:
+        try:
+            text, evidence = transcript_text(segments, item["speech_segments"], item["start"], item["end"])
+        except (TypeError, ValueError) as exc:
+            evidence["reason"] = str(exc)
+    # Recomputed every review: a boundary repair moves start/end.
+    item.update(review_text=text, review_text_evidence=evidence)
+    return text, evidence["text_source"]
+
+
+def _retained_scripts(aligned):
+    """The ASR words each cut retains (the review cache key's evidence)."""
+    return [item.get("text", "") for item in aligned]
+
+
+def _review_payload(aligned, target, maximum, segments=None):
+    candidates = []
+    for i, item in enumerate(aligned):
+        text, source = _review_text(item, segments)
+        candidates.append({"candidate_id": i+1, "start": item["start"], "end": item["end"],
+                           "text": text, "text_source": source, "source_cue_ids": item["source_cue_ids"]})
+    return {"stage": "final_review", "target_min": target, "target_max": maximum, "candidates": candidates}
 
 
 def _heuristic_fallback(candidates, video_path, config, cache_dir, context, target, decision):
@@ -555,8 +584,8 @@ def curate_clips(segments, candidates, video_path, config, context, evidence_pat
                 if round_number == 0:
                     continue
                 break
-            payload = _review_payload(aligned, target, maximum)
-            answer = requests.ask("final_review", payload, _REVIEW, "selected")
+            payload = _review_payload(aligned, target, maximum, segments)
+            answer = requests.ask("final_review", payload, _REVIEW, "selected", _retained_scripts(aligned))
             result, reserves = _finalize(answer, aligned, maximum, decision)
             context["editorial_reserves"] = reserves
             decision.update(response=answer, considered_windows=[[c["start"], c["end"]] for c in aligned])
@@ -570,7 +599,8 @@ def curate_clips(segments, candidates, video_path, config, context, evidence_pat
                     replacements = {tuple(item["source_cue_ids"]): item for item in recovered}
                     aligned = [replacements.get(tuple(item["source_cue_ids"]), item) for item in aligned]
                     # A changed script cannot inherit its previous attestation.
-                    answer = requests.ask("final_review", _review_payload(aligned, target, maximum), _REVIEW, "selected")
+                    answer = requests.ask("final_review", _review_payload(aligned, target, maximum, segments), _REVIEW,
+                                           "selected", _retained_scripts(aligned))
                     result, reserves = _finalize(answer, aligned, maximum, decision)
                     reviewed = {tuple(c["source_cue_ids"]) for c in result + reserves}
                     for record in decision.get("speech_recoveries", []):

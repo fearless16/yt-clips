@@ -85,51 +85,19 @@ def transcribe(video_path: str, output_path: str):
 
 
 def correct_segments_with_llm(segments: list[dict]) -> list[dict]:
-    """Correct misheard player/team names in transcript segments using LLM."""
+    """Correct misheard player/team names with the configured (local) LLM.
+
+    Same validated pass as the caption transcript (automation.transcript_fix):
+    only small in-place name edits are applied; a failed call keeps the text.
+    """
     if not segments:
         return segments
-
-    from utils.ai_client import AIClient
     try:
-        ai = AIClient()
-    except Exception:
-        return segments
-
-    if not (ai.opencode_api_key or ai.nvidia_api_key):
-        return segments
-
-    log.info("Running LLM transcript correction pass...")
-    lines = [f"{i}: {seg['text']}" for i, seg in enumerate(segments)]
-    input_text = "\n".join(lines)
-
-    system_instruction = (
-        "You are an expert Indian/Pakistani cricket transcript editor. "
-        "Your task is to correct misheard player names (e.g. Kohli, Dhoni, Rohit, Starc, Bumrah, Shami, Hardik), "
-        "team names, tournaments, and venues in the provided indexed transcript lines. "
-        "Preserve the index (number followed by colon) at the start of each line. "
-        "Do NOT change the meaning or translate. Output ONLY the corrected lines, one per line."
-    )
-
-    try:
-        response = ai.generate_text(f"Correct these transcript lines:\n\n{input_text}", system_instruction=system_instruction)
-        if response:
-            corrected_map = {}
-            for line in response.strip().splitlines():
-                parts = line.split(":", 1)
-                if len(parts) == 2:
-                    try:
-                        idx = int(parts[0].strip())
-                        val = parts[1].strip()
-                        corrected_map[idx] = val
-                    except ValueError:
-                        pass
-
-            # Validate before applying: index must exist, non-empty, sane length.
-            # Stops a misbehaving model from silently rewriting/translating lines.
-            from utils.transcript_postproc import validate_and_apply_llm_corrections
-            segments, applied, rejected = validate_and_apply_llm_corrections(segments, corrected_map)
-            log.info("LLM transcript correction: %d applied, %d rejected", applied, rejected)
+        from utils.config import load_config
+        if not load_config().get("transcription", {}).get("llm_name_fix", True):
+            return segments
+        from automation.transcript_fix import fix_transcript_names
+        segments, _evidence = fix_transcript_names(segments)
     except Exception as e:
         log.warning(f"LLM transcript correction failed: {e}")
-
     return segments

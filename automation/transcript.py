@@ -30,6 +30,14 @@ from ._cache import TRANSCRIPT_CACHE
 log = logging.getLogger("transcript")
 
 
+def _cfg_transcription() -> dict:
+    try:
+        from utils.config import load_config
+        return dict(load_config().get("transcription") or {})
+    except Exception:
+        return {}
+
+
 def _language_preference() -> list[str]:
     """The stream's own language first: an English track on a Hindi stream is
     an auto-translation or mis-tagged ASR, worse than the Hindi captions."""
@@ -370,7 +378,10 @@ def format_for_llm(segments: list[dict], max_seconds: float | None = None, max_s
 def fetch(url: str, output_path: str | None = None, video_path: str | None = None) -> dict:
     """Fetch transcript for *url*.
 
-    Priority: YouTube Data API → youtube-transcript-api → yt-dlp VTT → local Whisper.
+    Priority: YouTube Data API → youtube-transcript-api → yt-dlp VTT → local Whisper
+    (whisper.cpp is the backup only). Caption transcripts then get the
+    cricket spelling pass and the validated local-LLM name fix
+    (``automation.transcript_fix``), recorded as ``name_fix``.
     Results cached 1h per video_id.
 
     Args:
@@ -421,12 +432,22 @@ def fetch(url: str, output_path: str | None = None, video_path: str | None = Non
     # The local_whisper path is already corrected inside transcribe(); applying
     # the (idempotent) spelling pass here ensures api/vtt transcripts — the
     # common case — are corrected too. Cheap, deterministic, no network.
-    if result.get("segments") and result.get("source") in ("api", "vtt"):
+    # youtube_api is the primary source and was skipped here before (C14).
+    if result.get("segments") and result.get("source") in ("youtube_api", "api", "vtt"):
         try:
             from utils.transcript_postproc import correct_segments
             result["segments"], _n = correct_segments(result["segments"])
         except Exception:
             pass
+        # Local-LLM name fix on the caption transcript (whisper output gets its
+        # own pass inside transcribe()). Validated per line; never blocks.
+        if _cfg_transcription().get("llm_name_fix", True):
+            from automation import transcript_fix
+            try:
+                result["segments"], result["name_fix"] = transcript_fix.fix_transcript_names(result["segments"])
+            except Exception as exc:
+                log.warning("Transcript name fix skipped for %s: %s", video_id, exc)
+                result["name_fix"] = {"skipped": str(exc)}
 
     TRANSCRIPT_CACHE.set(video_id, result)
     if output_path and result.get("segments"):

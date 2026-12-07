@@ -8,7 +8,8 @@ description: How a LOCAL model (Qwen4-35B-A3B, Qwen3.8-27B, Gemma 4 via llama-sw
 You are a strong but small-active model (Qwen4-35B-A3B runs 3B parameters per token). You are fast
 and cheap, so you can afford to **check more, not guess more**. Your failure modes are known; this
 manual is the defence. Then load the task skill: `shorts-automation-guardrails` (always, for
-automation/), `shorts-cut-quality`, `shorts-publish-path`, `content-quality-playbook`.
+automation/), `shorts-cut-quality`, `shorts-publish-path`, `content-quality-playbook`,
+`shorts-auto-edit` (effects, stock, memes, Premiere Pro).
 
 ## 1. Your known failure modes (and the defence)
 

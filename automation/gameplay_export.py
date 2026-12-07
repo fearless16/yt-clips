@@ -225,9 +225,17 @@ def render_gameplay_clip(source, start, end, output, analysis, transcript, confi
     if (current_library["manifest_sha256"] != selected["manifest_sha256"]
             or selected["asset"] not in current_library["assets"]):
         raise ValueError("Gameplay permissions or media changed during rendering")
+    timeline = [{"source_start": start, "source_end": end, "speed": 1.0,
+                 "output_start": 0.0, "output_end": end-start}]
+    if (options.get("finish") or {}).get("enabled", False):
+        # Pause cuts + LLM edit plan + effects on the encoded file; on any failure
+        # the plain render above stays (evidence says why). No new hold gate.
+        from automation.post_edit import finish_clip
+        timeline, finish = finish_clip(output, timeline, config)
+        atomic_json(output.with_name(output.stem+"_finish.json"), finish)
+        evidence["finish"] = {k: finish.get(k) for k in ("status", "removed_seconds", "error")}
     evidence["media_sha256"] = sha256(output)
     atomic_json(output.with_name(output.stem+"_gameplay.json"), evidence)
     analysis["gameplay_layout"] = evidence
-    analysis["edit_timeline"] = [{"source_start": start, "source_end": end, "speed": 1.0,
-                                  "output_start": 0.0, "output_end": end-start}]
+    analysis["edit_timeline"] = timeline
     return str(output)

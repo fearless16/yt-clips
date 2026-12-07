@@ -40,8 +40,11 @@ def test_garbled_primary_is_redecoded_before_whole_source_rediscovery(tmp_path, 
     assert [kw["context_seconds"] for _, kw in calls] == [3, 3, 3]
     payloads = [json.loads(c.args[0]) for c in ai.generate_json.call_args_list]
     assert [p["stage"] for p in payloads] == ["discovery", "final_review", "final_review"]
-    assert "garbled" in payloads[1]["candidates"][0]["text"]
-    assert "garbled" not in payloads[2]["candidates"][0]["text"]
+    # The reviewer reads transcript text, so the re-decode leaves the payload alike;
+    # the changed ASR script still forces a fresh review (cache evidence, C14).
+    assert payloads[1] == payloads[2]
+    assert payloads[1]["candidates"][0]["text_source"] == "transcript"
+    assert "garbled" not in payloads[1]["candidates"][0]["text"]
     assert result[0]["speech_recovery"]["prior_alignment_attempts"][0]["model"] == "medium"
     assert context["editorial_decision"]["speech_recoveries"][0]["status"] == "TEXT_REVIEWED"
     # Same source, same evidence: cached ASR AND decisions, no manual script.

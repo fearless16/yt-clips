@@ -304,7 +304,8 @@ def words_in_range(segments: list[dict], start: float, end: float) -> list[dict]
 
 def alignment_issues(segments: list[dict], start: float, end: float) -> list[str]:
     """Hard cut-integrity defects only: invalid/straddled/overlapping words,
-    no speech, or dead air at the hook/payoff. Pauses inside the clip and ASR
+    no speech, swallowed speech (one word over MAX_WORD_SECONDS), or dead air
+    at the hook/payoff. Pauses inside the clip and ASR
     confidence are review flags (alignment_flags), never cut-killers: a wicket
     roar or stunned silence is often the best beat of the clip."""
     try:
@@ -318,6 +319,11 @@ def alignment_issues(segments: list[dict], start: float, end: float) -> list[str
         issues.append(f"Dead air at opening exceeds {EDGE_GAP_SECONDS}s")
     if end - words[-1]["end"] > EDGE_GAP_SECONDS:
         issues.append(f"Dead air at ending exceeds {EDGE_GAP_SECONDS}s")
+    swallowed = max(words, key=lambda w: w["end"] - w["start"])
+    if swallowed["end"] - swallowed["start"] > MAX_WORD_SECONDS:
+        issues.append(f"Swallowed speech: one ASR word spans "
+                      f"{swallowed['end'] - swallowed['start']:.1f}s at {swallowed['start']:.1f}s "
+                      f"(over {MAX_WORD_SECONDS}s); captions would drop that speech")
     probabilities = _probabilities(words)
     if probabilities and sum(probabilities) / len(probabilities) < MIN_MEAN_PROBABILITY:
         issues.append(f"ASR mean confidence below {MIN_MEAN_PROBABILITY}: speech unintelligible to ASR")
@@ -329,6 +335,12 @@ def alignment_issues(segments: list[dict], start: float, end: float) -> list[str
 # real Hinglish sources (cancer register C2): measure before tightening.
 EDGE_GAP_SECONDS = 1.5
 MIN_MEAN_PROBABILITY = 0.4
+# One whisper.cpp "word" covering many seconds is speech the ASR swallowed
+# (C14 run 0c8e1325: "भी" spanned 16.8 s and hid a whole example, so burned
+# captions skipped it). Measured 2026-12-06 over 187 cached attempts / 15,229
+# words: p99 2.12 s, 56 words > 5 s and 41 > 8 s (hallucinated repeats or
+# swallowed stretches). A held shout stays well under 5 s.
+MAX_WORD_SECONDS = 5.0
 FLAG_GAP_SECONDS = 2.0
 FLAG_MEAN_PROBABILITY = 0.75
 

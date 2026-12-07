@@ -2,6 +2,20 @@
 
 ---
 
+## Local models and current plan
+
+- LLM stages run on local `qwen4-35b-a3b` via llama-swap (`config.yaml` → `ai`); no cloud fallback.
+- Local agents (OpenCode etc.): load skill `local-model-operating-manual` first, then
+  `content-quality-playbook` and the `shorts-*` skills in `.claude/skills/`
+  (`shorts-auto-edit` for effects, stock, memes and Premiere Pro).
+- Plan: `docs/ROADMAP-2026-12.md`. Research evidence: `docs/research/`.
+- Editing runs inside the pipeline: each gameplay Short gets pauses cut + the LLM edit plan
+  (`automation/post_edit.py`, `export.finish`), and each stream gets a 12–14 min long-form
+  edit (`automation/longform/`, stage 9, `longform:`). Measure edit-plan changes with
+  `tools/eval_edit_plan.py` before shipping them. No music is ever added.
+
+---
+
 ## Testing (MANDATORY)
 
 **Every code change MUST be validated before commit:**
