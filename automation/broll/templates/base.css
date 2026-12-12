@@ -1,0 +1,24 @@
+@font-face{font-family:Oxanium;src:url('{{FONT_URI}}');font-weight:200 800}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{width:1080px;height:440px;background:transparent;overflow:hidden}
+body{font-family:Oxanium,sans-serif;color:#f6fbff}
+/* palette per seed variant: --acc main accent, --acc2 second tone */
+body[data-v="0"]{--acc:#ffc21a;--acc2:#ff8a1a;--glow:#ffc21a66}
+body[data-v="1"]{--acc:#37f0ff;--acc2:#3b8dff;--glow:#37f0ff66}
+body[data-v="2"]{--acc:#a6ff4d;--acc2:#2ed6a0;--glow:#a6ff4d66}
+.wrap{position:absolute;left:60px;top:40px;width:960px;height:360px;
+  filter:drop-shadow(0 14px 22px rgba(0,0,0,.55)) drop-shadow(0 0 18px var(--glow))}
+/* angular cut-corner frame: outer layer is the border, inner layer the glass */
+.frame,.inner{position:absolute;clip-path:polygon(0 0,calc(100% - 46px) 0,100% 46px,100% 100%,46px 100%,0 calc(100% - 46px))}
+.frame{inset:0;background:linear-gradient(135deg,var(--acc),transparent 38%,transparent 62%,var(--acc2))}
+.inner{inset:3px;background:
+  radial-gradient(120% 90% at 0% 0%,rgba(255,255,255,.10),transparent 55%),
+  linear-gradient(135deg,rgba(6,12,26,.93),rgba(14,8,34,.93))}
+.stripe{position:absolute;left:0;top:0;bottom:0;width:14px;background:linear-gradient(180deg,var(--acc),var(--acc2))}
+.chip{position:absolute;left:46px;top:30px;padding:6px 20px 6px 18px;font:800 italic 30px/1 Oxanium,sans-serif;
+  letter-spacing:5px;color:#08101e;background:linear-gradient(90deg,var(--acc),var(--acc2));
+  transform:skewX(-10deg);text-transform:uppercase}
+.chip span{display:inline-block;transform:skewX(10deg)}
+.tick{position:absolute;right:62px;top:40px;width:120px;height:8px;
+  background:repeating-linear-gradient(90deg,var(--acc) 0 14px,transparent 14px 24px);opacity:.85}
+[data-fit]{overflow:hidden;white-space:nowrap}

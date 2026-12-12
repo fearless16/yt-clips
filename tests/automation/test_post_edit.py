@@ -1,19 +1,9 @@
 import json
+import subprocess
+
+import numpy as np
 
 from automation import post_edit as pe
-
-
-def test_long_silences_shrink_to_a_breath_on_whole_frames():
-    keeps = pe.plan_keeps(None, [(2.0, 3.0), (5.0, 5.3)], 10.0)
-    # 1.0 s pause -> keep 0.12 s each side; the 0.3 s pause stays
-    assert keeps == [(0.0, round(64 / 30, 4)), (round(86 / 30, 4), 10.0)]
-    assert all(abs(x * 30 - round(x * 30)) < 0.01 for keep in keeps for x in keep)
-
-
-def test_head_and_tail_silence():
-    keeps = pe.plan_keeps(None, [(0.0, 1.5), (8.0, float("inf"))], 10.0)
-    assert keeps[0][0] == round(41 / 30, 4)              # head cut from 0, breath before speech
-    assert keeps[-1][1] == 8.5                           # half a second kept after the last word
 
 
 def test_remap_and_compose_timeline():
@@ -30,7 +20,32 @@ def test_cut_command_joins_every_keep_with_audio_fades():
     cmd = pe.cut_command("in.mp4", "out.mp4", [(0.0, 2.0), (3.0, 6.0)])
     graph = cmd[cmd.index("-filter_complex") + 1]
     assert "concat=n=2:v=1:a=1" in graph and graph.count("afade=t=in") == 2
-    assert "trim=start=3.000:end=6.000" in graph
+    assert "atrim=start=3.00000:end=6.00000" in graph
+
+
+def test_every_kept_piece_has_exactly_the_planned_pictures(tmp_path):
+    """Picture n is painted with level n, so the file itself says which pictures survived."""
+    source, output = tmp_path / "in.mp4", tmp_path / "out.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "color=black:s=64x64:r=30:d=3,format=gray,geq=lum='16+N*2'", "-f", "lavfi", "-i",
+                    "sine=d=3:r=48000", "-c:v", "libx264", "-crf", "1", "-pix_fmt", "yuv420p", str(source)], check=True)
+    pieces = [(0, 17), (25, 38), (43, 59), (64, 80)]
+    keeps = [(round(a / 30, 4), round(b / 30, 4)) for a, b in pieces]
+    subprocess.run(pe.cut_command(source, output, keeps, crf=1, preset="ultrafast"), check=True)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(output), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                         check=True, capture_output=True).stdout
+    levels = np.frombuffer(raw, np.uint8).reshape(-1, 64 * 64).mean(axis=1)
+    source_raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(source), "-f", "rawvideo", "-pix_fmt", "gray",
+                                 "-"], check=True, capture_output=True).stdout
+    known = np.frombuffer(source_raw, np.uint8).reshape(-1, 64 * 64).mean(axis=1)
+    shown = [int(np.abs(known - level).argmin()) for level in levels]
+    assert shown == [n for a, b in pieces for n in range(a, b)]
+
+
+def test_a_cut_check_that_cannot_run_still_has_every_field(monkeypatch):
+    monkeypatch.setattr(pe.clean_cuts, "check", lambda *a, **k: 1 / 0)
+    verdict = pe._cut_check("x.mp4", [], [], [], (0, 0, 1, 1), {})
+    assert verdict["status"] == "REVIEW" and verdict["joins"] == []
 
 
 def test_output_words_follow_the_timeline(tmp_path):

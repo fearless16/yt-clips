@@ -28,15 +28,24 @@ def _duration(path):
     return duration
 
 
-def source_audio_filter(source, start, duration):
-    """Measure the exact retained voice before two-pass loudness normalization."""
-    base = f"atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,aresample=48000"
-    target = "loudnorm=I=-16:TP=-1.5:LRA=11"
+_LOUDNESS_TARGET = -16.0
+_GAIN_CLAMP_DB = (-12.0, 30.0)
+_VERIFY_TOLERANCE_LU = .3      # refine when |verified - target| exceeds this
+_FINAL_WINDOW_LU = .7          # fail closed when still outside target +/- this
+_REFINE_PEAK_DBTP = -1.3       # refine when the verified true peak is above this
+_FINAL_PEAK_DBTP = -1.2        # fail closed when still above this
+_MAX_REFINEMENTS = 2
+_LIMITER_ATTACK_MS = 5
+_LIMITER_LAG_SAMPLES = 240      # attack ms * 48 kHz; alimiter's lookahead delay
+
+
+def _measure_loudness(source, start, duration, audio_filter):
+    """Run `audio_filter` on the exact retained range and read loudnorm's JSON measurement."""
+    import re
     measured = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-ss", f"{start:.6f}",
         "-t", f"{duration:.6f}", "-i", str(source), "-map", "0:a:0", "-vn", "-af",
-        f"{base},{target}:print_format=json", "-f", "null", "-"],
+        f"{audio_filter},loudnorm=I=-16:TP=-1.5:LRA=11:print_format=json", "-f", "null", "-"],
         check=True, capture_output=True, text=True, timeout=180)
-    import re
     packets = re.findall(r'\{[^{}]*"input_i"[^{}]*\}', measured.stderr, re.DOTALL)
     if not packets:
         raise ValueError("Source voice loudness measurement unavailable")
@@ -45,19 +54,56 @@ def source_audio_filter(source, start, duration):
               ("input_i", "input_tp", "input_lra", "input_thresh", "target_offset")}
     if not all(math.isfinite(value) for value in fields.values()):
         raise ValueError("Source voice loudness measurement is not finite")
-    options = (f":measured_I={fields['input_i']}:measured_TP={fields['input_tp']}"
-               f":measured_LRA={fields['input_lra']}:measured_thresh={fields['input_thresh']}"
-               f":offset={fields['target_offset']}:linear=true")
-    # loudnorm's dynamic path can under-flush a non-round final audio block.
-    # Supply only an internal silent guard, then discard it after normalization;
-    # never pad the delivered ending in place of actual retained source speech.
-    audio_filter = (f"{base},apad=pad_dur=0.25,{target}{options},aresample=48000,"
-                    f"atrim=duration={duration:.6f}")
-    return audio_filter, {"method": "two-pass exact retained source voice",
+    return fields
+
+
+def source_audio_filter(source, start, duration):
+    """Deterministic loudness: static gain + peak limiter, verified on the real range.
+
+    loudnorm's linear second pass is unreliable on quiet sources (it silently falls
+    back to a dynamic mode and lands several LU off target). A plain gain to the
+    target LUFS plus a limiter is exact; the result is measured again and the clip
+    fails closed rather than shipping off-target audio.
+    """
+    base = f"atrim=duration={duration:.6f},asetpts=PTS-STARTPTS,aresample=48000"
+    fields = _measure_loudness(source, start, duration, base)
+
+    def build(gain_db, limit):
+        # alimiter looks ahead by `attack` ms, so its output lags the input by
+        # exactly that many samples. A silent guard flushes the final block, and
+        # the lag is dropped so audio stays sample-aligned with the video.
+        return (f"{base},volume={gain_db:.2f}dB,apad=pad_dur=0.25,"
+                f"alimiter=limit={limit:.4f}:attack={_LIMITER_ATTACK_MS}:release=50:level=disabled,"
+                f"atrim=start_sample={_LIMITER_LAG_SAMPLES},asetpts=PTS-STARTPTS,aresample=48000,"
+                f"atrim=duration={duration:.6f}")
+
+    gain_db = min(max(_LOUDNESS_TARGET - fields["input_i"], _GAIN_CLAMP_DB[0]), _GAIN_CLAMP_DB[1])
+    limit = .84
+    refinements = 0
+    while True:
+        audio_filter = build(gain_db, limit)
+        verified = _measure_loudness(source, start, duration, audio_filter)
+        error = _LOUDNESS_TARGET - verified["input_i"]
+        peak = verified["input_tp"]
+        if abs(error) <= _VERIFY_TOLERANCE_LU and peak <= _REFINE_PEAK_DBTP:
+            break
+        if refinements >= _MAX_REFINEMENTS:
+            if (abs(error) > _FINAL_WINDOW_LU or peak > _FINAL_PEAK_DBTP):
+                raise ValueError("Loudness could not be normalized")
+            break
+        refinements += 1
+        gain_db = min(max(gain_db + error, _GAIN_CLAMP_DB[0]), _GAIN_CLAMP_DB[1])
+        if peak > _REFINE_PEAK_DBTP:
+            # Lower the ceiling by the overshoot (plus a little margin), then the
+            # next verification pass tells us what that did to loudness.
+            limit = max(.05, limit * 10 ** ((_REFINE_PEAK_DBTP - peak - .2) / 20))
+    return audio_filter, {"method": "gain+limiter, verified",
         "source_range": [start, start+duration], "measurement": fields,
+        "gain_db": round(gain_db, 2), "limiter_limit": round(limit, 4),
+        "verified_lufs": verified["input_i"], "verified_true_peak_dbtp": peak,
+        "refinements": refinements,
         "target_lufs": -16, "target_true_peak_dbtp": -1.5,
-        "internal_flush_guard_seconds": .25, "output_sample_rate": 48000,
-        "output_trim_duration": duration}
+        "output_sample_rate": 48000, "output_trim_duration": duration}
 
 
 def pipeline_gameplay_seconds(config):

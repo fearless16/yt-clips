@@ -56,17 +56,6 @@ def test_tiny_or_missing_face_metrics_degrade_to_safe_vertical_composition():
         assert "inf" not in graph.casefold()
 
 
-def test_solo_face_native_mode_uses_planned_source_crop_without_background():
-    graph = export._build_enhance_stack(_solo_crop(
-        x=640, y=0, width=607, height=1080,
-        face_x=710, face_y=160, face_w=500, face_h=500,
-    ), use_logo=False, native_res=True)
-
-    assert "crop=606:1076:641:0" in graph
-    assert "gblur=" not in graph
-    assert "scale=1080:1920" not in graph
-
-
 def test_quality_chain_has_one_mild_sharpen_and_no_aggressive_duplicate(monkeypatch):
     monkeypatch.setitem(export.cfg["export"], "denoise_luma_spatial", 0.8)
     monkeypatch.setitem(export.cfg["export"], "denoise_chroma_spatial", 0.6)

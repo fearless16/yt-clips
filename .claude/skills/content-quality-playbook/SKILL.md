@@ -14,7 +14,7 @@ Plan and status: `docs/ROADMAP-2026-12.md`.
 - **The first 2 s decide.** 79% of views are not engaged, and it gets worse as reach grows. A hook that only works for existing fans fails.
 - **Explainers and star-news Shorts convert** (median 844 views, 58% of subs). Generic "unbelievable moment" templates do not.
 - **Packaging knobs have no measured effect:** title wording, hashtags, tags, publish hour, description length. Do not tune them. Tune the content and the hook.
-- **Non-cricket content dilutes the audience.** Keep it off this channel.
+- **Banter from a cricket stream is allowed (owner decision, 2026-11-27, confirmed 2026-12-09).** A non-cricket moment from the streamer's own cricket stream (a roast, a story, a live moment) is a valid Short, held to the same bar: hook in 2 s, complete thought, payoff a cold viewer gets. Reject stream-tech talk, chat reads and inside references. Explainers and star news still convert best, so when a banter clip and a cricket clip are equally strong, pick cricket. Non-cricket from any other source stays off the channel. The source gate is the only cricket check (A1).
 
 ## 2. The thought process for a Short (write the answers down)
 1. **Moment:** what happened, in one line, using the transcript's own words with cue IDs.
@@ -35,6 +35,11 @@ Default format: **A, match reaction recap**, in chronological order. Use **C, we
 7. **Chapters:** one per beat, titled from that beat's own words, first at 00:00, each ≥10 s.
 
 ## 4. Thumbnail templates (one family, many archetypes)
+**Shorts covers (owner, 2026-12-12): the `thumbnail-design` skill wins over this section** - one host frame, its own blur at
+the bottom, wrapped Roman title of 1-3 words, no second picture. The table below is for choosing the mood, and for long-form ideas.
+
+These are long-form ideas. Shorts covers use the five built templates in skill `thumbnail-design`.
+
 The family stays the same: face placement, font, badge position. The archetype changes with the content.
 Text is 2–4 words: Devanagari hook, optionally with one Roman word. Use one accent colour (team colours) and avoid YouTube red on white.
 

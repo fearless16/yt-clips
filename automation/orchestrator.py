@@ -120,6 +120,12 @@ def _report_run(function):
         finally:
             log.removeHandler(collector)
             collector.close()
+            # Free the ~35 GB model on every exit path, aborts and crashes too.
+            try:
+                from utils import local_llm
+                local_llm.release(_cfg())
+            except Exception as exc:  # never hide the run's own error
+                log.warning("Could not release the local LLM: %s", exc)
         result.total_seconds = time.monotonic() - started
         result.stage_results = [event for event in events if event["run_id"] == result.run_id]
         config = _cfg()
@@ -247,35 +253,6 @@ def _existing_exports(shorts_dir: str, chosen_dir: str | None = None) -> list[Pa
     return batches[0] if batches else []
 
 
-def _validate_enhancement_inputs(clips):
-    """Inspect actual media evidence, never the profile requested for a new run."""
-    from automation.cricket_gameplay import GAMEPLAY_COMPOSITIONS
-    for clip in clips:
-        clip = Path(clip)
-        if clip.with_name(f"{clip.stem}_gameplay.json").exists():
-            raise ValueError(f"{clip.name}: gameplay export cannot receive post-render enhancement")
-        edit_path = clip.with_name(f"{clip.stem}_edit.json")
-        if not edit_path.exists():
-            raise ValueError(f"{clip.name}: enhancement held: missing edit evidence; cannot identify the rendered profile")
-        try:
-            edit = json.loads(edit_path.read_text(encoding="utf-8"))
-            if not isinstance(edit, dict):
-                raise ValueError("Invalid edit evidence")
-            export_config = edit.get("export_config", {})
-            if not isinstance(export_config, dict):
-                raise ValueError("Invalid edit evidence")
-            # The saved global config can still say stadium when the original
-            # export explicitly selected portrait. Prefer the actual edit profile.
-            composition = edit.get("composition") or export_config.get("composition")
-            if (composition in GAMEPLAY_COMPOSITIONS
-                    or edit.get("gameplay_layout") is not None):
-                raise ValueError("gameplay export cannot receive post-render enhancement")
-            if composition != "portrait-caption-v1":
-                raise ValueError("Unknown rendered composition; review or re-export before enhancement")
-        except (OSError, ValueError, TypeError, AttributeError) as exc:
-            raise ValueError(f"{clip.name}: enhancement held: {exc}") from exc
-
-
 @_report_run
 def run(
     url: str,
@@ -285,13 +262,11 @@ def run(
     skip_export: bool = False,
     skip_sync: bool = False,
     skip_seo: bool = False,
-    skip_enhancement: bool = False,
     auto_sync: bool = False,
     auto_upload: bool = False,
     auto_schedule: bool = False,
     sample_minutes: int | None = None,
     sync_from_drive: bool = False,
-    mode: str | None = None,
     learn_only: bool = False,
     existing_exports_dir: str | None = None,
     composition: str | None = None,
@@ -314,12 +289,9 @@ def run(
     if existing_exports_dir is not None and not skip_export:
         return _abort_required_stage(result, start, "--export-dir requires --skip-export")
     composition = composition or cfg.get("export", {}).get("composition")
-    from automation.cricket_gameplay import GAMEPLAY_COMPOSITIONS
-    if composition and composition not in (*GAMEPLAY_COMPOSITIONS, "portrait-caption-v1"):
+    from automation.cricket_gameplay import CENTRE_COMPOSITION, GAMEPLAY_COMPOSITIONS, KNOWN_COMPOSITIONS
+    if composition and composition not in KNOWN_COMPOSITIONS:
         return _abort_required_stage(result, start, f"Unknown composition: {composition}")
-    if composition in GAMEPLAY_COMPOSITIONS and mode and not skip_enhancement and not learn_only and not skip_export:
-        return _abort_required_stage(result, start,
-            "Gameplay composition does not support post-render enhancement; it changes approved artwork and invalidates hash-bound QC")
     if gameplay_manifest and composition not in GAMEPLAY_COMPOSITIONS:
         return _abort_required_stage(result, start, "--gameplay-manifest requires the gameplay composition")
     if composition in GAMEPLAY_COMPOSITIONS and not learn_only and not skip_export:
@@ -335,6 +307,13 @@ def run(
                               required_seconds=pipeline_gameplay_seconds(cfg))
         except (ValueError, OSError, TypeError, KeyError, subprocess.SubprocessError) as exc:
             return _abort_required_stage(result, start, f"gameplay preflight: {exc}")
+    if composition == CENTRE_COMPOSITION and not learn_only and not skip_export:
+        try:
+            from automation.centre_export import background, preflight
+            background(cfg.get("export", {}))
+            preflight()
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            return _abort_required_stage(result, start, f"render preflight: {exc}")
     if learn_only:
         try:
             from automation.seo.analytics import sync_clip_performance_from_youtube
@@ -345,6 +324,16 @@ def run(
             result.failures.append(f"shorts_intelligence: {exc}")
         result.total_seconds = time.monotonic() - start
         return result
+
+    # Every LLM stage needs llama-swap; without it the run downloads for minutes
+    # and ends in HEURISTIC_DRAFTS. Start it or stop here with the fix.
+    # Runs that only sync/upload/schedule never call the LLM: do not start it for them.
+    if not (skip_highlight and skip_export and skip_seo):
+        try:
+            from utils import local_llm
+            local_llm.ensure_ready(cfg)
+        except RuntimeError as exc:
+            return _abort_required_stage(result, start, f"local LLM: {exc}")
 
     paths = cfg.get("paths", {})
     dl_cfg = cfg.get("download", {})
@@ -523,67 +512,6 @@ def run(
             else:
                 log_skipped(log, "Export", "export", rid, "--skip-export; no existing clips", directory=shorts_dir)
 
-        # ── Stage 6b: Enhancement (optional) ────────────────────
-        if result.exported and mode and not skip_enhancement:
-            try:
-                _validate_enhancement_inputs(result.exported)
-            except ValueError as exc:
-                return _abort_required_stage(result, start, f"stage6b: {exc}")
-            try:
-                with run_phase(log, f"stage 6b Enhancement ({mode})",
-                               "enhancement", run_id=rid) as ph:
-                    import shutil
-                    ref_path = cfg.get("enhancement", {}).get(
-                        "reference", "expectation.png"
-                    )
-                    enhanced: list[Path] = []
-
-                    if mode == "ref_grade":
-                        from ref_grade import grade_video
-                        for clip_path in result.exported:
-                            graded = str(
-                                Path(paths.get("temp", "temp"))
-                                / f"{clip_path.stem}_graded.mp4"
-                            )
-                            r = grade_video(str(clip_path), ref_path, graded)
-                            if r == graded and Path(graded).exists():
-                                shutil.move(graded, str(clip_path))
-                                enhanced.append(clip_path)
-                                log.info("[%s] Color grade applied", clip_path.stem)
-                            else:
-                                enhanced.append(clip_path)
-                                log.warning(
-                                    "[%s] Color grade failed — keeping original",
-                                    clip_path.stem,
-                                )
-
-                    elif mode == "face_mapper":
-                        from face_mapper import enhance_video
-                        for clip_path in result.exported:
-                            enhanced_path = str(
-                                Path(paths.get("temp", "temp"))
-                                / f"{clip_path.stem}_enhanced.mp4"
-                            )
-                            r = enhance_video(
-                                str(clip_path), ref_path, enhanced_path,
-                                use_region_grading=True,
-                            )
-                            if r == enhanced_path and Path(enhanced_path).exists():
-                                shutil.move(enhanced_path, str(clip_path))
-                                enhanced.append(clip_path)
-                                log.info("[%s] Face-mapper applied", clip_path.stem)
-                            else:
-                                enhanced.append(clip_path)
-                                log.warning(
-                                    "[%s] Face-mapper failed — keeping original",
-                                    clip_path.stem,
-                                )
-
-                    result.exported = enhanced
-                    ph.set(enhanced=len(result.exported), mode=mode)
-            except Exception as e:
-                result.failures.append(f"stage6b: {e}")
-
         if cfg.get("delivery_qc", {}).get("enabled", False):
             from automation.delivery_qc import check_delivery
             passed = []
@@ -640,13 +568,29 @@ def run(
         # Build/refresh machine-verified reviews; auto mode approves clean clips.
         review_cfg = cfg.get("release_review", {})
         if review_cfg.get("required", False):
+            from concurrent.futures import ThreadPoolExecutor
             from automation.release_review import prepare_review
-            for clip in result.exported:
-                if read_metadata(clip) is not None:
-                    try:
-                        prepare_review(clip, Path(video_path), mode=review_cfg.get("mode", "manual"))
-                    except (OSError, ValueError) as exc:
-                        log.warning("Review unavailable for %s: %s", clip.name, exc)
+            review_mode = review_cfg.get("mode", "manual")
+            reviewable = [clip for clip in result.exported if read_metadata(clip) is not None]
+
+            def _prepare_one(clip):
+                # IO-bound and clip-local: prepare_review reads this clip's sidecars and
+                # the shared (read-only) source/library, and writes only this clip's
+                # *_review.json and its own .review-archive entries. The source hash is
+                # memoised, so the first task hashes it once for all of them.
+                try:
+                    prepare_review(clip, Path(video_path), mode=review_mode)
+                    return None
+                except Exception as exc:  # Held(reason): never raise into the pool driver
+                    return f"{type(exc).__name__}: {exc}"
+
+            if reviewable:
+                with ThreadPoolExecutor(max_workers=min(4, len(reviewable)),
+                                        thread_name_prefix="review") as review_pool:
+                    held = list(review_pool.map(_prepare_one, reviewable))  # input order
+                for clip, reason in zip(reviewable, held):
+                    if reason:
+                        log.warning("Review unavailable for %s: %s", clip.name, reason)
 
         # ── Stage 8a: Sync ──────────────────────────────────────
         do_sync = auto_sync and not skip_sync

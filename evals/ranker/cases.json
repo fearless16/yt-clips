@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "about": "Ranker eval pairs. Run: .venv\\Scripts\\python.exe tools\\rank_variants.py --eval . EVERY LABEL HERE IS AN AGENT JUDGEMENT on a SYNTHETIC pair (labelled_by 'agent-C'), written on 2026-12-12 by the same agent that wrote the starting weights. Single-factor cases (label_kind 'single-factor') differ in one metric and one direction that every source in docs/research agrees on, so they are a regression guard on the direction of each metric, not a measurement of CTR or retention. 'tradeoff' cases pit two metrics against each other and their labels are OPINION. Agreement on this file therefore says nothing about real outcomes. The first-switch gate (>= 0.7 on OWNER-labelled pairs) is NOT met until the owner adds cases with labelled_by 'owner'. A new weights version must not lower agreement here. Cases are never edited by the autonomous loop.",
+  "baseline": {
+    "weights_version": "w1",
+    "agreement": 0.9375,
+    "note": "Stored baseline = 15/16 on the first run of w1 (2026-12-12). The one MISS is cover-tradeoff-soft-upscaled-face-vs-weak-title: a weak OPINION label that w1 ranks as a near-tie (margin 0.003); the weights were deliberately NOT tuned to flip it (A4). `--eval` exits non-zero when agreement falls below this. Raise it by hand only when cases are added or a new weights version earns it."
+  },
+  "first_switch_gate": {"min_agreement": 0.7, "needs_labelled_by": "owner"},
+  "how_cases_work": {
+    "metrics": "Each variant's `metrics` override `base_metrics` (cover and hook direct-metric cases).",
+    "synth": "Cover cases with `synth_base` + per-variant `synth` render real PNGs (automation/ranker/fixtures.py) and are measured with image_metrics, including EasyOCR on CPU.",
+    "words": "Hook cases with `words` ([text, start, end] triples) are measured with hook_metrics; `duration_bounds` replaces the config.yaml read so the eval does not depend on config.",
+    "winner": "variant_id that should rank first."
+  },
+  "cases": [
+    {
+      "id": "cover-contrast-good-vs-bad",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Same face, same title WICKET. A is white on a dark panel (contrast ~18:1, OCR reads it). B is grey text on a near-identical grey noisy panel (contrast ~1.2:1, OCR reads it badly). Every source says a title must be legible at feed size; there is no view in the research that a cover with an unreadable title is better.",
+      "synth_base": {"title": "WICKET", "face": {"box": [240, 300, 600, 700]}, "title_box": [140, 1250, 800, 220], "safe_area": [40, 0, 1040, 1580]},
+      "variants": [
+        {"variant_id": "A", "synth": {"fg": [255, 255, 255], "title_bg": [30, 20, 20]}},
+        {"variant_id": "B", "synth": {"fg": [108, 108, 108], "title_bg": [105, 105, 105], "title_noise": 12}}
+      ],
+      "winner": "A"
+    },
+    {
+      "id": "cover-upscale-blur",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Same title and layout. A uses a native-resolution face (upscale 1.0). B's face was shrunk 8x and re-enlarged (a 2.0x-upscaled frame: detail gone, sharpness lower). Plan B1 (docs/PLAN-2026-12-12-value-and-premiere.md:43) bans >1.3x upscale for large faces; a blurry face is the stated defect.",
+      "synth_base": {"title": "WICKET", "title_box": [140, 1250, 800, 220], "safe_area": [40, 0, 1040, 1580], "fg": [255, 255, 255], "title_bg": [30, 20, 20]},
+      "variants": [
+        {"variant_id": "A", "synth": {"face": {"box": [240, 300, 600, 700]}, "upscale": 1.0}},
+        {"variant_id": "B", "synth": {"face": {"box": [240, 300, 600, 700], "blur_down": 8}, "upscale": 2.0}}
+      ],
+      "winner": "A"
+    },
+    {
+      "id": "cover-text-overflows-safe-area",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Same image content. A's title box sits inside the safe area. B's box leaves it by 180 px in total (20 px left, 20 px right, 140 px below y=1580, the VERIFIED bottom limit in cover_design.py:26). Text under the feed's UI band is cut off; nothing argues for it.",
+      "synth_base": {"title": "WICKET", "face": {"box": [240, 300, 600, 700]}, "safe_area": [40, 0, 1040, 1580], "fg": [255, 255, 255], "title_bg": [30, 20, 20]},
+      "variants": [
+        {"variant_id": "A", "synth": {"title_box": [140, 1250, 800, 220]}},
+        {"variant_id": "B", "synth": {"title_box": [20, 1500, 1040, 220]}}
+      ],
+      "winner": "A"
+    },
+    {
+      "id": "cover-wrong-face-flag",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "A has strictly better image metrics but host_match=false (the main face is not the host: a broadcast cricketer, risk R4 in the architecture spec). B is the host. A cover showing someone else's face is the defect; the flag only demotes (A1), so B must rank first while A is still returned.",
+      "base_metrics": {"face_sharpness": 2.2, "upscale": 1.0, "title_contrast": 6.0, "ocr_similarity": 0.9, "safe_area_violation_px": 0, "text_area_ratio": 0.10, "word_count": 2},
+      "variants": [
+        {"variant_id": "A", "metrics": {"face_sharpness": 2.9, "ocr_similarity": 1.0, "title_contrast": 12.0}, "hard": {"chat_free": true, "host_match": false}},
+        {"variant_id": "B", "metrics": {}, "hard": {"chat_free": true, "host_match": true}}
+      ],
+      "winner": "B"
+    },
+    {
+      "id": "cover-chat-visible-flag",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "A is sharper and more legible but chat_free=false (stream chat visible; cancer-register C8b: chat on a cover was the reason the source-cover engine was rebuilt). B is clean. Chat-visible is a known publish defect, so B first.",
+      "base_metrics": {"face_sharpness": 2.2, "upscale": 1.0, "title_contrast": 6.0, "ocr_similarity": 0.9, "safe_area_violation_px": 0, "text_area_ratio": 0.10, "word_count": 2},
+      "variants": [
+        {"variant_id": "A", "metrics": {"face_sharpness": 2.9, "ocr_similarity": 1.0}, "hard": {"chat_free": false, "host_match": null}},
+        {"variant_id": "B", "metrics": {}, "hard": {"chat_free": true, "host_match": null}}
+      ],
+      "winner": "B"
+    },
+    {
+      "id": "cover-two-words-vs-seven",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Only word_count differs: 2 vs 7. The guides range from 'three or fewer' to 'three to five'; 'beyond five or six words is unreadable at feed size' (OPINION) is the only claim about 7. No source prefers 7. (2 vs 5 was NOT used: the vidIQ sample median is 5 words, so that pair has no defensible label.)",
+      "base_metrics": {"face_sharpness": 2.2, "upscale": 1.0, "title_contrast": 6.0, "ocr_similarity": 0.9, "safe_area_violation_px": 0, "text_area_ratio": 0.10, "word_count": 2},
+      "variants": [
+        {"variant_id": "A", "metrics": {"word_count": 2}},
+        {"variant_id": "B", "metrics": {"word_count": 7}}
+      ],
+      "winner": "A"
+    },
+    {
+      "id": "cover-tiny-title",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Only text_area_ratio differs: A's title fills 0.5% of the frame, B's 10%. The brief for the cover is a large centred title; a 0.5% title cannot be read at 270x480.",
+      "base_metrics": {"face_sharpness": 2.2, "upscale": 1.0, "title_contrast": 6.0, "ocr_similarity": 0.9, "safe_area_violation_px": 0, "text_area_ratio": 0.10, "word_count": 2},
+      "variants": [
+        {"variant_id": "A", "metrics": {"text_area_ratio": 0.005}},
+        {"variant_id": "B", "metrics": {"text_area_ratio": 0.10}}
+      ],
+      "winner": "B"
+    },
+    {
+      "id": "cover-upscale-within-rule",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Only upscale differs: A 1.25x (inside the 1.3x plan-B1 limit), B 1.9x (inside today's 2.0 code limit but past the plan). The plan states lower is better.",
+      "base_metrics": {"face_sharpness": 2.2, "upscale": 1.0, "title_contrast": 6.0, "ocr_similarity": 0.9, "safe_area_violation_px": 0, "text_area_ratio": 0.10, "word_count": 2},
+      "variants": [
+        {"variant_id": "A", "metrics": {"upscale": 1.25}},
+        {"variant_id": "B", "metrics": {"upscale": 1.9}}
+      ],
+      "winner": "A"
+    },
+    {
+      "id": "cover-tradeoff-legible-title-vs-sharp-face",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "tradeoff",
+      "label_basis": "OPINION. A: title reads at feed size (OCR 0.95) but the face is soft (log-sharpness 1.8). B: very sharp face (2.9) but the title is mostly unreadable (OCR 0.35). I judge that a cover whose one job is the 2-word hook must be readable, so A. No outcome data supports this.",
+      "base_metrics": {"face_sharpness": 2.2, "upscale": 1.0, "title_contrast": 6.0, "ocr_similarity": 0.9, "safe_area_violation_px": 0, "text_area_ratio": 0.10, "word_count": 2},
+      "variants": [
+        {"variant_id": "A", "metrics": {"face_sharpness": 1.8, "ocr_similarity": 0.95}},
+        {"variant_id": "B", "metrics": {"face_sharpness": 2.9, "ocr_similarity": 0.35}}
+      ],
+      "winner": "A"
+    },
+    {
+      "id": "cover-tradeoff-soft-upscaled-face-vs-weak-title",
+      "kind": "cover",
+      "labelled_by": "agent-C", "label_kind": "tradeoff",
+      "label_basis": "OPINION, weak. A: sharp, native face (1.0x, 2.8) but a mediocre title (contrast 2.2:1, OCR 0.7). B: face 1.5x upscaled and softer (2.0) but a clear title (contrast 6:1, OCR 0.95). I lean B (a legible title beats a mildly softer face) with low confidence.",
+      "base_metrics": {"face_sharpness": 2.2, "upscale": 1.0, "title_contrast": 6.0, "ocr_similarity": 0.9, "safe_area_violation_px": 0, "text_area_ratio": 0.10, "word_count": 2},
+      "variants": [
+        {"variant_id": "A", "metrics": {"face_sharpness": 2.8, "upscale": 1.0, "title_contrast": 2.2, "ocr_similarity": 0.7}},
+        {"variant_id": "B", "metrics": {"face_sharpness": 2.0, "upscale": 1.5, "title_contrast": 6.0, "ocr_similarity": 0.95}}
+      ],
+      "winner": "B"
+    },
+    {
+      "id": "hook-starts-1.2s-vs-0.3s",
+      "kind": "hook",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Same 4 words in the first 2 s, same length, no cues; only the first word differs: 1.2 s vs 0.3 s. Every hook source (all UNVERIFIED vendor advice) says the opening seconds decide; none prefers dead air first, and the discovery ranker already penalises lead-ins (register, 'Ranking').",
+      "duration_bounds": [10, 38],
+      "variants": [
+        {"variant_id": "A", "duration": 18.0, "words": [["aaj", 1.2, 1.4], ["match", 1.4, 1.6], ["bahut", 1.6, 1.8], ["tez", 1.8, 1.95], ["chala", 2.2, 2.6], ["yaar", 17.0, 17.8]]},
+        {"variant_id": "B", "duration": 18.0, "words": [["aaj", 0.3, 0.5], ["match", 0.5, 0.7], ["bahut", 0.7, 0.9], ["tez", 0.9, 1.1], ["chala", 2.2, 2.6], ["yaar", 17.0, 17.8]]}
+      ],
+      "winner": "B"
+    },
+    {
+      "id": "hook-5-words-vs-2-words-in-first-2s",
+      "kind": "hook",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Both start at 0.3 s. A speaks 5 words inside the first 2 s, B only 2 (then a pause until 2.6 s). A tighter opening is what 'trim the lead-in, cut into the action' (ANECDOTAL, shorts-value-editing.md) asks for. Typical speech is 2-4 words/s, so 2 words in 2 s is a slow open.",
+      "duration_bounds": [10, 38],
+      "variants": [
+        {"variant_id": "A", "duration": 18.0, "words": [["ye", 0.3, 0.5], ["ball", 0.6, 0.9], ["dekho", 1.0, 1.3], ["kitni", 1.4, 1.6], ["tez", 1.7, 1.9], ["thi", 2.2, 2.5], ["yaar", 17.0, 17.8]]},
+        {"variant_id": "B", "duration": 18.0, "words": [["ye", 0.3, 0.5], ["ball", 1.0, 1.4], ["dekho", 2.6, 3.0], ["kitni", 3.1, 3.3], ["tez", 3.4, 3.6], ["thi", 3.7, 3.9], ["yaar", 17.0, 17.8]]}
+      ],
+      "winner": "A"
+    },
+    {
+      "id": "hook-cut-straddles-last-word",
+      "kind": "hook",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Same opening. A's last word ends at 18.4 s but the clip stops at 18.0 s (the cut lands inside a spoken word). B ends on the word edge. 'Cut straddles a spoken word' is a documented hold reason (cancer-register C-list, 4 real runs).",
+      "duration_bounds": [10, 38],
+      "variants": [
+        {"variant_id": "A", "duration": 18.0, "words": [["ye", 0.3, 0.5], ["ball", 0.6, 0.9], ["dekho", 1.0, 1.3], ["kitni", 1.4, 1.6], ["tez", 1.7, 1.9], ["thi", 17.6, 18.4]]},
+        {"variant_id": "B", "duration": 18.0, "words": [["ye", 0.3, 0.5], ["ball", 0.6, 0.9], ["dekho", 1.0, 1.3], ["kitni", 1.4, 1.6], ["tez", 1.7, 1.9], ["thi", 17.2, 17.9]]}
+      ],
+      "winner": "B"
+    },
+    {
+      "id": "hook-micro-clip-vs-in-range",
+      "kind": "hook",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "Same opening and a clean end on both. A runs 4 s, B 18 s. config.yaml clip_selection.output_min_duration (10 s) says clips below it are noise; B is inside 10-38 s.",
+      "duration_bounds": [10, 38],
+      "variants": [
+        {"variant_id": "A", "duration": 4.0, "words": [["ye", 0.3, 0.5], ["ball", 0.6, 0.9], ["dekho", 1.0, 1.3], ["kitni", 1.4, 1.6], ["tez", 1.7, 1.9], ["thi", 3.2, 3.9]]},
+        {"variant_id": "B", "duration": 18.0, "words": [["ye", 0.3, 0.5], ["ball", 0.6, 0.9], ["dekho", 1.0, 1.3], ["kitni", 1.4, 1.6], ["tez", 1.7, 1.9], ["thi", 17.2, 17.9]]}
+      ],
+      "winner": "B"
+    },
+    {
+      "id": "hook-cue-word-in-first-3s",
+      "kind": "hook",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "OPINION. Same timings and length. A says 'wicket gaya yaar' (hits the wicket meme and stock cues from effects_layer) in the first 3 s; B opens with filler ('toh guys aaj kya'). A concrete event word at the start beats a lead-in, as the discovery ranker already assumes ('toh guys...' lead-in penalty, register 'Ranking'). Not tested against outcomes.",
+      "duration_bounds": [10, 38],
+      "variants": [
+        {"variant_id": "A", "duration": 18.0, "words": [["wicket", 0.3, 0.7], ["gaya", 0.8, 1.1], ["yaar", 1.2, 1.5], ["kya", 1.6, 1.8], ["hua", 1.9, 2.1], ["thi", 17.2, 17.9]]},
+        {"variant_id": "B", "duration": 18.0, "words": [["toh", 0.3, 0.7], ["guys", 0.8, 1.1], ["aaj", 1.2, 1.5], ["kya", 1.6, 1.8], ["hua", 1.9, 2.1], ["thi", 17.2, 17.9]]}
+      ],
+      "winner": "A"
+    },
+    {
+      "id": "hook-incomplete-thought-flag",
+      "kind": "hook",
+      "labelled_by": "agent-C", "label_kind": "single-factor",
+      "label_basis": "A has better measured hook metrics but complete_thought=false (the existing complete-thought gate said the clip is not a finished thought). B is complete. The flag only demotes (A1), so B ranks first and A is still returned.",
+      "base_metrics": {"first_word_latency_s": 0.4, "words_in_first_2s": 4, "hook_token_hits": 1, "ends_on_word_edge": true, "duration_fit": 1.0},
+      "variants": [
+        {"variant_id": "A", "metrics": {"first_word_latency_s": 0.3, "words_in_first_2s": 6, "hook_token_hits": 2}, "hard": {"complete_thought": false}},
+        {"variant_id": "B", "metrics": {}, "hard": {"complete_thought": true}}
+      ],
+      "winner": "B"
+    }
+  ]
+}

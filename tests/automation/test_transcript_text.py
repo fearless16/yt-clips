@@ -172,7 +172,7 @@ def test_export_uses_transcript_words_for_captions_and_keeps_asr_edit_script(tmp
     monkeypatch.setitem(export.cfg["export"], "composition", "portrait-caption-v1")
     monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
     monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"], "max_workers": 1,
-        "super_resolution": False, "captions": {"enabled": True, "require_word_timing": True}})
+        "captions": {"enabled": True, "require_word_timing": True}})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {
         "export_strategy": {}, "layout": {"layout_type": "solo"}})
     monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")

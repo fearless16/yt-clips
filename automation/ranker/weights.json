@@ -1,0 +1,104 @@
+{
+  "schema_version": 1,
+  "default_version": "w1",
+  "versions": {
+    "w1": {
+      "created": "2026-12-12",
+      "status": "UNCALIBRATED: every weight and every norm range below is an OPINION-derived starting value. No CTR or retention outcome supports any of them (docs/research/2026-12-12-thumbnail-design.md 'Numbers' table: every design number is OPINION, ANECDOTAL or descriptive DATA). They change only through a new version that passes `tools/rank_variants.py --eval` (agreement must not fall; >= 0.7 on owner-labelled pairs before the first switch).",
+      "norm_kinds": {
+        "up": "clip01((m - lo) / (hi - lo)); larger is better",
+        "down": "clip01((hi - m) / (hi - lo)); smaller is better",
+        "band": "trapezoid [zero_lo, full_lo, full_hi, zero_hi]; 1.0 between full_lo and full_hi, 0.0 outside zero_lo..zero_hi"
+      },
+      "cover": {
+        "metrics": {
+          "ocr_similarity": {
+            "weight": 0.25,
+            "norm": {"kind": "up", "lo": 0.0, "hi": 1.0},
+            "basis": "OPINION",
+            "note": "EasyOCR (CPU) reading of the title at feed size vs cover_text. A direct legibility measure; the weight is a guess that legibility matters most."
+          },
+          "face_sharpness": {
+            "weight": 0.18,
+            "norm": {"kind": "up", "lo": 1.0, "hi": 3.0},
+            "basis": "OPINION",
+            "note": "log10(1 + Laplacian variance) of the face crop at 128x128. lo/hi (var 9..999) are guesses, not measured on real frames (A7)."
+          },
+          "upscale": {
+            "weight": 0.18,
+            "norm": {"kind": "down", "lo": 1.0, "hi": 1.6},
+            "basis": "OPINION",
+            "note": "Needed upscale of the face slot. The 1.3x ceiling comes from plan B1 (docs/PLAN-2026-12-12-value-and-premiere.md:43), itself a proposal; today's code limit is 2.0 (cover_design.py:29)."
+          },
+          "title_contrast": {
+            "weight": 0.17,
+            "norm": {"kind": "up", "lo": 2.0, "hi": 4.5},
+            "basis": "ANECDOTAL",
+            "note": "WCAG-style ratio inside the title box. 4.5:1 is from one guide (YouMind, thumbnail-design.md rule 16); the lower end is a guess."
+          },
+          "safe_area_violation_px": {
+            "weight": 0.10,
+            "norm": {"kind": "down", "lo": 0.0, "hi": 60.0},
+            "basis": "OPINION",
+            "note": "Total px the title box leaves the safe area. The safe area itself (title above y=1580 on 9:16) is VERIFIED in cover_design.py:26; the 60 px ramp and the weight are guesses."
+          },
+          "word_count": {
+            "weight": 0.08,
+            "norm": {"kind": "band", "band": [0, 1, 3, 7]},
+            "basis": "ANECDOTAL",
+            "note": "Guides say 3 words or fewer, or 3 to 5; the vidIQ sample median is 5 (descriptive only, not causal). 'Beyond 5-6 words is unreadable' is an OPINION."
+          },
+          "text_area_ratio": {
+            "weight": 0.04,
+            "norm": {"kind": "band", "band": [0.02, 0.06, 0.30, 0.50]},
+            "basis": "OPINION",
+            "note": "Title box area / image area. No source gives a number."
+          }
+        },
+        "hard_penalty": {
+          "chat_free": 2.0,
+          "host_match": 2.0
+        },
+        "hard_note": "Hard flags DEMOTE only (A1). False subtracts the penalty from the score; True and null (unknown) subtract nothing. The penalty (2.0) is larger than the whole score range (0..1), so a flagged variant can never outrank an unflagged one, but it is still ranked and returned. host_match uses a weak colour-histogram matcher (utils/face_matcher), hence demote, not delete."
+      },
+      "hook": {
+        "metrics": {
+          "first_word_latency_s": {
+            "weight": 0.30,
+            "norm": {"kind": "down", "lo": 0.3, "hi": 2.0},
+            "basis": "OPINION",
+            "note": "Seconds before the first spoken word. 'Viewer decides in 1-2 s' is UNVERIFIED vendor advice (shorts-value-editing.md Numbers table); no official hook threshold exists."
+          },
+          "words_in_first_2s": {
+            "weight": 0.20,
+            "norm": {"kind": "up", "lo": 0.0, "hi": 5.0},
+            "basis": "OPINION",
+            "note": "Words that START in the first 2 s. Typical speech is 2-4 words/s (SECONDARY, not Shorts-specific); 5 as the full-marks point is a guess."
+          },
+          "hook_token_hits": {
+            "weight": 0.15,
+            "norm": {"kind": "up", "lo": 0.0, "hi": 2.0},
+            "basis": "OPINION",
+            "note": "Distinct effects_layer MEME_CUES/STOCK_CUES patterns hit in the first 3 s. The lexicon is the channel's own effect cues; nothing shows it predicts retention."
+          },
+          "ends_on_word_edge": {
+            "weight": 0.15,
+            "norm": {"kind": "up", "lo": 0.0, "hi": 1.0},
+            "basis": "OPINION",
+            "note": "1 when the last word ends inside the clip with <= 1.0 s tail. The defect (a cut straddling a spoken word) is documented in cancer-register.md (hold reason 'Cut straddles a spoken word', 4 real runs); the weight is a guess."
+          },
+          "duration_fit": {
+            "weight": 0.20,
+            "norm": {"kind": "up", "lo": 0.0, "hi": 1.0},
+            "basis": "OPINION",
+            "note": "1.0 inside clip_selection.output_min/max_duration (10..38 s in config.yaml), falling linearly outside. The bounds are VERIFIED config; the weight is a guess."
+          }
+        },
+        "hard_penalty": {
+          "complete_thought": 2.0
+        },
+        "hard_note": "complete_thought=False (the existing complete-thought gate said no) only demotes here; the ranker never deletes a variant (A1)."
+      }
+    }
+  }
+}

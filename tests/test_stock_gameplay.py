@@ -46,7 +46,7 @@ def test_dry_run_exercises_enabled_stock_with_synthetic_provenance():
     from automation.cricket_gameplay import load_delivery_library
 
     @_isolated_run
-    def inspect_fixture():
+    def inspect_fixture(**_kwargs):
         config = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))
         assert json.loads(Path("drive_token.json").read_text(encoding="utf-8")) == {"token": "fake"}
         library = load_delivery_library(config["export"]["gameplay_manifest"])
@@ -55,7 +55,7 @@ def test_dry_run_exercises_enabled_stock_with_synthetic_provenance():
         assert library["assets"][0]["owner"] == "SYNTHETIC TEST ONLY"
         return {}
 
-    inspect_fixture()
+    inspect_fixture(composition="cricket-gameplay-stadium-v1")   # the gameplay library is gameplay-only
 
 
 def test_enabled_stock_dry_run_really_exercises_drive_and_scheduled_upload(monkeypatch):
@@ -77,7 +77,8 @@ def test_enabled_stock_dry_run_really_exercises_drive_and_scheduled_upload(monke
 
     monkeypatch.setattr(sync, "_upload_file", record_upload)
     result = dry_run.dry_run("https://youtu.be/wRP_KO9vP5g", skip_download=True,
-        skip_transcribe=True, auto_sync=True, auto_upload=True, auto_schedule=True)
+        skip_transcribe=True, auto_sync=True, auto_upload=True, auto_schedule=True,
+        composition="cricket-gameplay-stadium-v1")
     assert not result["failures"]
     assert result["uploaded_count"] == len(result["exported"]) == 3
     assert {name for name in uploaded_files if name.endswith(".mp4")} == {
@@ -237,33 +238,104 @@ def test_stock_random_ranges_vary_by_moment_but_are_reproducible(tmp_path):
         assert row["end"] - row["start"] == pytest.approx(38)
 
 
-def test_two_pass_audio_measures_only_the_retained_source_voice(monkeypatch):
+def _loudness_stats(i, tp, lra="8.0", thresh="-30.7", offset="0.6"):
+    return json.dumps({"input_i": str(i), "input_tp": str(tp), "input_lra": lra,
+                       "input_thresh": thresh, "target_offset": offset})
+
+
+def test_gain_limiter_audio_measures_only_the_retained_source_voice(monkeypatch):
     from automation.gameplay_export import source_audio_filter
     from unittest.mock import Mock
-    stats = {"input_i": "-20.2", "input_tp": "-3.1", "input_lra": "8.0",
-             "input_thresh": "-30.7", "target_offset": "0.6"}
-    run = Mock(return_value=subprocess.CompletedProcess([], 0, "", "ffmpeg log\n" + json.dumps(stats)))
+    run = Mock(side_effect=[
+        subprocess.CompletedProcess([], 0, "", "ffmpeg log\n" + _loudness_stats(-20.2, -3.1)),
+        subprocess.CompletedProcess([], 0, "", "ffmpeg log\n" + _loudness_stats(-16.05, -1.6))])
     monkeypatch.setattr("automation.gameplay_export.subprocess.run", run)
     af, evidence = source_audio_filter("voice.mp4", 10.25, 22.54)
-    cmd = run.call_args.args[0]
-    assert cmd[cmd.index("-ss")+1] == "10.250000"
-    assert cmd[cmd.index("-t")+1] == "22.540000"
-    assert cmd[cmd.index("-map")+1] == "0:a:0"
-    assert "measured_I=-20.2" in af and "offset=0.6:linear=true" in af
-    assert "speed" not in af and "atempo" not in af
-    assert evidence["source_range"] == [10.25, 32.79]
-    assert "apad=pad_dur=0.25" in af
+    for call in run.call_args_list:
+        cmd = call.args[0]
+        assert cmd[cmd.index("-ss")+1] == "10.250000"
+        assert cmd[cmd.index("-t")+1] == "22.540000"
+        assert cmd[cmd.index("-map")+1] == "0:a:0"
+    # The verification pass measures the delivered filter itself.
+    assert af in run.call_args_list[1].args[0][run.call_args_list[1].args[0].index("-af")+1]
+    assert "volume=4.20dB,apad=pad_dur=0.25,alimiter=limit=0.8400:attack=5:release=50:level=disabled" in af
+    assert "atrim=start_sample=240,asetpts=PTS-STARTPTS" in af  # drops the limiter's lookahead lag
+    assert "loudnorm" not in af and "speed" not in af and "atempo" not in af
     assert af.endswith("aresample=48000,atrim=duration=22.540000")
+    assert evidence["method"] == "gain+limiter, verified"
+    assert evidence["source_range"] == [10.25, 32.79]
+    assert evidence["gain_db"] == 4.2 and evidence["refinements"] == 0
+    assert evidence["verified_lufs"] == -16.05 and evidence["verified_true_peak_dbtp"] == -1.6
+    assert evidence["measurement"]["input_i"] == -20.2
+
+
+def test_gain_limiter_refines_then_fails_closed(monkeypatch):
+    from automation.gameplay_export import source_audio_filter
+    replies = iter([_loudness_stats(-27.8, -11.1), _loudness_stats(-13.5, -1.0),
+                    _loudness_stats(-16.1, -1.25), _loudness_stats(-16.0, -1.5)])
+    monkeypatch.setattr("automation.gameplay_export.subprocess.run",
+        lambda *a, **k: subprocess.CompletedProcess([], 0, "", next(replies)))
+    af, evidence = source_audio_filter("voice.mp4", 0, 10)
+    assert evidence["refinements"] == 2
+    assert evidence["limiter_limit"] < .84
+    # Still off target after the last refinement: fail closed, never ship.
+    stuck = iter([_loudness_stats(-27.8, -11.1)] + [_loudness_stats(-12.0, -0.5)] * 3)
+    monkeypatch.setattr("automation.gameplay_export.subprocess.run",
+        lambda *a, **k: subprocess.CompletedProcess([], 0, "", next(stuck)))
+    with pytest.raises(ValueError, match="Loudness could not be normalized"):
+        source_audio_filter("voice.mp4", 0, 10)
 
 
 @pytest.mark.parametrize("stderr", ["no measurement", json.dumps({"input_i": "-inf",
     "input_tp": "-inf", "input_lra": "0", "input_thresh": "-70", "target_offset": "inf"})])
-def test_two_pass_audio_holds_missing_or_silent_measurements(monkeypatch, stderr):
+def test_audio_holds_missing_or_silent_measurements(monkeypatch, stderr):
     from automation.gameplay_export import source_audio_filter
     monkeypatch.setattr("automation.gameplay_export.subprocess.run",
         lambda *a, **k: subprocess.CompletedProcess([], 0, "", stderr))
     with pytest.raises(ValueError, match="loudness measurement"):
         source_audio_filter("voice.mp4", 0, 10)
+
+
+def _speechlike_wav(path, rms_dbfs, seconds=6.0, crest_db=15.0, rate=48000):
+    import wave
+    import numpy as np
+    rng = np.random.default_rng(7)
+    t = np.arange(round(rate * seconds)) / rate
+    envelope = np.clip(np.sin(2 * np.pi * 3.7 * t), 0, None) ** 2   # syllable-like bursts
+    # Band-limited (~3 kHz) like real speech: white noise has inter-sample peaks
+    # that no sample-domain limiter can bound.
+    noise = np.convolve(rng.standard_normal(len(t)), np.hanning(16) / np.hanning(16).sum(), "same")
+    samples = noise * envelope
+    samples *= 10 ** (rms_dbfs / 20) / np.sqrt(np.mean(samples ** 2))
+    peak = 10 ** ((rms_dbfs + crest_db) / 20)
+    samples = np.clip(samples, -peak, peak)
+    with wave.open(str(path), "wb") as handle:
+        handle.setnchannels(1)
+        handle.setsampwidth(2)
+        handle.setframerate(rate)
+        handle.writeframes((np.clip(samples, -1, 1) * 32767).astype("int16").tobytes())
+
+
+def _delivered_loudness(source, audio_filter, duration):
+    import re
+    result = subprocess.run(["ffmpeg", "-nostdin", "-hide_banner", "-i", str(source), "-af",
+        f"{audio_filter},loudnorm=I=-16:TP=-2:LRA=11:print_format=json", "-f", "null", "-"],
+        check=True, capture_output=True, text=True, timeout=30)
+    stats = json.loads(re.findall(r'\{[^{}]*"input_i"[^{}]*\}', result.stderr, re.DOTALL)[-1])
+    return float(stats["input_i"]), float(stats["input_tp"])
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="Real FFmpeg required")
+@pytest.mark.parametrize("rms_dbfs", [-30.0, -12.0])
+def test_delivered_loudness_hits_target_for_quiet_and_loud_sources(tmp_path, rms_dbfs):
+    from automation.gameplay_export import source_audio_filter
+    source = tmp_path / "voice.wav"
+    _speechlike_wav(source, rms_dbfs)
+    af, evidence = source_audio_filter(source, 0, 6.0)
+    assert (evidence["gain_db"] > 0) == (rms_dbfs < -16)
+    lufs, peak = _delivered_loudness(source, af, 6.0)
+    assert abs(lufs - -16) <= .7, (lufs, peak, evidence)
+    assert peak <= -1.2, (lufs, peak, evidence)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="Real FFmpeg required")

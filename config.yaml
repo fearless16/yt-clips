@@ -78,32 +78,6 @@ highlight:
   preferred_duration_min: 10
   preferred_duration_max: 35
 
-# ─── Premium Mode ──────────────────────────────────────────────────────────────
-# Standard path = SCRFD-10G on DirectML GPU (utils/face_detect.py) + EMA crop.
-# Premium cloud path = YOLOv8-face (CUDA GPU) + ByteTrack + Kalman + bezier crop.
-premium:
-  enabled: false                     # Set true on Colab T4 for studio-grade quality
-  face_enhancement: true             # GFPGAN face restoration (GPU only)
-  host_ref_photos: ""                # Path to reference photos for host ID (optional)
-  # ── Face detection (feat/face-detection-gpu) ───────────────────────────────
-  yolo_weights: "yolov8n-face.pt"    # YOLOv8-face weights (resolved against repo root)
-  yolo_device: "auto"                # auto | cuda | cuda:0 | cpu  (auto => cuda if torch.cuda available)
-  yolo_conf: 0.3                     # Detection confidence threshold
-  yolo_iou: 0.5                      # NMS IoU threshold
-  yolo_batch_size: 8                 # Batched inference over sampled frames (T4-friendly)
-  yolo_require: false                # If true, fail loudly when weights/GPU unavailable (no silent CPU fallback)
-  # Identity references for host face-locking (photos/ + expectation.png).
-  identity_refs: ["photos", "expectation.png"]
-
-# ─── Reference-Derived Color Grade (Phase 4.25) ───────────────────────────────
-# Enrollment-once, apply-always paradigm (Apple Face ID style).
-# Extracts ALL color params from reference, applies same fixed grade to every
-# frame with zero face detection at inference time = zero flicker by construction.
-# Optimized for T4 GPU on Colab (ffmpeg pipe, no intermediate JPEG writes).
-enhancement:
-  ref_grade: false                   # Enable reference-derived color grading
-  reference: "expectation.png"       # Reference photo for color model enrollment
-
 # ─── Layout ──────────────────────────────────────────────────────────────────
 # Describes where the facecam lives in the SOURCE 16:9 frame (pixels).
 # Set has_facecam: false if the stream has no facecam overlay.
@@ -134,8 +108,14 @@ layout:
 
 # ─── Export ───────────────────────────────────────────────────────────────────
 export:
-  composition: "cricket-gameplay-stadium-v1"  # approved stadium, equal 16:9 panels, EA07 preferred
-  gameplay_manifest: "input/gameplay/library-clean-v2.json"  # enabled EA07 stock; screened ranges, exact-file owner release still required
+  # Layout flag. "cricket-centre-16x9-v1" (owner decision 2026-12-09): the stream frame
+  # whole, 16:9, centred; no gameplay footage. Gameplay layouts are kept: set
+  # "cricket-gameplay-stadium-v1" to bring the stadium + EA07 panel back.
+  composition: "cricket-centre-16x9-v1"
+  centre:
+    background: "blur"                 # blur (dimmed copy of the frame) | black
+    caption_style: "marker-royal-v1"   # marker-royal-v1 | marker-ballred-v1 | marker-floodlight-v1 (also tint the canvas) | centre-pop-v1 | stadium-reference-v1
+  gameplay_manifest: "input/gameplay/library-clean-v2.json"  # used only by the gameplay compositions
   reserve_caption_band: true           # legacy fallback only; dominant hosts use full-width portrait composition
   width: 1080
   height: 1920
@@ -145,9 +125,7 @@ export:
   video_bitrate: "15M"                  # ↓ from 25M — Shorts on phones, 15M is plenty
   audio_bitrate: "192k"                 # ↓ from 320k — mobile speakers, 192k indistinguishable
   crf: 18                               # preserve detail across YouTube's second-generation encode
-  super_resolution: false                 # AI 4x upscale via Real-ESRGAN (GPU only; auto-skips on CPU)
-  super_res_device: "auto"               # "auto" | "cuda:0" | "cuda:1" ... (ignored on CPU)
-  max_workers: 0                         # 0 = auto (1 per GPU for super-res, else 2-4 CPU); cap parallelism
+  max_workers: 0                         # 0 = auto (2 with NVENC, else 4); cap parallelism
   ffmpeg_timeout_seconds: 900           # Prevent hung FFmpeg exports
   min_output_bytes: 100000              # Reject tiny/corrupt exports
   encoder_preset: "medium"              # Only used by libx264; videotoolbox ignores this
@@ -158,11 +136,15 @@ export:
   finish:
     enabled: true
     trim_pauses: true
-    max_pause: 0.45                     # silences longer than this shrink to a 0.24 s breath
+    max_pause: 0.45                     # silences longer than this shrink to a short breath, cut where the picture matches
+    hide_jumps: true                    # a cut that would still show changes the shot size instead of jumping (clean_cuts)
     silence_db: auto                    # 18 dB under this clip's own speech level
     effects: true
     planner: llm                        # llm | rules; a failed LLM plan falls back to rules
     crf: 16                             # second encode of the Short: one notch finer keeps detail
+    broll:                              # end-of-clip stat/quote card (automation/broll); decoration, never holds a clip
+      enabled: false
+      kinds: [stat, quote]
   denoise_luma_spatial: 0.8              # mild webcam cleanup; preserve skin texture
   denoise_chroma_spatial: 0.6
   denoise_luma_temporal: 1.2
@@ -174,18 +156,6 @@ export:
     fade_out_duration: 0.5              # seconds — smooth fade to black on close
     audio_fade_in: 0.0                  # disabled — audio starts immediately
     audio_fade_out: 0.4                 # seconds — audio crossfade out
-  # ─── Hook Overlay (First 2s Retention) ─────────────────────────────────────
-  # MUST be nested under export: — code reads cfg["export"]["hook_overlay"].
-  hook_overlay:
-    enabled: false                    # pilot: actual speech opens the clip
-    duration: 2.0               # seconds — overlay visible for first N seconds
-    position: "bottom"          # top | bottom | center
-    font_size: 80               # px — large enough for mobile
-    font_color: "white"
-    stroke_color: "black"
-    stroke_width: 3
-    font_file: ""               # optional .ttf path; use forward slashes e.g. C:/Windows/Fonts/arial.ttf
-
   # ─── Hinglish Captions (reference portrait renderer) ─────────────────────
   captions:
     require_word_timing: true          # local word-timed ASR for shortlisted ranges
@@ -278,6 +248,24 @@ ai:
   local_model: "qwen4-35b-a3b"
   local_thinking: true          # reasoning_content kept out of the answer; costs tokens/time
   local_timeout_seconds: 1200   # cold load + ~60k-token Hindi transcript prefill + thinking (unmeasured at full size)
+  # Single-slot gate for the SEO, edit-plan and caption calls (utils/llm_gate.py): served by priority and clip
+  # order, budget starts at dequeue, HTTP timeout = budget, seeded and cached under
+  # <batch>/.llm-cache. enabled: false restores the old ungated SEO path.
+  llm_gate:
+    enabled: true
+    seed: derived               # derived = sha256(source|clip|stage)[:8] (D2); an integer forces one seed
+    temperature: 0
+    cache: true
+    cache_dir: ".llm-cache"
+  # Run preflight (utils/local_llm.py): when llama-swap does not answer, start it
+  # with this script, wait, else abort before download. "" = abort only.
+  local_autostart_script: "C:/Users/user/llama.cpp/start-llama-swap.ps1"
+  local_autostart_wait_seconds: 30
+  # After the run (every exit path): stop llama-swap + llama-server to free RAM.
+  # started = only if this run started it (keeps an OpenCode session's server up)
+  # always  = stop after every run; never = leave it running.
+  local_autostop: "started"
+  local_stop_script: "C:/Users/user/llama.cpp/stop-llama-swap.ps1"
   # Cloud failover after the configured provider. [] = local only, so an
   # exhausted DeepSeek balance never burns a call per request.
   fallback_providers: []
@@ -323,6 +311,13 @@ thumbnail:
   # frames sampled across the clip; each is scored on face expression and
   # masked for burned-in stream text (chat, scorecard, callouts).
   candidate_frames: 16
+  # Cover engine: thumbs-v1 = the host cut out of a stream frame (hair to jacket) inside one of 5 templates
+  # (glow, burst, neon, newspaper, poster; owner decision 2026-12-12), 3 ranked variants (automation/thumbs);
+  # legacy = spotlight-v2 (cover_design.py). Design numbers default in automation/thumbs/settings.py and can
+  # be overridden under `thumbs:`, e.g. `templates: [glow, poster]` to use only those, best frame first.
+  engine: thumbs-v1
+  variants: 3
+  thumbs: {}
 
 # ── Clip selection ──────────────────────────────────────────────────────────
 clip_selection:
@@ -338,9 +333,12 @@ clip_selection:
     max_alignment_candidates: 8         # includes one bounded search for replacement moments
     max_speech_recoveries: 2             # fresh primary ASR rejected as garbled -> fallback before rediscovery
     max_transcript_chars: 180000        # per section, original cues; oversized input is explicit REVIEW
-    max_sections: 3
-    max_calls: 8                        # all initial/retry/rescue/final requests combined
+    max_sections: 6                     # ~1 h of stream per section; a 4 h stream needs 4
+    max_calls: 8                        # one-section budget; +4 per extra section (2 rounds x 2 attempts)
     max_tokens: 32768                  # high thinking plus complete final JSON
+    # Local thinking cap per call (llama-server thinking_budget_tokens). Unlimited, a
+    # discovery call thought ~18k tokens (~3 min at ~107 tok/s); 8k roughly halves it.
+    thinking_budget_tokens: 8192
     timeout_seconds: 300
   discovery_candidates: 60             # Deep scan across a long stream before final ranking
   dedup_enabled: true                   # Reject windows already selected in prior runs

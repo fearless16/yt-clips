@@ -16,18 +16,19 @@ from __future__ import annotations
 
 import json
 import re
+import unicodedata
 from pathlib import Path
 
 from automation.artifacts import atomic_json, valid_metadata, validate_clip_id
 from automation.seo.cricket_context import correct_cricket_spelling, find_canonical_entities
 from utils.config import load_config
-from utils.devanagari import to_roman
+from utils.devanagari import sound_key, to_display_roman, to_roman
 from utils.logger import get_logger
 
 log = get_logger("seo")
 cfg = load_config()
 
-PACKAGING_VERSION = "grounded_v5"
+PACKAGING_VERSION = "grounded_v6"
 TITLE_LIMIT = 100           # YouTube hard limit
 DESCRIPTION_BYTES = 4800    # margin under YouTube's 5000 bytes
 TAG_CHARS = 500             # YouTube tag-field limit including quoting
@@ -65,6 +66,11 @@ def _settings() -> dict:
 SYSTEM = """You package one YouTube Short from an independent Hindi/Hinglish cricket
 live-commentary channel. You only describe what the clip transcript actually says.
 
+The transcript is automatic speech recognition, mostly in Devanagari. Write your answer in
+Roman letters the way viewers type Hinglish: दीदी -> "didi", तगड़ी -> "tagdi", वहां -> "wahan".
+English words spoken in Hindi get their normal English spelling: कार्ड -> "card",
+प्रेडिक्शन -> "prediction". Player and team names get their official spelling.
+
 Return one JSON object:
 {"title": str, "cover_text": str, "description": str, "tags": [str], "hashtags": [str]}
 
@@ -73,7 +79,8 @@ title: the clip's specific premise in <= {title_max} characters, written the way
   player, team or moment; for banter or a live moment, front-load what happens
   and do not force cricket into it. It must be a promise the clip keeps. No emojis, no
   ALL CAPS sentences, no generic phrases ("cricket highlights", "must watch").
-cover_text: 1 to 3 punchy words for the thumbnail (e.g. "Pehli Ball Out").
+cover_text: 1 to 3 punchy words for the thumbnail (e.g. "Pehli Ball Out"). Together they
+  must make sense on their own to someone who has not seen the clip.
 description: 2-3 short sentences (~{description_target} chars): what happens or
   what is argued in the clip, then the match/stream context. Say it is independent live
   commentary/reaction. No hashtags inside the description text, no links.
@@ -107,20 +114,37 @@ def _entities(text: str) -> set[str]:
 def _ungrounded(meta: dict, evidence: str) -> list[str]:
     """Names in the packaging that nobody said. A name is grounded when the entity
     finder sees it in the evidence OR any of its name parts was actually spoken
-    (the finder alone misses context such as "Arre Kohli ne")."""
+    (the finder alone misses context such as "Arre Kohli ne"). A part spoken in
+    Devanagari is matched by sound: "Titans" was said when the speech has टाइटंस."""
     allowed = _entities(evidence)
     spoken = set(re.findall(r"\w+", _roman(evidence).casefold()))
+    heard = {sound_key(word) for word in re.findall(r"[\u0900-\u097f\u200c\u200d]+", evidence)}
+
+    def said(part: str) -> bool:
+        if len(part) >= 3 and part in spoken:
+            return True
+        sound = sound_key(part)     # under three consonants too many plain words sound alike
+        return len(sound) >= 3 and sound in heard
+
     claimed = _entities(" ".join([meta.get("title", ""), meta.get("cover_text", ""), meta.get("description", "")]))
     return sorted(name for name in claimed - allowed
-                  if not any(len(part) >= 3 and part in spoken for part in name.split()))
+                  if not any(said(part) for part in name.split()))
 
 
 # ── normalisation: repair, never block ──────────────────────────────────────
 
 def _clean(text: object) -> str:
-    text = _EMOJI.sub("", to_roman(str(text or "")))
+    text = _EMOJI.sub("", to_display_roman(str(text or "")))   # a viewer reads this
     text = re.sub(r"[*_`]+", "", text)
     return re.sub(r"[ \t]+", " ", text).strip()
+
+
+def _roman_only(text: str) -> str:
+    """Basic-Latin guarantee for anything a viewer reads (title, cover): drop every letter or
+    combining mark outside ASCII, keep digits/punctuation/spaces, re-collapse spaces."""
+    kept = "".join(ch for ch in str(text or "")
+                   if ch.isascii() or not (ch.isalpha() or unicodedata.category(ch).startswith("M")))
+    return re.sub(r"[ \t]+", " ", kept).strip()
 
 
 def _cut(text: str, limit: int) -> str:
@@ -160,8 +184,9 @@ def _pack_tags(values, max_tags: int) -> list[str]:
 def normalise(raw: dict, settings: dict | None = None) -> dict:
     """Coerce an LLM answer into upload-safe metadata. Never raises on style."""
     settings = settings or _settings()
-    title = _cut(_HASHTAG.sub("", _clean(raw.get("title"))).strip(" -|:"), settings["title_max"])
-    words = _clean(raw.get("cover_text")).split()[:3] or title.split()[:2]
+    title = _cut(_roman_only(_HASHTAG.sub("", _clean(raw.get("title")))).strip(" -|:"), settings["title_max"])
+    words = (_roman_only(_clean(raw.get("cover_text"))).split()[:3]
+             or [w for w in title.split() if re.search(r"[0-9A-Za-z]", w)][:2])
     hashtags = []
     for value in ["#Shorts", *(raw.get("hashtags") or [])]:
         tag = _hashtag(value)
@@ -209,7 +234,7 @@ def template_metadata(transcript: str, video_title: str = "", video_description:
                       settings: dict | None = None) -> dict:
     """Honest, grounded packaging built only from what was said. Owner reviews it."""
     settings = settings or _settings()
-    text = _clean(_roman(transcript))
+    text = _clean(correct_cricket_spelling(to_display_roman(str(transcript or ""))))
     sentences = [s.strip() for s in re.split(r"(?<=[.!?])\s+|\s{2,}", text) if len(s.split()) >= 3]
     hook = sentences[0] if sentences else (text or "Live cricket reaction")
     label = _match_label(video_title)
@@ -231,9 +256,11 @@ def template_metadata(transcript: str, video_title: str = "", video_description:
 # ── public API ──────────────────────────────────────────────────────────────
 
 def _prompt(transcript: str, video_title: str, video_description: str, feedback: list[str]) -> str:
-    payload = {"clip_transcript": _roman(transcript)[:6000],
-               "source_stream_title": _roman(video_title)[:300],
-               "source_stream_description": _roman(video_description)[:1500]}
+    # The model gets the words as they were transcribed. A letter-by-letter Roman copy
+    # ("sundara deedee", "tagaree") hides the word, and the model copies that spelling.
+    payload = {"clip_transcript": correct_cricket_spelling(str(transcript or ""))[:6000],
+               "source_stream_title": correct_cricket_spelling(str(video_title or ""))[:300],
+               "source_stream_description": correct_cricket_spelling(str(video_description or ""))[:1500]}
     if feedback:
         payload["fix_these_problems_from_your_last_answer"] = feedback
     return json.dumps(payload, ensure_ascii=False)

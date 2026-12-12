@@ -10,14 +10,106 @@ aligned corrected speech. Never silently fall back to another model.
 
 import hashlib
 import json
+import logging
 import os
 import re
 import unicodedata
 import urllib.request
 from datetime import datetime, timezone
 
+from utils import llm_gate
+from utils.devanagari import to_display_roman
+
 MODEL = "deepseek-v4-flash"
-PROMPT_VERSION = "roman-source-words-v1"
+PROMPT_VERSION = "roman-source-words-v2"
+
+
+_LOG = logging.getLogger("caption_hinglish")
+_ALLOWED = r"[A-Za-z0-9 ,.!?'\":;()/%+&\-]"
+_NEGATION_SOURCE = {"नहीं", "नही", "ना", "न"}
+_NEGATION_RE = r"\b(nahi|nahin|naheen|na|no|not)\b"
+
+
+class _StructuralError(ValueError):
+    """Whole-response failure (count/order/finish/shape); retried once, then fail-closed."""
+
+
+def _ascii_digits(text):
+    return "".join(str(unicodedata.digit(c)) if c.isdigit() else c for c in text)
+
+
+def _clean_roman(text):
+    text = re.sub(r"\s+", " ", re.sub(f"(?!{_ALLOWED}).", " ", text)).strip()
+    return " ".join(text.split()[:5])[:120].strip()
+
+
+def _fallback_roman(source):
+    """Deterministic roman from the SOURCE token; keeps digits and negation."""
+    norm = _ascii_digits(source)
+    text = _clean_roman(to_display_roman(norm)) or _clean_roman(norm) or "-"
+    if _digits(source) != _digits(text):
+        text = _clean_roman(" ".join(_digits(source))) or text
+    if source.strip(".,!?। ") in _NEGATION_SOURCE and not re.search(_NEGATION_RE, text, re.I):
+        text = "nahi"
+    return text
+
+
+def _word_problem(entry, source):
+    """Short reason when this ONE word is unusable (it is repaired, never fatal)."""
+    text = entry.get("roman")
+    if (not isinstance(text, str) or not text.strip() or len(text) > 120
+            or not re.fullmatch(r"[A-Za-z0-9 ,.!?'\":;()/%+&\-]+", text)
+            or len(text.split()) > 5):
+        return "invalid roman text"
+    if _digits(source) != _digits(text):
+        return "source number changed"
+    if source.strip(".,!?। ") in _NEGATION_SOURCE and not re.search(_NEGATION_RE, text, re.I):
+        return "source negation changed"
+    return None
+
+
+def _word_evidence(entry):
+    """(uncertain, reason) of a usable word.
+
+    Incomplete evidence says nothing against the text, so the text stays and the
+    word is flagged for review instead of being replaced by a worse spelling.
+    """
+    uncertain, reason = entry.get("uncertain"), entry.get("reason")
+    reason = reason.strip() if isinstance(reason, str) else ""
+    if type(uncertain) is not bool:
+        return True, reason or "model gave no valid uncertainty flag"
+    if uncertain and not reason:
+        return True, "model flagged this word without a reason"
+    return uncertain, reason
+
+
+def _request_entries(endpoint, key, body, timeout, count, provider, allow_documented_successor):
+    """One HTTP call + parse. Bad shape raises _StructuralError/JSONDecodeError (retryable);
+    a model-identity mismatch raises a plain ValueError (never retried)."""
+    request = urllib.request.Request(endpoint + "/chat/completions",
+        data=json.dumps(body).encode(),
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        raw = json.loads(response.read().decode("utf-8"))
+    model, returned = body["model"], raw.get("model")
+    successor = provider == "deepseek" and allow_documented_successor and returned == "deepseek-flash"
+    # llama-server reports the GGUF path, not the llama-swap name it was routed by.
+    local_match = provider == "local" and isinstance(returned, str) and (
+        returned == model or returned.lower().endswith(".gguf"))
+    if returned != model and not successor and not local_match:
+        raise ValueError(f"Flash model mismatch: requested {model}, returned {returned}")
+    choice = raw["choices"][0]
+    if choice.get("finish_reason") not in (None, "stop"):
+        raise _StructuralError("Incomplete Flash caption response")
+    content = choice["message"]["content"]
+    data = json.loads(content)
+    entries = data.get("words") if isinstance(data, dict) else None
+    if not isinstance(entries, list) or len(entries) != count:
+        raise _StructuralError("Flash word ID/count mismatch")
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict) or type(entry.get("id")) is not int or entry["id"] != i:
+            raise _StructuralError("Flash word ID/order mismatch")
+    return raw, content, entries, returned, successor
 
 
 def _digits(text):
@@ -70,47 +162,41 @@ def romanize_words_flash(words: list[dict], *, context: str = "", timeout: int =
     else:
         body["chat_template_kwargs"] = {"enable_thinking": False}
     endpoint = endpoint.rstrip("/")
-    request = urllib.request.Request(endpoint + "/chat/completions",
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json", "Authorization": f"Bearer {key}"})
-    with urllib.request.urlopen(request, timeout=timeout) as response:
-        raw = json.loads(response.read().decode("utf-8"))
-    returned = raw.get("model")
-    successor = provider == "deepseek" and allow_documented_successor and returned == "deepseek-flash"
-    # llama-server reports the GGUF path, not the llama-swap name it was routed by.
-    local_match = provider == "local" and isinstance(returned, str) and (
-        returned == model or returned.lower().endswith(".gguf"))
-    if returned != model and not successor and not local_match:
-        raise ValueError(f"Flash model mismatch: requested {model}, returned {returned}")
-    choice = raw["choices"][0]
-    if choice.get("finish_reason") not in (None, "stop"):
-        raise ValueError("Incomplete Flash caption response")
-    content = choice["message"]["content"]
-    data = json.loads(content)
-    entries = data.get("words")
-    if not isinstance(entries, list) or len(entries) != len(words):
-        raise ValueError("Flash word ID/count mismatch")
-    converted, uncertainties = [], []
+    attempts, last_error = 0, None
+    for temperature in (0.1, 0.3):
+        attempts += 1
+        body["temperature"] = temperature
+        try:
+            # The timeout starts once the slot is free, not while an SEO call holds it.
+            with llm_gate.stage_slot(provider, priority=llm_gate.PRIORITY_CAPTIONS, label="captions"):
+                raw, content, entries, returned, successor = _request_entries(
+                    endpoint, key, body, timeout, len(words), provider, allow_documented_successor)
+            break
+        except (_StructuralError, json.JSONDecodeError) as exc:
+            last_error = exc
+            _LOG.warning("Flash caption response unusable (attempt %d): %s", attempts, ascii(str(exc)))
+    else:
+        raise last_error
+    converted, uncertainties, repaired = [], [], []
     for i, (entry, word, original) in enumerate(zip(entries, words, source)):
-        if not isinstance(entry, dict) or type(entry.get("id")) is not int or entry["id"] != i:
-            raise ValueError("Flash word ID/order mismatch")
-        text = entry.get("roman")
-        if (not isinstance(text, str) or not text.strip() or len(text) > 120
-                or not re.fullmatch(r"[A-Za-z0-9 ,.!?'\":;()/%+&\-]+", text)
-                or len(text.split()) > 5):
-            raise ValueError("Invalid Roman caption word")
-        if _digits(original["source"]) != _digits(text):
-            raise ValueError("Flash changed a source number; listening correction required")
-        if original["source"].strip(".,!?। ") in {"नहीं", "नही", "ना", "न"} and not re.search(
-                r"\b(nahi|nahin|naheen|na|no|not)\b", text, re.I):
-            raise ValueError("Flash changed source negation")
-        if type(entry.get("uncertain")) is not bool or not isinstance(entry.get("reason"), str):
-            raise ValueError("Missing Flash uncertainty evidence")
-        if entry["uncertain"] and not entry["reason"].strip():
-            raise ValueError("Uncertain Flash word has no reason")
-        converted.append({**word, "roman": text.strip(), "roman_source_id": i})
-        if entry["uncertain"]:
-            uncertainties.append({**entry, "source": original["source"],
+        why = _word_problem(entry, original["source"])
+        if why:
+            fallback = _fallback_roman(original["source"])
+            raw_roman = ascii(entry.get("roman"))[:200]
+            reason = f"model roman rejected ({why}); deterministic fallback from source"
+            repaired.append({"id": i, "source": original["source"], "raw_roman": raw_roman,
+                             "fallback": fallback, "why": why})
+            _LOG.warning("Flash roman repaired: id=%d source=%s raw=%s fallback=%s why=%s",
+                         i, ascii(original["source"]), raw_roman, ascii(fallback), why)
+            converted.append({**word, "roman": fallback, "roman_source_id": i})
+            uncertainties.append({"id": i, "roman": fallback, "uncertain": True, "reason": reason,
+                                  "source": original["source"],
+                                  "start": word["start"], "end": word["end"]})
+            continue
+        converted.append({**word, "roman": entry["roman"].strip(), "roman_source_id": i})
+        uncertain, reason = _word_evidence(entry)
+        if uncertain:
+            uncertainties.append({**entry, "uncertain": True, "reason": reason, "source": original["source"],
                                   "start": word["start"], "end": word["end"]})
     evidence = {"schema_version": 1, "prompt_version": PROMPT_VERSION,
         "requested_model": model, "returned_model": returned,
@@ -123,6 +209,7 @@ def romanize_words_flash(words: list[dict], *, context: str = "", timeout: int =
         "input_sha256": hashlib.sha256(input_json.encode()).hexdigest(),
         "input": payload, "raw_content": content,
         "words": converted, "uncertainties": uncertainties,
+        "repaired_words": repaired, "attempts": attempts,
         "alignment_method": "unchanged source intervals per ID; lexical proposals are NOT freshly aligned",
         "listening_review": "NOT CHECKED", "release_status": "REVIEW"}
     return converted, evidence

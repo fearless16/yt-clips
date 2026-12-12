@@ -112,6 +112,13 @@ class ThumbnailGenerator:
 
     def _generate_source_cover(self, clip: Path, metadata: dict, edit_path: Path, output: Path):
         """Expressive, overlay-free real frame from the full source; see automation/cover_frames."""
+        if self.config.get("engine", "legacy") == "thumbs-v1":
+            # HTML/CSS covers, ranked variants (automation/thumbs). Errors are CoverError subclasses and
+            # reach ThumbnailBatchResult.failures with their type; the Short then uploads without a cover.
+            from automation.thumbs.engine import build_covers
+            build_covers(clip, output_jpg=output, evidence_path=self._cover_evidence_path,
+                         variants=int(self.config.get("variants", 3)))
+            return True
         from automation.artifacts import atomic_json
         from automation.cover_design import compose_cover
         from automation.cover_frames import analyse_candidates

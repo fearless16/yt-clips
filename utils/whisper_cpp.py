@@ -9,6 +9,12 @@ whole word with correctly joined UTF-8 text (the raw token list splits Devanagar
 into byte pieces with empty text). Word probability is the mean of that word's
 token probabilities. Raw timings are passed through unchanged; callers hold or
 retry bad intervals, this module never repairs them.
+
+Those segment timings are a guess: whisper.cpp spreads the words over the decoded
+window, so on real stream audio words sat up to 3 s early, inside silence. With
+``dtw=True`` each word also carries ``dtw``: the second where the decoder's
+cross-attention says its first token was heard. automation/word_timing.py turns
+that and the audio into real word edges.
 """
 
 import json
@@ -34,6 +40,10 @@ MODEL_URL = "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/{name}"
 # starts a new segment so downstream readers get thought-sized blocks.
 GROUP_MAX_GAP_SECONDS = 0.5
 GROUP_MAX_WORDS = 25
+
+# Model name -> whisper.cpp alignment-head preset for token timestamps (-dtw).
+DTW_PRESETS = {"large-v3-turbo": "large.v3.turbo", "large-v3": "large.v3", "large-v2": "large.v2",
+               "medium": "medium", "small": "small", "base": "base", "tiny": "tiny"}
 
 
 class WhisperCppError(RuntimeError):
@@ -101,6 +111,9 @@ def parse_words(data: dict, audio_seconds: Optional[float] = None) -> list[dict]
                          if "p" in t and not str(t.get("text", "")).startswith("[_")]
         if probabilities:
             word["probability"] = sum(probabilities) / len(probabilities)
+        heard = [t["t_dtw"] for t in entry.get("tokens", []) if t.get("t_dtw", -1) >= 0]
+        if heard:
+            word["dtw"] = min(heard) / 100.0
         words.append(word)
     return words
 
@@ -146,18 +159,23 @@ def resolve_model(name: str, models_dir: Optional[Path] = None) -> Path:
 
 def build_command(cli: Path, model: Path, wav: Path, out_base: str, *, language: str,
                   beam_size: int = 5, max_context: int = 0, threads: int = 8,
-                  processors: int = 1) -> list[str]:
+                  processors: int = 1, dtw: Optional[str] = None) -> list[str]:
+    # whisper.cpp computes DTW timestamps only without flash attention.
+    timing = ["-nfa", "-dtw", dtw] if dtw else []
     return [str(cli), "-m", str(model), "-f", str(wav), "-l", language or "hi",
             "-ojf", "-of", out_base, "--no-prints",
             "-ml", "1", "-sow",
             "-bs", str(int(beam_size)), "-mc", str(int(max_context)),
-            "-t", str(int(threads)), "-p", str(int(processors))]
+            "-t", str(int(threads)), "-p", str(int(processors)), *timing]
 
 
 def run_whisper_cli(wav: Path, *, model_name: str, language: str, scratch: Path,
                     beam_size: int = 5, max_context: int = 0, threads: int = 8,
-                    processors: int = 1, timeout: int = 3600) -> dict:
+                    processors: int = 1, timeout: int = 3600, dtw: bool = False) -> dict:
     """Transcribe a 16 kHz mono wav. Returns {segments, language, backend, model}.
+
+    ``dtw`` adds attention-based word times (see the module docstring); a model with no
+    known preset runs without them.
 
     Output goes to a path unique to this call, so a failed run can never pick up
     another run's JSON.
@@ -166,7 +184,8 @@ def run_whisper_cli(wav: Path, *, model_name: str, language: str, scratch: Path,
     model = resolve_model(model_name)
     out_base = str(Path(scratch) / f"whisper_{backend}_{uuid.uuid4().hex}")
     cmd = build_command(cli, model, Path(wav), out_base, language=language, beam_size=beam_size,
-                        max_context=max_context, threads=threads, processors=processors)
+                        max_context=max_context, threads=threads, processors=processors,
+                        dtw=DTW_PRESETS.get(model_name) if dtw else None)
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=timeout)

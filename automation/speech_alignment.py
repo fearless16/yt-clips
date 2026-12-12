@@ -7,18 +7,23 @@ import threading
 import copy
 import hashlib
 import json
+import logging
 import re
 import unicodedata
 from pathlib import Path
 
 from utils import whisper_cpp
 
+log = logging.getLogger(__name__)
 _LOCK = threading.Lock()  # one GPU: serialize whisper-cli runs
 # whisper.cpp is the only engine. max_context=0 decodes each range independently (no
 # previous-text conditioning), which reduced degenerate/zero-length words in the recorded
 # fast-Hindi failure. These are decoding options, not timing repair. The dict feeds the
 # cache identity, so timings from any other engine/option set are never reused.
-ASR_DECODING = {"engine": "whisper.cpp", "max_context": 0, "word_segments": "ml1-sow"}
+# word_times: the engine's own word times were up to 3 s early (words placed in silence);
+# edges now come from its attention (DTW) and the audio, see automation/word_timing.py.
+ASR_DECODING = {"engine": "whisper.cpp", "max_context": 0, "word_segments": "ml1-sow",
+                "word_times": "dtw+loudness-v2"}
 
 
 def _fingerprint(video_path):
@@ -204,7 +209,14 @@ def align_candidate(video_path: str, candidate: dict, config: dict, cache_dir, *
             issues = alignment_issues(segments, resolved_start, resolved_end)
             if issues:
                 raise ValueError("; ".join(issues))
+            longest = float(selection.get("output_max_duration", 60))
+            finished = finish_breath(segments, resolved_end, max_end=resolved_start + longest)
+            if not alignment_issues(segments, resolved_start, finished):
+                resolved_end = finished
             retained = words_in_range(segments, resolved_start, resolved_end)
+            resolved_start, resolved_end = with_room(
+                segments, resolved_start, resolved_end,
+                max_duration=longest)
             attempts.append({"model": model, "context": context, "path": str(path), "issues": []})
             result = copy.deepcopy(candidate)
             result.update(start=resolved_start, end=resolved_end, speech_segments=segments,
@@ -302,6 +314,46 @@ def words_in_range(segments: list[dict], start: float, end: float) -> list[dict]
     return words
 
 
+# A cut exactly on a word's edge clips its first consonant or its last vowel. The room is
+# the cut rule of the shorts-cut-quality skill: about 0.1 s before and 0.25 s after.
+HEAD_ROOM = 0.10
+TAIL_ROOM = 0.25
+# Words closer than this are one breath. A clip that stops inside a breath ends abruptly
+# even when the cut sits exactly on a word's edge, so the rest of the breath stays in when
+# it is this short. Measured on 6 real endings: three sentences really ended 0.15, 0.27 and
+# 0.53 s later ("trade has been | done bhai"); one run-on of 1.29 s was the next thing. Longer run-ons stay cut where the editor chose (the cut check flags them).
+SAME_BREATH = 0.12
+FINISH_BREATH = 0.6
+
+
+def finish_breath(segments: list[dict], end: float, *, max_end: float) -> float:
+    """`end` moved to the next breath when the speaker does not pause there, else `end`."""
+    words = sorted((float(w["start"]), float(w["end"])) for s in segments for w in s.get("words") or [])
+    stop, limit = end, min(max_end, end + FINISH_BREATH)
+    for a, b in words:
+        if a < end - 0.02:
+            continue
+        if a - stop >= SAME_BREATH:
+            return round(stop, 3)
+        if b > limit:
+            return end
+        stop = max(stop, b)
+    return end                     # the words end inside the breath: nobody heard a pause
+
+
+def with_room(segments: list[dict], start: float, end: float, *, max_duration: float) -> tuple[float, float]:
+    """Word-edge cut plus a little of the silence around it, never any of the next word."""
+    words = [(float(w["start"]), float(w["end"])) for s in segments for w in s.get("words") or []]
+    head = min([HEAD_ROOM, start] + [start - b for a, b in words if a < start and b <= start + 0.02])
+    tail = min([TAIL_ROOM] + [a - end for a, b in words if b > end and a >= end - 0.02])
+    head, tail = max(0.0, head), max(0.0, tail)
+    spare = max(0.0, max_duration - (end - start))
+    tail = min(tail, spare)
+    head = min(head, spare - tail)
+    roomy = round(start - head, 3), round(end + tail, 3)
+    return (start, end) if alignment_issues(segments, *roomy) else roomy
+
+
 def alignment_issues(segments: list[dict], start: float, end: float) -> list[str]:
     """Hard cut-integrity defects only: invalid/straddled/overlapping words,
     no speech, swallowed speech (one word over MAX_WORD_SECONDS), or dead air
@@ -377,11 +429,43 @@ def alignment_flags(segments: list[dict], start: float, end: float) -> list[str]
         low = [w["word"].strip() for w in words if float(w["probability"]) < 0.5]
         if mean < FLAG_MEAN_PROBABILITY or len(low) / len(words) > 0.15:
             flags.append(f"Low ASR confidence (mean {mean:.2f}); check captions: {' '.join(low[:12])}")
+    skipped = max((s.get("skipped_speech_seconds") or 0.0 for s in segments if isinstance(s, dict)), default=0.0)
+    if skipped >= SKIPPED_SPEECH_SECONDS:
+        flags.append(f"About {skipped:.0f}s of sound has no caption words: listen for missing speech")
     return flags
+
+
+# A window that skipped this much audible speech is decoded again at the other width
+# (the two widths of the alignment plan); whichever heard more is kept. Neither width is
+# always better: on real ranges the narrow one skipped 45 of 99 words once, the wide one 40 of 89.
+SKIPPED_SPEECH_SECONDS = 1.5
+WIDE_CONTEXT = 15.0
+NARROW_CONTEXT = 3.0
 
 
 def transcribe_range(video_path: str, start: float, end: float, *, model_name="medium",
                      language="hi", temp_dir="temp", context_seconds=2.0) -> list[dict]:
+    best, least = None, math.inf
+    other = WIDE_CONTEXT if context_seconds < WIDE_CONTEXT else NARROW_CONTEXT
+    for context in (context_seconds, other):
+        try:
+            segments, skipped = _transcribe_window(video_path, start, end, model_name=model_name,
+                language=language, temp_dir=temp_dir, context_seconds=context)
+        except (ValueError, RuntimeError, OSError):
+            if best is None:
+                raise
+            break  # the first window is still a valid transcript
+        if best is None or skipped < least - 0.5:
+            best, least = segments, skipped
+        if skipped < SKIPPED_SPEECH_SECONDS:
+            break
+    for segment in best:
+        segment["skipped_speech_seconds"] = round(least, 1)
+    return best
+
+
+def _transcribe_window(video_path, start, end, *, model_name, language, temp_dir, context_seconds):
+    """(segments in source seconds, seconds of audible speech in the range without words)."""
     if not all(math.isfinite(t) for t in (start, end, context_seconds)) or start < 0 or end <= start or context_seconds <= 0:
         raise ValueError("Invalid ASR source range")
     context_start, context_end = max(0.0, start - context_seconds), end + context_seconds
@@ -403,7 +487,20 @@ def transcribe_range(video_path: str, start: float, end: float, *, model_name="m
         with _LOCK:
             asr = whisper_cpp.run_whisper_cli(
                 audio, model_name=model_name, language=language or "hi", scratch=Path(folder),
-                beam_size=5, max_context=ASR_DECODING["max_context"], timeout=180)
+                beam_size=5, max_context=ASR_DECODING["max_context"], timeout=180, dtw=True)
+        skipped = 0.0
+        spoken = [w for segment in asr["segments"] for w in segment.get("words") or []]
+        if spoken and all(w.get("dtw") is not None for w in spoken):
+            from automation.word_timing import drop_echo, loudness, refine, unheard
+            levels = loudness(audio)
+            refined = refine(spoken, levels)
+            kept = drop_echo(refined)
+            if len(kept) < len(spoken):
+                log.info("ASR wrote %d words twice near %.1fs: the copy is dropped", len(spoken) - len(kept), start)
+                refined = refine([spoken[i] for i in kept], levels)
+            spoken = refined
+            asr["segments"] = whisper_cpp.group_words(spoken)
+            skipped = unheard(spoken, levels, start - context_start, end - context_start)
         # Retain surrounding speech to expose boundary-crossing words; no VAD.
         result = []
         for segment in asr["segments"]:
@@ -419,7 +516,8 @@ def transcribe_range(video_path: str, start: float, end: float, *, model_name="m
                            "text": segment["text"], "words": words,
                            "requested_range": [start, end],
                            "requested_context_range": [context_start, context_end],
-                           "timing_method": "local_asr_word_estimates"})
+                           "timing_method": "asr_attention+audio" if words and "dtw" in (segment["words"][0])
+                                            else "local_asr_word_estimates"})
     if not any(segment["words"] for segment in result):
         raise ValueError("Local ASR produced no word timestamps; hold for review")
-    return result
+    return result, skipped

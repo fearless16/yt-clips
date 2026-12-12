@@ -4,6 +4,7 @@ import json
 from datetime import datetime, timedelta
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 import scheduler
@@ -34,6 +35,8 @@ def _fake_finish_env(tmp_path, monkeypatch, *, effects_error):
     monkeypatch.setattr(pe, "_duration", lambda path: 6.0)
     monkeypatch.setattr(pe, "silence_threshold", lambda path: -35)
     monkeypatch.setattr(pe, "detect_silences", lambda path, db: [(1.5, 3.5)])
+    monkeypatch.setattr(pe.clean_cuts, "panel_frames", lambda *_a, **_k: np.zeros((180, 180, 320), np.uint8))
+    monkeypatch.setattr(pe.clean_cuts, "check", lambda *_a, **_k: {"status": "PASS", "problems": []})
     monkeypatch.setattr(pe.subprocess, "run", fake_run)
     monkeypatch.setattr(pe, "_render_effects", fake_effects)
     monkeypatch.setattr("automation.delivery_qc.check_delivery", lambda *_a, **_k: {"status": "PASS"})

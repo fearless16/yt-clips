@@ -125,22 +125,24 @@
   ]
  },
  "075a5e_pexels-photo-39594908.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "disabled_reason": "fence in front of the view (visual review 2026-12-12)"
  },
  "077ba7_pexels-photo-20120652.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "wicket"
-  ]
+  ],
+  "disabled_reason": "no wicket visible (visual review 2026-12-12)"
  },
  "07db38_pexels-photo-29439343.jpeg": {
   "enabled": false,
@@ -189,7 +191,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "batting"
-  ]
+  ],
+  "cinematic": true
  },
  "08d398_1920px-Muralitharan_bowling_to_Adam_Gilchrist.jpg": {
   "enabled": false,
@@ -280,7 +283,8 @@
   "tags": [
    "crowd",
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "0c7492_Raipur_International_cricket_stadium.png": {
   "enabled": false,
@@ -521,13 +525,14 @@
   ]
  },
  "176d0b_pexels-photo-5247137.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "bowling"
-  ]
+  ],
+  "disabled_reason": "football, not cricket (visual review 2026-12-12)"
  },
  "17a366_1920px-Old_Finchleians_Cricket_Club_v_Highgate_Taverners_Cricket_Club_at_Finchley_2C_London_2C_England_13.jpg": {
   "enabled": false,
@@ -598,7 +603,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "1ac3a2_1920px-Mirpur_National_Cricket_Stadium_capture_by_DWC_photowalk_27.jpg": {
   "enabled": false,
@@ -747,13 +753,14 @@
   ]
  },
  "1f78dd_pexels-photo-36293964.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "ground"
-  ]
+  ],
+  "disabled_reason": "building, not a ground (visual review 2026-12-12)"
  },
  "1ffdb3_pexels-photo-30387506.jpeg": {
   "enabled": true,
@@ -785,13 +792,14 @@
   ]
  },
  "21bba3_pexels-photo-39594907.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "disabled_reason": "fence in front of the view (visual review 2026-12-12)"
  },
  "21d4c7_1920px-Mirpur_National_Cricket_Stadium_capture_by_DWC_photowalk_26.jpg": {
   "enabled": false,
@@ -1016,8 +1024,10 @@
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
-   "ball"
-  ]
+   "ball",
+   "bowling"
+  ],
+  "cinematic": true
  },
  "283ea6_1920px-Bowler_Wisconsin_Sign.jpg": {
   "enabled": false,
@@ -1316,7 +1326,8 @@
   "tags": [
    "night",
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "33a79c_1920px-Sher-e-Bangla_Cricket_Stadium_001.jpg": {
   "enabled": false,
@@ -1636,14 +1647,15 @@
   ]
  },
  "3f52ef_pexels-photo-8980778.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "ball",
    "bowling"
-  ]
+  ],
+  "disabled_reason": "basketball, not cricket (visual review 2026-12-12)"
  },
  "3f7a94_1920px-Rajiv_Gandhi_International_Stadium_2C_Uppal.jpg": {
   "enabled": false,
@@ -1736,7 +1748,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "wicket"
-  ]
+  ],
+  "cinematic": true
  },
  "424b36_1920px-Cockfosters_Cricket_Club_pavilion_clubhouse_in_Cockfosters_2C_London_2C_England.jpg": {
   "enabled": false,
@@ -1938,7 +1951,8 @@
    "batting",
    "big_shot",
    "celebration"
-  ]
+  ],
+  "cinematic": true
  },
  "4b0ea8_pexels-photo-31723741.jpeg": {
   "enabled": true,
@@ -2037,7 +2051,8 @@
   "tags": [
    "celebration",
    "crowd"
-  ]
+  ],
+  "cinematic": true
  },
  "505c6b_1920px-Mirpur_National_Cricket_Stadium_capture_by_DWC_photowalk_09.jpg": {
   "enabled": false,
@@ -2123,7 +2138,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "57acf6_Otford_cricket_match_-_geograph.org.uk_-_509588.jpg": {
   "enabled": false,
@@ -2167,13 +2183,14 @@
   ]
  },
  "59a9a1_pexels-photo-19875973.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "crowd"
-  ]
+  ],
+  "disabled_reason": "foreign flags, reads as another team (visual review 2026-12-12)"
  },
  "59b862_1920px-Cricket_stadium_dharmshala_with_sunset.jpg": {
   "enabled": false,
@@ -2240,7 +2257,8 @@
   "tags": [
    "crowd",
    "india_fans"
-  ]
+  ],
+  "cinematic": true
  },
  "5dca6a_Grant_Bowler_2.jpg": {
   "enabled": false,
@@ -2274,7 +2292,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "5f101b_pexels-photo-30387502.jpeg": {
   "enabled": true,
@@ -2348,7 +2367,8 @@
   "tags": [
    "crowd",
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "601304_1920px-Sher-e-Bangla_Cricket_Stadium_004.jpg": {
   "enabled": false,
@@ -2438,16 +2458,18 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "639d28_pexels-photo-36293965.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "ground"
-  ]
+  ],
+  "disabled_reason": "building, not a ground (visual review 2026-12-12)"
  },
  "6478d8_1920px-Mirpur_National_Cricket_Stadium_capture_by_DWC_photowalk_06.jpg": {
   "enabled": false,
@@ -2461,13 +2483,14 @@
   ]
  },
  "64c357_pexels-photo-39222204.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "disabled_reason": "football ground (visual review 2026-12-12)"
  },
  "6530c6_1920px-Pallekele_International_Cricket_Stadium__283_29.JPG": {
   "enabled": false,
@@ -2618,7 +2641,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "6a3519_Bowler_-front-__289786755304_29.jpg": {
   "enabled": false,
@@ -2718,7 +2742,8 @@
   "tags": [
    "batting",
    "big_shot"
-  ]
+  ],
+  "cinematic": true
  },
  "6d84bb_1920px-Southgate_CC_v_Stanmore_CC_at_Walker_Cricket_Ground_2C_Southgate_2C_London_19.jpg": {
   "enabled": false,
@@ -3394,13 +3419,14 @@
   ]
  },
  "89ab21_pexels-photo-36293966.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "ground"
-  ]
+  ],
+  "disabled_reason": "building, not a ground (visual review 2026-12-12)"
  },
  "8ad6f1_pexels-photo-30387500.jpeg": {
   "enabled": true,
@@ -3740,7 +3766,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "batting"
-  ]
+  ],
+  "cinematic": true
  },
  "9a35f6_Cricket_Match_2C_Ashford_in_the_Water_-_geograph.org.uk_-_2527395.jpg": {
   "enabled": false,
@@ -3935,14 +3962,15 @@
   "tags": []
  },
  "a0a8a3_pexels-photo-186239.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "night",
    "stadium"
-  ]
+  ],
+  "disabled_reason": "football goal (visual review 2026-12-12)"
  },
  "a0d5f0_Pallekele_International_Cricket_Stadium_Scoreboard.jpg": {
   "enabled": false,
@@ -4412,13 +4440,14 @@
   ]
  },
  "b5c7a0_pexels-photo-36293970.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "ground"
-  ]
+  ],
+  "disabled_reason": "building, not a ground (visual review 2026-12-12)"
  },
  "b5fe40_1920px-Ehsan_Latif_Germany_Left_Arm_Fast_Bowler_.jpg": {
   "enabled": false,
@@ -4709,8 +4738,10 @@
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
+   "batting",
    "gear"
-  ]
+  ],
+  "cinematic": true
  },
  "bec75c_1920px-Land_Rover__26_Bowler_-_Starter_27s_Order_-_Defender_Challenge_By_Bowler_Race__2812653969674_29.jpg": {
   "enabled": false,
@@ -4737,7 +4768,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "bf0071_1920px-Stump_and_ball_monuments_in_front_of_Sher-e-Bangla_Cricket_Stadium_by_Bangladesh_Cricket_Board__28BCB_29__2813_29.jpg": {
   "enabled": false,
@@ -4968,7 +5000,8 @@
    "crowd",
    "night",
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "c733ff_Bowler_completes_his_run_up_2C_while_batsman_starts_to_walk_down_the_wicket..jpg": {
   "enabled": false,
@@ -6142,13 +6175,14 @@
   ]
  },
  "f2a717_pexels-photo-39594886.jpeg": {
-  "enabled": true,
+  "enabled": false,
   "license": "Pexels License (free use, no attribution required)",
   "source": "pexels",
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "disabled_reason": "river view, no cricket visible (visual review 2026-12-12)"
  },
  "f2cbec_pexels-photo-36741131.jpeg": {
   "enabled": true,
@@ -6159,7 +6193,8 @@
    "crowd",
    "india_fans",
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "f3082e_1920px-Cricket_ball_at_Church_Times_Cricket_Cup_final_2019.jpg": {
   "enabled": false,
@@ -6240,7 +6275,8 @@
   "tags": [
    "celebration",
    "drama"
-  ]
+  ],
+  "cinematic": true
  },
  "f79249_Houlder_brothers_vs_quilmes_fc_2C_cricket_match_1892.jpg": {
   "enabled": false,
@@ -6283,7 +6319,8 @@
    "ball",
    "big_shot",
    "drama"
-  ]
+  ],
+  "cinematic": true
  },
  "f8dddd_Cricket_match_at_Germantown_ground.jpg": {
   "enabled": false,
@@ -6304,7 +6341,8 @@
   "tags": [
    "drama",
    "night"
-  ]
+  ],
+  "cinematic": true
  },
  "fa0e09_pexels-photo-32401756.jpeg": {
   "enabled": false,
@@ -6321,7 +6359,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "fb6e8b_pexels-photo-28759003.jpeg": {
   "enabled": true,
@@ -6405,7 +6444,8 @@
   "tagged_by": "visual review 2026-12-07",
   "tags": [
    "stadium"
-  ]
+  ],
+  "cinematic": true
  },
  "fdb404_1920px-Sher-E-Bangla_National_Cricket_Stadium_2C_Dhaka.jpg": {
   "enabled": false,

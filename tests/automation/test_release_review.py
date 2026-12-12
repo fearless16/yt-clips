@@ -47,6 +47,15 @@ def test_auto_tier_releases_clean_clips_without_hand_typed_evidence(package):
     assert release_status(clip) == ("READY", [])
 
 
+def test_a_visible_cut_is_shown_to_the_owner_but_holds_nothing(package):
+    clip, source = package
+    atomic_json(clip.with_name("clip1_finish.json"),
+                {"cut_check": {"status": "REVIEW", "problems": ["jump cut visible at 4.2s"]}})
+    payload = prepare_review(clip, source, mode="auto")
+    assert payload["flags"] == ["Cut: jump cut visible at 4.2s"]
+    assert release_status(clip) == ("READY", [])
+
+
 def test_heuristic_fallback_clip_always_needs_the_owner(package):
     clip, source = package
     edit(clip, source, "heuristic_fallback")

@@ -22,6 +22,7 @@ automation/), `shorts-cut-quality`, `shorts-publish-path`, `content-quality-play
 | Invented numbers | "improves retention by 20%" | Every number has a source: a command, a DB query, a log line. Otherwise write UNMEASURED. |
 | Gate stacking | Adds `raise ValueError` "for safety" | Guardrails A1: a new hold must remove/merge one or bring measured false-hold < 10%. |
 | Silent fallback | `except Exception: pass` / returns None | Carry `type(exc).__name__` + message to the caller (A13). |
+| Rating yourself on effort | "9/10, all tests pass" while nobody watched a clip | Rate the clip, not the work: guardrails §7. Not viewed = UNVERIFIED. |
 | Copying prompts blindly | Pastes a cloud-model prompt into a 3B-active route | Shorter prompts, explicit JSON schema, one task per call (see §5). |
 
 ## 2. The thought process (every task, in this order)
@@ -80,3 +81,20 @@ a lie in a title.
   models in a loop.
 - Long Devanagari prompts tokenize ~3x heavier than English; keep sections under the configured
   `max_transcript_chars` and do not raise it without measuring prefill time.
+
+### Server up/down (2026-12-09)
+- `APIConnectionError: Connection error` / "Transcript name fix: chunk N failed: Connection error"
+  means **llama-swap is not running** (nothing on port 8081). It is not a model, prompt or JSON
+  failure: do not touch prompts, timeouts or retries for it. There is no cloud fallback.
+- Check: `curl -s http://127.0.0.1:8081/v1/models` (lists models without loading one; curl exit 7 =
+  down). Logs: `C:\Users\user\llama.cpp\llama-swap.log` and `llama-swap.err.log`.
+- Start/stop by hand: `C:\Users\user\llama.cpp\start-llama-swap.ps1` /
+  `stop-llama-swap.ps1`. Model config: `C:\Users\user\llama.cpp\llama-swap.yaml`.
+- The pipeline does this itself (`utils/local_llm.py`): `ensure_ready` runs before download, starts
+  llama-swap with `ai.local_autostart_script` if it is down, waits `ai.local_autostart_wait_seconds`,
+  and aborts the run (`[ABORT] local LLM: …`) if the server or the model is still missing. `release`
+  runs on every exit path (`_report_run`) and, with `ai.local_autostop: started`, stops llama-swap
+  only when this run started it, so an OpenCode session's server is left alone (`always` / `never`
+  are the other modes).
+- If you are an agent running *on* this server (OpenCode), never run the stop script or a pipeline
+  with `local_autostop: always`: it kills your own model mid-task.

@@ -3,72 +3,12 @@
 import json
 import sys
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock
 
 import pytest
 
 from automation.cricket_gameplay import STADIUM_COMPOSITION, load_library
 from tests.test_stadium_pipeline import fixture_library
-
-
-@pytest.mark.parametrize("evidence", [
-    {"composition": STADIUM_COMPOSITION},
-    {"export_config": {"composition": "cricket-gameplay-split-v1"}},
-    {"composition": "portrait-caption-v1", "gameplay_layout": {}},
-])
-def test_enhancement_checks_actual_edit_evidence(tmp_path, evidence):
-    from automation.orchestrator import _validate_enhancement_inputs
-    clip = tmp_path / "clip.mp4"
-    clip.with_name("clip_edit.json").write_text(json.dumps(evidence))
-    with pytest.raises(ValueError, match="gameplay export"):
-        _validate_enhancement_inputs([clip])
-
-
-@pytest.mark.parametrize("contents", ["invalid json", "[]", '{"export_config": null}', "{}",
-                                      '{"composition": "unknown"}'])
-def test_enhancement_holds_malformed_evidence(tmp_path, contents):
-    from automation.orchestrator import _validate_enhancement_inputs
-    clip = tmp_path / "clip.mp4"
-    clip.with_name("clip_edit.json").write_text(contents)
-    with pytest.raises(ValueError, match="enhancement held"):
-        _validate_enhancement_inputs([clip])
-
-
-def test_missing_evidence_cannot_silently_enable_enhancement(tmp_path):
-    from automation.orchestrator import _validate_enhancement_inputs
-    with pytest.raises(ValueError, match="missing edit evidence"):
-        _validate_enhancement_inputs([tmp_path / "clip.mp4"])
-
-
-@pytest.mark.parametrize("override", [None, "portrait-caption-v1"])
-@pytest.mark.parametrize("edit_present", [True, False])
-def test_resumed_stadium_cannot_be_graded_or_synced(tmp_path, monkeypatch, override, edit_present):
-    from automation import orchestrator
-    batch = tmp_path / "shorts/batch"
-    batch.mkdir(parents=True)
-    clip = batch / "clip.mp4"
-    clip.write_bytes(b"SYNTHETIC accepted media - must not be replaced")
-    clip.with_name("clip_gameplay.json").write_text(json.dumps({"composition": STADIUM_COMPOSITION}))
-    if edit_present:
-        clip.with_name("clip_edit.json").write_text(json.dumps({"composition": STADIUM_COMPOSITION}))
-    for suffix in ("_review.json", "_qc.json"):
-        clip.with_name("clip" + suffix).write_text('{"synthetic": "preserve"}')
-    before = {p.name: p.read_bytes() for p in batch.iterdir()}
-    config = {"paths": {key: str(tmp_path / key) for key in ("shorts", "input", "transcripts", "highlights")},
-              "export": {"composition": STADIUM_COMPOSITION}}
-    monkeypatch.setattr(orchestrator, "_CONFIG", config)
-    grade = Mock(side_effect=AssertionError("Must not reach grading"))
-    sync = Mock(side_effect=AssertionError("Must not reach sync"))
-    monkeypatch.setitem(sys.modules, "ref_grade", SimpleNamespace(grade_video=grade))
-    monkeypatch.setattr("sync.sync_to_drive", sync)
-    result = orchestrator.run("https://youtu.be/test", skip_download=True, skip_transcribe=True,
-        skip_highlight=True, skip_export=True, skip_seo=True, auto_sync=True, mode="ref_grade",
-        existing_exports_dir=str(batch), composition=override)
-    assert any("stage6b" in error and "gameplay export" in error for error in result.failures)
-    grade.assert_not_called()
-    sync.assert_not_called()
-    assert before == {p.name: p.read_bytes() for p in batch.iterdir()}
 
 
 def test_real_portrait_resume_is_not_misclassified_by_stadium_default(tmp_path, monkeypatch):
@@ -83,13 +23,10 @@ def test_real_portrait_resume_is_not_misclassified_by_stadium_default(tmp_path, 
     config = {"paths": {key: str(tmp_path / key) for key in ("shorts", "input", "transcripts", "highlights")},
               "export": {"composition": STADIUM_COMPOSITION}, "thumbnail": {"enabled": False}}
     monkeypatch.setattr(orchestrator, "_CONFIG", config)
-    grade = Mock(return_value=None)  # No real processing/move in this routing test.
-    monkeypatch.setitem(sys.modules, "ref_grade", SimpleNamespace(grade_video=grade))
     monkeypatch.setattr("shorts_intelligence.bridge.shadow_status", lambda *_: {})
     result = orchestrator.run("https://youtu.be/test", skip_download=True, skip_transcribe=True,
-        skip_highlight=True, skip_export=True, skip_seo=True, mode="ref_grade", existing_exports_dir=str(batch))
+        skip_highlight=True, skip_export=True, skip_seo=True, existing_exports_dir=str(batch))
     assert not result.failures
-    grade.assert_called_once()
     assert clip.read_bytes() == b"SYNTHETIC portrait"
 
 

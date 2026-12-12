@@ -9,7 +9,7 @@ Scope fence: `face_os/`, its tests, `face_os_config.yaml`, `lock/unlock_architec
 Defects and measurements stay in
 `.claude/skills/shorts-automation-guardrails/references/cancer-register.md` (A8: this
 file is the owner-requested plan; it supersedes the cleanup half of
-`docs/REPOSITORY_CLEANUP_20261104.md`, which declined these removals pending an owner
+`docs/archive/REPOSITORY_CLEANUP_20261104.md`, which declined these removals pending an owner
 decision — this request is that decision).
 
 North star (guardrails §1): Shorts with a `*_delivery.json` COMPLETE receipt, then
@@ -90,22 +90,22 @@ plus a regression test.
 
 ---
 
-## Phase 2 — Bigger removals that need one owner answer · DECIDE
+## Phase 2 — Bigger removals that need one owner answer · D1–D3 DONE, D4–D5 DECIDE
 
 These are real code paths, but they cannot run on this machine or are switched off.
 Removing them is ~3–4k lines. Each needs a yes/no.
 
-- [ ] **D1. CUDA/Colab "premium" stack.** `premium_analyzer.py` (1112), `premium_render.py`
+- [x] **D1. CUDA/Colab "premium" stack.** `premium_analyzer.py` (1112), `premium_render.py`
       (417), `utils/super_res.py` (452), `premium.*` config. Needs CUDA (YOLOv8/GFPGAN/FILM/
       Real-ESRGAN); the box is AMD/Vulkan and `premium.enabled: false`,
-      `export.super_resolution: false`. Recommend **delete**.
-- [ ] **D2. Post-render enhancement `--mode ref_grade|face_mapper`.** `ref_grade.py` (495),
+      `export.super_resolution: false`. **Deleted 2026-12-07** (+ `utils/torchvision_compat.py`).
+- [x] **D2. Post-render enhancement `--mode ref_grade|face_mapper`.** `ref_grade.py` (495),
       `face_mapper.py` (643), stage 6b, `enhancement.*`. Gameplay renders refuse it; only the
-      portrait composition can use it, and nobody passes `--mode`. Recommend **delete**.
-- [ ] **D3. Hook overlay.** `export.hook_overlay.enabled: false` since the pilot ("actual
+      portrait composition can use it, and nobody passes `--mode`. **Deleted 2026-12-07** (`--mode`, `--skip-enhancement` gone).
+- [x] **D3. Hook overlay.** `export.hook_overlay.enabled: false` since the pilot ("actual
       speech opens the clip"); `hook_auditor.analyze_clip_hook` runs per clip only to feed
       that overlay (A5). Recommend **delete overlay + export-time hook audit**; hook quality
-      moves to selection (Phase 3, Q1).
+      moves to selection (Phase 3, Q1). **Deleted 2026-12-07** (+ native-res export path, `cta.mp3`).
 - [ ] **D4. Instagram.** `instagram.enabled: true`, but `run_pipeline.bat` always passes
       `--skip-instagram`. ~2.3k lines + ~3k test lines. Keep (owner uses it manually) or
       remove?
@@ -189,7 +189,7 @@ Coupling measured on 2026-12-07:
 - [ ] **R6. Fonts and asset paths from config** (`effects_layer` fonts), with one preflight
       check that names the missing file.
 - [ ] **R4. Split `export.py` (2.1k lines)** behind the `export` facade: encoder detection,
-      portrait render, batch runner, SEO fan-out. Do after D1–D3 — they delete ~40% of it.
+      portrait render, batch runner, SEO fan-out. D1–D3 are done; what is left is ~1.6k lines.
 - [ ] **R5. Test log isolation (C10/A10).** Tests write to their own log file so
       `logs/pipeline.log` measures real runs only.
 
@@ -211,3 +211,4 @@ Coupling measured on 2026-12-07:
 | 2026-12-07 | Plan | Written from import-reachability, dead-config and theatre-telemetry audits |
 | 2026-12-07 | 1 | Done. −5.4k lines in 50 files. Tests 1419 passed + 4 xfail → 1262 passed + 2 xfail (only tests of deleted code removed; 8 config-loader tests kept in `test_config_loader.py`). `dry_run.py` OVERALL PASS. Dry run exposed `post_edit._duration` parsing bare ffprobe text (stage 9 failed); now reads JSON. Guard: `tests/test_removed_junk.py`. Funnel unchanged: `mp4=41 meta=15 review=15 receipts=2 seo_failed=1` |
 | 2026-12-07 | 1b | Done. One read-only bug-hunt agent, 10 findings, each re-read against the code; 9 fixed + 1 recorded (B10). B1 measured on a real clip: effects render true peak −0.08 → −3.17 dBTP, delivery QC FAIL → PASS, `finish_clip` now ships 4 effects + 0.6 s trim (was: plain render). `automation/scheduling.py` deleted (dead after B3). Tests 1262 → 1269 passed + 2 xfail (7 regression tests in `tests/automation/test_phase1b_fixes.py`); `dry_run.py` OVERALL PASS. Funnel unchanged: `mp4=41 meta=15 review=15 receipts=2 seo_failed=1` |
+| 2026-12-07 | 2 (D1–D3) | Done. −4.9k lines in 41 files: CUDA-only premium/super-res stack, `--mode`/`--skip-enhancement` post-render enhancement, native-res export path, disabled hook overlay + its audit (A5), `cta.mp3`; matching `config.yaml` keys and commented `requirements.txt` blocks. Dated one-off docs moved to `docs/archive/` (links fixed). D4–D5 still owner decisions. Tests 1269 → 1197 passed + 2 xfail (only tests of deleted code removed); `dry_run.py` OVERALL PASS. Funnel unchanged: `mp4=41 meta=15 review=15 receipts=2 seo_failed=1` |

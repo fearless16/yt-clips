@@ -1,0 +1,43 @@
+---
+name: qwen4-structured-output
+description: Exact rules for getting reliable, parseable output from the local Qwen4-35B-A3B (llama-swap, text-only, thinking model, ONE request slot) in yt-clips — JSON schema mode, thinking on/off, validating counts in code, timeouts, concurrency. Use whenever you write or change a prompt, a generate_json call, or any code that consumes LLM output. Load local-model-operating-manual first.
+---
+
+# Qwen4 structured output (verified 2026-12-12 on this machine)
+
+## Facts (each was measured, not assumed)
+- Endpoint `http://127.0.0.1:8081/v1`, model id `qwen4-35b-a3b`, TEXT-ONLY (no images, no mmproj).
+- It is a THINKING model. With default thinking and a small `max_tokens` all tokens go to
+  `reasoning_content`, `content` is empty and `finish_reason` is `length`.
+- Non-thinking + `response_format: {"type":"json_schema", ...strict}` returned valid JSON in ~1.2 s / 29 tokens.
+  The first call after idle takes ~19 s (model load).
+- Concurrency is SERIAL: 4 simultaneous requests finished at 0.9/2.0/2.9/4.0 s. One slot (`--parallel 1`).
+  Parallel threads only queue; they do not speed anything up and a queued request's wall time includes the wait.
+- The model's own counts are WRONG sometimes ("Teen balls, teen wickets!" reported as 3 words, it is 4).
+- GPU: the model holds ~28.7 of 32 GB. Never start a second GPU-heavy job without measuring first.
+
+## Rules
+1. Route through `utils/ai_client.py` (`generate_json`). Do not hand-roll `requests` to port 8081.
+2. Structured, short answers (hooks, labels, picks, ranks): `enable_thinking=false` via
+   `extra_body={"chat_template_kwargs":{"enable_thinking": False}}` + `response_format` json_schema (strict).
+   Reasoning-heavy planning (editorial discovery, long-form plan): thinking ON, `max_tokens` >= 16384.
+3. Every prompt contains: the task in one sentence, the exact JSON schema, ONE valid example, and the
+   rule "output only that JSON". One task per call.
+4. Never trust a number the model returns. Recompute word counts, durations, indices, and "is this
+   number in the transcript" in code. A mismatch triggers ONE retry with the error text appended, then a
+   recorded `Held(reason)` — never a silent default (guardrails A13).
+5. Temperature: 0 for extraction/ranking/SEO; the repo default for creative hooks. If a `seed` is sent,
+   record it in the evidence JSON.
+6. Time budgets start when the request leaves the queue, not when it is submitted. Never leave an
+   orphaned in-flight request (a timed-out call keeps the single slot busy for up to 1200 s).
+7. Cache by digest of (model file, system, prompt, params, seed). A timeout is never cached.
+8. Hooks/cover text: max 3 words, Roman Hinglish, validated by `len(text.split())` in code.
+
+## Output requirements (pin-point)
+- Output is ONE JSON object matching the schema in the calling prompt. No markdown fences, no prose.
+- Invalid or empty `content` = failure with `type(exc).__name__: message` kept in the evidence file.
+
+## Proof commands
+```powershell
+.venv\Scripts\python.exe -m pytest tests/test_ai_local.py tests/test_local_llm.py -q
+```

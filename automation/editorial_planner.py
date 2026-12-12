@@ -15,7 +15,8 @@ from pathlib import Path
 from automation.artifacts import atomic_json
 from automation.clip_selection.dedupe import overlaps_any_previous, same_moment
 from automation.speech_alignment import (_anchor_key, _fingerprint, align_candidate,
-                                         alignment_issues, alignment_plan, words_in_range)
+                                         alignment_issues, alignment_plan, finish_breath, with_room,
+                                         words_in_range)
 from shorts_intelligence.completeness import completeness_value, set_completeness
 from utils.logger import get_logger
 
@@ -79,6 +80,10 @@ class _Requests:
         self.route = config.get("ai", {})
         self.path = Path(path)
         self.used = 0
+        # A long stream needs a discovery call (plus its one retry) per extra
+        # section per round; curate_clips raises this so max_calls stays the
+        # one-section budget.
+        self.extra_calls = 0
         self.records = []
         self.source = source
         try:
@@ -107,17 +112,21 @@ class _Requests:
             return copy.deepcopy(cached)
         error = ""
         for attempt in range(2):
-            if self.used >= int(self.settings.get("max_calls", 8)):
+            if self.used >= int(self.settings.get("max_calls", 8)) + self.extra_calls:
                 raise ValueError("Editorial provider-call budget exhausted")
             self.used += 1
             prompt = json.dumps(payload, ensure_ascii=False)
             if error:
                 prompt += "\nPrevious response failed validation: " + error[:500]
-            log.info("Editorial %s: V4 Pro high thinking, call %d", stage, self.used)
+            budget = self.settings.get("thinking_budget_tokens")
+            log.info("Editorial %s: %s/%s high thinking (budget %s), call %d", stage,
+                     self.route.get("provider", "?"), self.route.get("model", "?"),
+                     budget or "unlimited", self.used)
             try:
                 raw = _get_ai().generate_json(prompt, system_instruction=instruction,
                     reasoning_effort="high", max_tokens=int(self.settings.get("max_tokens", 32768)),
-                    timeout=float(self.settings.get("timeout_seconds", 300)))
+                    timeout=float(self.settings.get("timeout_seconds", 300)),
+                    thinking_budget=int(budget) if budget else None)
                 result = json.loads(raw)
                 # Python's JSON parser accepts NaN/Infinity; artifact storage and
                 # editorial scores must not. Reject before poisoning the cache.
@@ -351,6 +360,12 @@ def _repair_boundaries(aligned, requests, config, decision):
             retained = words_in_range(item["speech_segments"], start, end)
             if len(retained) != last-first+1:
                 raise ValueError("Word-ID edit does not retain exactly one contiguous span")
+            longest = float(selection.get("output_max_duration", 38))
+            finished = finish_breath(item["speech_segments"], end, max_end=start + longest)
+            if not alignment_issues(item["speech_segments"], start, finished):
+                end = finished
+                retained = words_in_range(item["speech_segments"], start, end)
+            start, end = with_room(item["speech_segments"], start, end, max_duration=longest)
             item.update(start=start, end=end, text=" ".join(str(w["word"]).strip() for w in retained),
                         boundary_review_required=False, boundary_method="source_words", boundary_edit=cut)
             set_completeness(item, "UNVERIFIED")
@@ -506,7 +521,8 @@ def _heuristic_fallback(candidates, video_path, config, cache_dir, context, targ
         drafts.append(resolved)
     decision["fallback"] = {"method": "heuristic_fallback", "drafts": len(drafts)}
     if drafts:
-        log.warning("Editorial provider unavailable; %d heuristic draft(s) routed to owner review", len(drafts))
+        log.warning("Editorial curation failed; %d heuristic draft(s) need owner review and are not exported",
+                    len(drafts))
     return drafts
 
 
@@ -516,7 +532,7 @@ def curate_clips(segments, candidates, video_path, config, context, evidence_pat
     maximum = int(config.get("clip_selection", {}).get("max_selected", 3))
     target = min(maximum, int(settings.get("target_min", 2)))
     decision = context["editorial_decision"] = {
-        "status": "REVIEW", "method": "whole original transcript -> word preflight -> V4 Pro high text review",
+        "status": "REVIEW", "method": "whole original transcript -> word preflight -> LLM text review",
         "alignment_holds": [], "proposal_holds": [], "considered_windows": [],
         "previous_windows": context.get("previous_windows", [])}
     context["editorial_reserves"] = []
@@ -532,7 +548,8 @@ def curate_clips(segments, candidates, video_path, config, context, evidence_pat
     cache_dir = Path(evidence_path).parent / ".speech-cache"
     try:
         sections = _sections(segments, int(settings.get("max_transcript_chars", 180000)),
-                             int(settings.get("max_sections", 3)))
+                             int(settings.get("max_sections", 6)))
+        requests.extra_calls = 4 * (len(sections) - 1)  # 2 rounds x 2 attempts
         decision["transcript_cue_count"] = len(segments)
         decision["transcript_sections"] = len(sections)
         for round_number in range(2):

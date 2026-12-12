@@ -1,0 +1,25 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>burst</title>
+<!-- Comic burst: yellow halftone and speed rays, sticker host, a red spiky burst over the chest carries the title. -->
+<script type="application/json" id="spec">{"hair_top": 92, "head": 870, "chin_max": 985, "outline": 15}</script>
+<style>{{BASE}}</style></head><body>
+<svg id="back" viewBox="0 0 1080 1920"></svg><img id="outline" src="outline.png" alt=""><img id="host" src="host.png" alt=""><svg id="front" viewBox="0 0 1080 1920"></svg>
+<script>const COVER = {{COVER}};
+{{KIT}}
+function draw(K, C) {
+  const t = K.title({top: C.chin + 92, bottom: 1572, maxw: 900, pad: 12, gap: 4, share: .46});
+  if (!t) return null;
+  const r = K.rng(C.seed), mid = C.hair + (C.chin - C.hair) * .5, last = t.lines.length - 1;
+  K.set('back', K.defs + `<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="540" cy="${mid}" r="1250"><stop offset="0" stop-color="#fff07a"/><stop offset=".4" stop-color="#ffd91c"/><stop offset="1" stop-color="#ffb300"/></radialGradient><rect width="1080" height="1920" fill="url(#g)"/>`
+    + K.halftone('#ff9d00', (x, y) => Math.max(0, Math.hypot(x - 540, (y - mid) * .8) - 380) / 48)
+    + K.range(46, i => { const a = 6.283 * (i + r() * .7) / 46, w = .012 + r() * .026, near = 500 + r() * 210, far = 1700, p = (q, d) => [540 + Math.cos(q) * d, mid + Math.sin(q) * d];
+        return K.path([p(a, near), p(a - w, far), p(a + w, far)], 'fill="#141414"'); }).join('')
+    + K.puff(100, C.chin - 150, 120, C.seed + 1) + K.puff(985, C.chin - 230, 130, C.seed + 2));
+  document.getElementById('outline').style.filter = 'drop-shadow(0 0 2px #111) drop-shadow(0 0 2px #111)';
+  const top = t.lines[0].top, end = t.lines[last].base, ry = (end - top) / 2 + 190, cy = Math.max((top + end) / 2 + 24, C.chin + 14 + ry);
+  const star = (grow, fill) => K.path(K.burst(540, cy, 700 + grow, ry + grow, 20, .2, C.seed + 4), `fill="${fill}"`);
+  K.set('front', `<clipPath id="c">${star(0, '#000')}</clipPath><radialGradient id="b" gradientUnits="userSpaceOnUse" cx="540" cy="${cy}" r="640"><stop offset="0" stop-color="#ff3b22"/><stop offset="1" stop-color="#d30d0d"/></radialGradient>`
+    + `<g transform="${t.turn}">${star(34, '#111')}${star(20, '#fff')}${star(0, 'url(#b)')}<g clip-path="url(#c)" opacity=".55">${K.halftone('#9c0606', (x, y) => Math.max(0, Math.hypot((x - 540) * .8, y - cy) - 250) / 26)}</g>`
+    + t.lines.map((l, i) => K.outlined(l, i === last ? '#ffe01b' : '#fff', '#111', 26, 15)).join('') + '</g>');
+  return t;
+}
+</script></body></html>

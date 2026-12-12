@@ -22,6 +22,7 @@ Usage:
 import _fix_encoding  # noqa: F401 — force UTF-8 on Windows cp1252
 
 import argparse
+import base64
 import contextlib
 import io
 import json
@@ -56,15 +57,12 @@ REQUIRED_CONFIG_KEYS = [
     ("ai", "retry_base_delay_seconds"),
     ("ai", "retry_max_delay_seconds"),
     ("ai", "race_tier_timeout_seconds"),
-    ("premium", "yolo_device"),
-    ("premium", "yolo_batch_size"),
-    ("premium", "identity_refs"),
     ("youtube", "upload_chunk_size_mb"),
 ]
 
 EXPECTED_PHASE_STAGES = [
     "transcript_fetch", "download", "transcribe", "highlight", "export",
-    "enhancement", "seo", "thumbnails", "sync", "upload", "longform",
+    "seo", "thumbnails", "sync", "upload", "longform",
     "shorts_intelligence",
 ]
 
@@ -516,7 +514,9 @@ def _api_intercept_context(video_path: str):
 
     def _fake_caption_cards(cues, output_dir, *, style="neon-reference-v2"):
         from automation.caption_engine import CaptionCard
-        if style not in ("neon-reference-v2", "portrait-glass-v1", "gameplay-hud-v1", "stadium-reference-v1"):
+        from automation.marker_caption import STYLES as MARKER_STYLES
+        if style not in ("neon-reference-v2", "portrait-glass-v1", "gameplay-hud-v1", "stadium-reference-v1",
+                         "centre-pop-v1", *MARKER_STYLES):
             raise ValueError("Unsupported fixture caption design")
         Path(output_dir).mkdir(parents=True, exist_ok=True)
         cards = []
@@ -855,29 +855,6 @@ def _api_intercept_context(video_path: str):
         def __exit__(self, *args):
             pass
 
-    # ── 12. torch (CUDA query for export) ──────────────────────────────────
-
-    def _fake_torch_cuda_device_count():
-        return 0
-
-    # ── 14. SuperResEnhancer ───────────────────────────────────────────────
-
-    class _FakeSuperRes:
-        def upscale_video(self, input_path, output_path, *args, **kwargs):
-            log.debug("  [FAKE SuperRes] upscale %s -> %s", input_path, output_path)
-            Path(output_path).write_bytes(Path(input_path).read_bytes())
-            return output_path
-
-    # ── 15. face_mapper / ref_grade / premium_analyzer ─────────────────────
-
-    def _fake_face_map_video(*args, **kwargs):
-        log.debug("  [FAKE face_mapper] map_video")
-        return None
-
-    def _fake_ref_grade(*args, **kwargs):
-        log.debug("  [FAKE ref_grade] grade_video")
-        return kwargs.get("output_path", args[-1] if args else "")
-
     # ── 16. upload._probe_video ────────────────────────────────────────────
 
     def _fake_probe_video(path):
@@ -924,6 +901,37 @@ def _api_intercept_context(video_path: str):
         globals()["_insta_stub_calls"]["count"] += 1
         return None
 
+    _PNG_1X1 = base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
+
+    def _fake_build_covers(clip, *, variants=3, fmt="9:16", output_jpg=None, evidence_path=None, **_kw):
+        """Same files and result shape as automation.thumbs.engine.build_covers, minus ffmpeg/Chromium."""
+        from automation.thumbs.engine import CoverBatchResult
+        clip = Path(clip)
+        thumb = Path(output_jpg) if output_jpg else clip.with_name(f"{clip.stem}_thumb.jpg")
+        cover_json = Path(evidence_path) if evidence_path else clip.with_name(f"{clip.stem}_cover.json")
+        rank_json = clip.with_name(f"{clip.stem}_cover_rank.json")
+        covers_dir = clip.with_name(f"{clip.stem}_covers")
+        covers_dir.mkdir(exist_ok=True)
+        rows = []
+        for index in range(1, max(1, int(variants)) + 1):
+            vid = f"v{index:02d}"
+            png = covers_dir / f"{vid}.png"
+            png.write_bytes(_PNG_1X1)
+            rows.append({"variant_id": vid, "template": "burst", "frame_t": float(index), "png": str(png),
+                         "sha256": "0" * 64, "metrics": {}, "layout": "cutout", "hard": {}})
+        ranking = {"order": [r["variant_id"] for r in rows], "method": "dry-run", "weights_version": None,
+                   "scores": {}}
+        thumb.parent.mkdir(parents=True, exist_ok=True)
+        thumb.write_bytes(_PNG_1X1)
+        rank_json.write_text(json.dumps({
+            "schema_version": 1, "engine": "thumbs-v1", "format": fmt, "variants": rows, "ranking": ranking,
+            "installed": "v01", "review_status": "NOT CHECKED"}), encoding="utf-8")
+        cover_json.write_text(json.dumps({
+            "engine": "thumbs-v1", "variant": "v01", "review_status": "NOT CHECKED",
+            "rank_file": rank_json.name}), encoding="utf-8")
+        return CoverBatchResult(rows, ranking, "v01", thumb, cover_json, rank_json, covers_dir)
+
     # ── Apply ALL patches ──────────────────────────────────────────────────
 
     _patches = [
@@ -931,6 +939,8 @@ def _api_intercept_context(video_path: str):
         patch("utils.ai_client.AIClient.generate_fastest_first", _fake_generate_fastest_first),
         patch("utils.ai_client.AIClient.generate_text", _fake_generate_text),
         patch("utils.ai_client.OpenAI", _FakeOpenAI),
+        patch("utils.local_llm.ensure_ready", lambda cfg: None),  # no llama-swap in a dry run
+        patch("utils.local_llm.release", lambda cfg: False),
         patch.dict(os.environ, {"DEEPSEEK_API_KEY": "dry-run-key-not-real"}),
         patch("urllib.request.urlopen", _fake_urlopen),
         patch("socket.create_connection", side_effect=RuntimeError("Dry-run blocked unstubbed network access")),
@@ -938,6 +948,9 @@ def _api_intercept_context(video_path: str):
         patch("utils.ai_client.AIClient.generate_image", _fake_generate_image),
         patch("automation.caption_engine.convert_hindi_to_hinglish_llm", lambda texts, **_: texts),
         patch("automation.caption_engine.render_transparent_cards_batch", _fake_caption_cards),
+        patch("automation.html_render.render_html", lambda html, *, size, out_png, **_: (Path(out_png).write_bytes(b"fake-html-render"), {"sha256": "0" * 64, "size": list(size), "measure": {"box": [0, 0, 1, 1], "font_size": 1, "lines": 1}, "chromium_version": "dry-run"})[1]),
+        # thumbnail.engine: thumbs-v1 needs a real host face from ffmpeg frames; the dry run fakes ffmpeg.
+        patch("automation.thumbs.engine.build_covers", _fake_build_covers),
         # Probe and caption rendering launch external browser processes. Stub
         # only that boundary; real rights/range/assets/runtime orchestration runs.
         patch("automation.stadium_layout._check_caption_browser", lambda: None),
@@ -964,10 +977,6 @@ def _api_intercept_context(video_path: str):
         patch("requests.get", lambda *_a, **_kw: _fake_response),
         # OpenAI SDK (covered by AIClient patches above — the `chat` attribute
         # is a cached_property so string-path patching won't work here)
-        # torch CUDA
-        patch("torch.cuda.device_count", _fake_torch_cuda_device_count),
-        # SuperResEnhancer
-        patch("utils.super_res.SuperResEnhancer", _FakeSuperRes),
         # Upload probe
         patch("upload._probe_video", _fake_probe_video),
         # OAuth credential loading
@@ -1010,10 +1019,9 @@ def dry_run(url: str,
             skip_download=False, skip_transcribe=False,
             skip_highlight=False, skip_export=False,
             skip_sync=False, skip_seo=False,
-            skip_enhancement=False,
             auto_sync=False, auto_upload=False,
             auto_schedule=False, sample_minutes=None,
-            sync_from_drive=False, mode=None, composition=None) -> dict:
+            sync_from_drive=False, composition=None) -> dict:
     """Execute the REAL pipeline with all external API calls intercepted."""
 
     from automation.config import load as load_config
@@ -1039,9 +1047,9 @@ def dry_run(url: str,
     log.info("DRY RUN — real pipeline, ONLY external API calls stubbed")
     log.info("URL: %s   run_id=%s", url, rid)
     log.info("Flags: skip_dl=%s skip_tx=%s skip_hl=%s skip_ex=%s skip_sync=%s "
-             "skip_seo=%s sync=%s upload=%s schedule=%s mode=%s",
+             "skip_seo=%s sync=%s upload=%s schedule=%s",
              skip_download, skip_transcribe, skip_highlight, skip_export,
-             skip_sync, skip_seo, auto_sync, auto_upload, auto_schedule, mode)
+             skip_sync, skip_seo, auto_sync, auto_upload, auto_schedule)
     log.info("=" * 64)
 
     validation = {
@@ -1082,9 +1090,9 @@ def dry_run(url: str,
                 pipeline_result = orchestrator.run(
                     url=url, skip_download=skip_download, skip_transcribe=skip_transcribe,
                     skip_highlight=skip_highlight, skip_export=skip_export,
-                    skip_sync=skip_sync, skip_seo=skip_seo, skip_enhancement=skip_enhancement,
+                    skip_sync=skip_sync, skip_seo=skip_seo,
                     auto_sync=auto_sync, auto_upload=auto_upload, auto_schedule=auto_schedule,
-                    sample_minutes=sample_minutes, sync_from_drive=sync_from_drive, mode=mode,
+                    sample_minutes=sample_minutes, sync_from_drive=sync_from_drive,
                 )
                 rid = pipeline_result.run_id
             finally:
@@ -1147,6 +1155,7 @@ def dry_run(url: str,
     word_aligned = 0
     portrait_exports = 0
     stadium_exports = 0
+    centre_exports = 0
     for clip in result.exported:
         try:
             speech = json.loads(clip.with_name(f"{clip.stem}_speech.json").read_text(encoding="utf-8"))
@@ -1180,11 +1189,25 @@ def dry_run(url: str,
                 if not skip_seo and credit_text(gameplay["selection"]) not in metadata.get("description", ""):
                     raise ValueError("gameplay attribution missing after SEO")
                 stadium_exports += 1
+            if cfg["export"].get("composition") == "cricket-centre-16x9-v1":
+                from automation import centre_export
+                from automation.cricket_gameplay import sha256
+                layout = json.loads(clip.with_name(clip.stem + centre_export.SIDECAR).read_text(encoding="utf-8"))
+                if (edit.get("composition") != centre_export.COMPOSITION
+                        or layout["composition"] != centre_export.COMPOSITION
+                        or layout["media_sha256"] != sha256(clip)
+                        or layout["frame"] != centre_export.FRAME
+                        or layout["caption_style"] != centre_export.caption_style(cfg["export"])
+                        or edit.get("gameplay_layout") is not None
+                        or clip.with_name(f"{clip.stem}_gameplay.json").exists()):
+                    raise ValueError("centred 16:9 layout evidence mismatch or gameplay leaked in")
+                centre_exports += 1
         except (OSError, ValueError, TypeError, KeyError) as exc:
             result.failures.append(f"acceptance: word alignment {clip.name}: {exc}")
     validation["word_aligned_exports"] = word_aligned
     validation["portrait_exports"] = portrait_exports
     validation["stadium_exports"] = stadium_exports
+    validation["centre_exports"] = centre_exports
     sdk_calls = globals().get("_editorial_sdk_requests", [])
     validation["editorial_high_requests"] = sum(
         (r["reasoning_effort"] == "high" and r["extra_body"] == {"thinking": {"type": "enabled"}})
@@ -1196,6 +1219,8 @@ def dry_run(url: str,
             result.failures.append("acceptance: fixture exports did not use full-width face-safe portrait layout")
         if cfg["export"].get("composition") == "cricket-gameplay-stadium-v1" and stadium_exports != len(result.exported):
             result.failures.append("acceptance: fixture exports did not use approved stadium layout and gameplay evidence")
+        if cfg["export"].get("composition") == "cricket-centre-16x9-v1" and centre_exports != len(result.exported):
+            result.failures.append("acceptance: fixture exports did not use the centred 16:9 layout")
         if not 2 <= len(result.exported) <= 3:
             result.failures.append("acceptance: fixture must produce 2-3 complete drafts")
         if validation["editorial_high_requests"] < 2:
@@ -1293,8 +1318,6 @@ def list_external_calls():
         ("PIL.Image / ImageDraw / ImageFont", "thumbnail compositing"),
         ("requests.Session", "HTTP trends (cricbuzz, google trends, etc.)"),
         ("openai.OpenAI chat.completions.create", "AI provider HTTP fallback"),
-        ("torch.cuda.device_count", "CUDA device query"),
-        ("utils.super_res.SuperResEnhancer", "GFPGAN / Real-ESRGAN upscaling"),
         ("upload._probe_video", "ffprobe video metadata"),
         ("google.oauth2.credentials.Credentials", "OAuth token loading/refresh"),
         ("scheduler.get_next_upload_time", "upload scheduling"),
@@ -1375,6 +1398,7 @@ def _print_validation_report(result: dict):
     print(f"        word-ID boundary review requests:        {v.get('boundary_review_requests', 0)}")
     print(f"        full-width face-safe portrait exports:   {v.get('portrait_exports', 0)}")
     print(f"        approved stadium/evidence exports:       {v.get('stadium_exports', 0)}")
+    print(f"        centred 16:9 (no gameplay) exports:      {v.get('centre_exports', 0)}")
     print()
     if result["failures"]:
         print("  Failures detail:")
@@ -1401,7 +1425,6 @@ def main():
     parser.add_argument("--skip-export", action="store_true")
     parser.add_argument("--skip-sync", action="store_true")
     parser.add_argument("--skip-seo", action="store_true")
-    parser.add_argument("--skip-enhancement", action="store_true")
     parser.add_argument(
         "--skip-instagram", action="store_true",
         help="Skip Instagram Reel publish (sets YT_CLIPS_SKIP_INSTAGRAM=1)")
@@ -1410,8 +1433,7 @@ def main():
     parser.add_argument("--schedule", action="store_true", dest="auto_schedule")
     parser.add_argument("--sample-minutes", type=int, default=None)
     parser.add_argument("--sync-from-drive", action="store_true")
-    parser.add_argument("--mode", choices=["face_mapper", "ref_grade"], default=None)
-    parser.add_argument("--composition", choices=["portrait-caption-v1", "cricket-gameplay-split-v1", "cricket-gameplay-stadium-v1"], default=None)
+    parser.add_argument("--composition", choices=["portrait-caption-v1", "cricket-gameplay-split-v1", "cricket-gameplay-stadium-v1", "cricket-centre-16x9-v1"], default=None)
     parser.add_argument("--list-external", action="store_true")
     parser.add_argument("--validate-config", action="store_true")
     parser.add_argument("--verbose", action="store_true", help="Show stub calls and detailed diagnostics")
@@ -1450,13 +1472,11 @@ def main():
         skip_export=args.skip_export,
         skip_sync=args.skip_sync,
         skip_seo=args.skip_seo,
-        skip_enhancement=args.skip_enhancement,
         auto_sync=args.auto_sync,
         auto_upload=args.auto_upload,
         auto_schedule=args.auto_schedule,
         sample_minutes=args.sample_minutes,
         sync_from_drive=args.sync_from_drive,
-        mode=args.mode,
         composition=args.composition,
     )
 

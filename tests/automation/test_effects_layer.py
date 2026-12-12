@@ -1,5 +1,9 @@
 import json
+import shutil
+import subprocess
 import wave
+
+import pytest
 
 from automation import effects_layer as fx
 
@@ -77,7 +81,79 @@ def test_command_wires_every_event(tmp_path):
     cmd = fx.build_command("in.mp4", tmp_path / "out.mp4", events, 8.0, tmp_path / "scratch")
     graph = cmd[cmd.index("-filter_complex") + 1]
     assert str(image) in cmd
-    assert "zoompan" in graph and "amix=inputs=4" in graph  # source + pop + boom + whoosh
+    assert "amix=inputs=3" in graph                         # source + pop + whoosh
+    assert graph.count("zoompan") == 1                      # only the photo moves: a reaction never shakes the host
     assert "[bar]overlay" in graph
     assert (tmp_path / "scratch/sticker0/000.png").exists()
     assert cmd[cmd.index("-t", cmd.index("[aout]")) + 1] == "8.000"
+
+
+def test_mix_keeps_the_source_channel_layout(tmp_path):
+    # amix left to negotiate folded a stereo voice to mono (~1 LU quieter): the
+    # VG3Egu-Ip5Y clip2 effects pass then measured -17.35 LUFS and failed delivery QC.
+    events = [fx.Event("meme", 1.0, 1.0, "maar khayi", emoji="\U0001F480", text="COOKED")]
+    cmd = fx.build_command("in.mp4", tmp_path / "out.mp4", events, 8.0, tmp_path / "scratch")
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    mix = graph[graph.index("[0:a]"):]
+    assert mix.count("aformat=channel_layouts=stereo") == 3  # voice, pop, final mix
+    assert mix.endswith("aformat=channel_layouts=stereo[aout]")
+    mono = fx.build_command("in.mp4", tmp_path / "m.mp4", events, 8.0, tmp_path / "s2", channel_layout="mono")
+    assert "channel_layouts=stereo" not in mono[mono.index("-filter_complex") + 1]
+
+
+@pytest.mark.skipif(not shutil.which("ffprobe"), reason="needs FFmpeg")
+def test_source_channel_layout_is_probed(tmp_path):
+    for layout in ("stereo", "mono"):
+        path = tmp_path / f"{layout}.m4a"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
+                        f"sine=frequency=440:duration=0.5", "-ac", "2" if layout == "stereo" else "1",
+                        str(path)], check=True, timeout=60)
+        assert fx.source_channel_layout(path) == layout
+    assert fx.source_channel_layout(tmp_path / "missing.mp4") == "stereo"
+
+
+def test_reaction_is_one_small_whole_emoji(tmp_path):
+    from PIL import Image
+    event = fx.Event("meme", 1.0, 1.4, "haha", emoji="\U0001F602", text="LMAO")
+    _, size = fx.render_sticker(event, tmp_path)
+    frames = sorted(tmp_path.glob("*.png"))
+    assert len(frames) == 42
+    for path in frames:                               # the owner's complaint: the emoji was cut off on top
+        image = Image.open(path)
+        assert image.size == size == (fx.STICKER_CANVAS,) * 2
+        edge = image.getchannel("A").point(lambda v: 255 if v > 40 else 0).getbbox()
+        assert edge is None or (edge[0] > 0 and edge[1] > 0 and edge[2] < size[0] and edge[3] < size[1]), path.name
+    box = Image.open(frames[20]).getchannel("A").point(lambda v: 255 if v > 200 else 0).getbbox()
+    assert 110 <= box[2] - box[0] <= 135              # about a tenth of the canvas, not a third
+
+
+def test_reaction_sits_where_the_layout_says_and_the_bar_can_be_off(tmp_path):
+    from automation.centre_export import PANELS
+    events = [fx.Event("meme", 1.0, 1.4, "haha", emoji="\U0001F602", text="LMAO")]
+    cmd = fx.build_command("in.mp4", tmp_path / "o.mp4", events, 8.0, tmp_path / "s", panels=PANELS)
+    graph = cmd[cmd.index("-filter_complex") + 1]
+    half = fx.STICKER_CANVAS // 2
+    assert f"overlay={540 - half}:{1228 - half}" in graph and "[bar]" not in graph
+
+
+def _photo(start, seconds=2.2):
+    return fx.Event("stock", start, seconds, "world cup", tag="stadium", image="s.jpg")
+
+
+def test_photo_waits_after_a_shot_change_and_covers_one_at_its_end():
+    events, moves = fx.clear_of_cuts([_photo(5.0)], [4.7], 20.0)
+    assert (events[0].start, events[0].duration) == (5.5, 2.2) and moves[0]["to"] == [5.5, 7.7]
+    events, _ = fx.clear_of_cuts([_photo(5.0)], [7.4], 20.0)      # 0.2 s after the photo ends
+    assert events[0].start == 5.0 and events[0].start + events[0].duration == pytest.approx(7.7)
+    events, moves = fx.clear_of_cuts([_photo(5.0)], [2.0, 6.0, 9.0], 20.0)
+    assert events == [_photo(5.0)] and moves == []                # far away, or hidden behind the photo
+    events, _ = fx.clear_of_cuts([_photo(5.0)], [5.1], 20.0)      # shows through the half-faded photo
+    assert events[0].start == pytest.approx(5.9)
+
+
+def test_moved_photo_never_touches_the_next_effect_or_the_close():
+    meme = fx.Event("meme", 7.6, 1.4, "haha", emoji="x", text="LMAO")
+    events, _ = fx.clear_of_cuts([_photo(5.0), meme], [4.9], 20.0)
+    assert events[0].start == 5.7 and events[0].start + events[0].duration <= 7.3 + 1e-6 and events[1] is meme
+    events, moves = fx.clear_of_cuts([_photo(5.0, 1.2)], [4.9], 7.0)  # the close starts at 5.5
+    assert events == [] and "under 1 s" in moves[0]["reason"]

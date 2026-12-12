@@ -24,6 +24,9 @@ Rules:
   tactical breakdowns, roasts, stories. Skip: greetings, "like and subscribe", reading chat
   names, donations, ads, setup/tech talk, long silences, repeated points, off-topic chatter.
 - Each segment 20-150 seconds. Total close to the target length.
+- The transcript is automatic speech recognition, mostly in Devanagari. Write title, hook and
+  chapters in Roman letters the way viewers type Hinglish; English words and player or team
+  names get their normal English spelling.
 - A chapter title per segment: 2-6 words, Hinglish, specific ("Bumrah ki pitai", not "Part 2").
 - Also a video title (Hinglish, under 70 characters, no clickbait lies) and a 1-line hook.
 Answer only JSON:
@@ -36,16 +39,17 @@ def _seconds(value):
 
 
 def load_cues(transcript_path):
-    """[{"id", "start", "end", "text"}] from a transcripts/<id>/video.json."""
-    from utils.devanagari import has_devanagari, to_roman
+    """[{"id", "start", "end", "text"}] from a transcripts/<id>/video.json.
+
+    The text stays as transcribed. A letter-by-letter Roman copy hides the words from the
+    model, which then repeats the broken spelling in titles ("Poltier" for पॉल वाल्टर).
+    """
     data = json.loads(open(transcript_path, encoding="utf-8").read())
     cues = []
     for segment in data.get("segments", []):
         text = str(segment.get("text", "")).strip()
         if not text:
             continue
-        if has_devanagari(text):
-            text = to_roman(text)
         cues.append({"id": len(cues), "start": _seconds(segment["start"]),
                      "end": _seconds(segment["end"]), "text": text})
     return cues

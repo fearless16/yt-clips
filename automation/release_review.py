@@ -22,6 +22,7 @@ import hashlib
 import json
 import math
 import os
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -128,8 +129,45 @@ def _base_paths(clip: Path, source: Path) -> dict:
     return paths
 
 
+_SOURCE_HASHES: dict = {}          # (path, size, mtime_ns) -> sha256, per process/run
+_SOURCE_HASH_LOCKS: dict = {}
+_SOURCE_HASH_GUARD = threading.Lock()
+
+
+def clear_source_hashes() -> None:
+    """Forget memoised source hashes (tests)."""
+    with _SOURCE_HASH_GUARD:
+        _SOURCE_HASHES.clear()
+        _SOURCE_HASH_LOCKS.clear()
+
+
+def _source_sha256(path: Path) -> str:
+    """sha256 of the whole source, computed once per (path, size, mtime_ns).
+
+    Every clip of a run binds the same multi-GB source. The key is the same
+    fingerprint the speech cache uses, so a changed file is hashed again; the
+    value is the plain sha256, so review digests stay byte-identical.
+    """
+    from automation.speech_alignment import _fingerprint
+    key = tuple(_fingerprint(path))
+    with _SOURCE_HASH_GUARD:
+        cached = _SOURCE_HASHES.get(key)
+        lock = _SOURCE_HASH_LOCKS.setdefault(key, threading.Lock())
+    if cached is not None:
+        return cached
+    with lock:  # concurrent clips wait for the first hash instead of repeating it
+        with _SOURCE_HASH_GUARD:
+            cached = _SOURCE_HASHES.get(key)
+        if cached is None:
+            cached = sha256(path)
+            with _SOURCE_HASH_GUARD:
+                _SOURCE_HASHES[key] = cached
+        return cached
+
+
 def _hashes(paths: dict) -> dict:
-    return {name: {"path": str(Path(p).resolve()), "sha256": sha256(p) if Path(p).is_file() else None}
+    return {name: {"path": str(Path(p).resolve()),
+                   "sha256": (_source_sha256(p) if name == "source" else sha256(p)) if Path(p).is_file() else None}
             for name, p in paths.items()}
 
 
@@ -207,6 +245,9 @@ def _build(clip: Path, source: Path) -> dict:
         checks["speech_alignment"] = _check("FAIL" if issues else "PASS",
                                             "; ".join(issues) or "cut lands on word edges",
                                             "speech_alignment")
+    # What the finished file itself shows (clean_cuts.check): a second for the owner to look at, never a hold.
+    finish = _read_json(_sidecar(clip, "_finish.json")) or {}
+    flags = [*flags, *(f"Cut: {p}" for p in (finish.get("cut_check") or {}).get("problems") or [])]
     return {"schema_version": SCHEMA_VERSION, "artifacts": artifacts, "checks": checks,
             "selection": {"source_ranges": [[start, end]] if range_ok else []},
             "flags": flags, "approval": None, "rejection": None}

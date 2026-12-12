@@ -1,5 +1,7 @@
 """GPU face detector regressions for the clip pipeline (not FaceOS)."""
 
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -51,10 +53,10 @@ def test_gpu_provider_selection_never_silently_chooses_cpu():
         _select_gpu_provider(["CPUExecutionProvider"])
 
 
-def test_clip_pipeline_deduplicates_identical_identity_references():
-    from premium_analyzer import PremiumAnalyzer
-
-    images = PremiumAnalyzer._load_identity_images(
-        ["photos/p3.png", "expectation.png"]
-    )
-    assert len(images) == 1
+def test_no_haar_cascade_in_the_face_path():
+    """Regression guard: the face path must not reintroduce Haar Cascade."""
+    root = Path(__file__).resolve().parent.parent
+    for name in ("frame_analyzer.py", "utils/face_detect.py"):
+        text = (root / name).read_text(encoding="utf-8")
+        assert "CascadeClassifier" not in text
+        assert "haarcascade" not in text.lower()

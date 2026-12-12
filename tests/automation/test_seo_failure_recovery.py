@@ -44,7 +44,6 @@ def _run_existing_export(**kwargs):
         skip_highlight=True,
         skip_export=True,
         skip_sync=skip_sync,
-        skip_enhancement=True,
         **kwargs,
     )
 
@@ -255,7 +254,6 @@ def _stub_export_all(tmp_path, monkeypatch, export):
         **export.cfg.get("export", {}),
         "composition": "portrait-caption-v1",
         "max_workers": 1,
-        "super_resolution": False,
         "captions": {"enabled": False, "require_word_timing": False},
     })
     monkeypatch.setattr(export, "_new_export_batch_id", lambda: "batch")

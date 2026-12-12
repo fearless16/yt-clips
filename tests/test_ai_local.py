@@ -68,6 +68,17 @@ def test_strict_json_goes_to_llama_swap_with_thinking_for_high_effort(monkeypatc
     assert init["timeout"] >= ai.local_timeout
 
 
+def test_local_thinking_budget_is_sent_only_when_thinking(monkeypatch):
+    calls = _fake_openai(monkeypatch)
+    ai = _client()
+    ai.generate_json("p", reasoning_effort="high", thinking_budget=8192)
+    assert calls[1]["extra_body"] == {"chat_template_kwargs": {"enable_thinking": True},
+                                      "thinking_budget_tokens": 8192}
+    calls.clear()
+    ai.generate_json("p", thinking=False, thinking_budget=8192)
+    assert calls[1]["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+
+
 def test_text_generation_uses_local_only(monkeypatch):
     calls = _fake_openai(monkeypatch, content="hello")
     ai = _client()

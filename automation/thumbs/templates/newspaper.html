@@ -1,0 +1,24 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>newspaper</title>
+<!-- Newspaper: collage of invented newsprint, sticker host, the title on torn red and white paper. -->
+<script type="application/json" id="spec">{"hair_top": 96, "head": 870, "chin_max": 985, "outline": 17}</script>
+<style>{{BASE}}</style></head><body>
+<svg id="back" viewBox="0 0 1080 1920"></svg><img id="outline" src="outline.png" alt=""><img id="host" src="host.png" alt=""><svg id="front" viewBox="0 0 1080 1920"></svg>
+<script>const COVER = {{COVER}};
+{{KIT}}
+function draw(K, C) {
+  const t = K.title({top: C.chin + 34, bottom: 1566, maxw: 960, pad: 34, gap: 0, share: .46});
+  if (!t) return null;
+  const key = t.lines[t.lines.length - 1], first = t.lines.length > 1 ? t.lines[0] : null, s = C.seed;
+  K.set('back', K.defs + '<rect width="1080" height="1920" fill="#b9b6ad"/>'
+    + K.sheet(-120, -60, 760, 720, -7, 'CRICKET NEWS', s + 1) + K.sheet(520, -40, 720, 640, 5, 'MATCH DAY', s + 2, '#dedbd1')
+    + K.sheet(-160, 560, 640, 760, 4, 'LAST OVER', s + 3, '#dcd9cf') + K.sheet(600, 520, 640, 800, -4, 'BIG CALL', s + 4)
+    + K.sheet(-60, 1180, 1200, 800, 2, 'SPORTS SPECIAL', s + 5, '#e4e1d8')
+    + `<radialGradient id="v" gradientUnits="userSpaceOnUse" cx="540" cy="700" r="1200"><stop offset=".35" stop-color="#000" stop-opacity=".08"/><stop offset="1" stop-color="#000" stop-opacity=".62"/></radialGradient><rect width="1080" height="1920" fill="url(#v)"/>`);
+  document.getElementById('outline').style.filter = 'drop-shadow(0 8px 14px rgba(0,0,0,.55))';
+  const strip = (l, fill, seed, more = 0) => K.paper(-70, l.top - 34, 1220, l.h + 66 + more, fill, seed);
+  K.set('front', K.sheet(-70, key.base + 96, 1220, 620, -3, 'SPORTS PAGE', s + 6, '#d5d2c8') + `<rect y="${key.base + 40}" width="1080" height="600" fill="#000" opacity=".22"/><g transform="${t.turn}">`
+    + strip(key, '#f7f5ef', s + 7, 44) + (first ? strip(first, '#d4120f', s + 8) + K.text(first, 'fill="#5c0202"', 5, 7) + K.text(first, 'fill="#fff"') : '')
+    + K.text(key, 'fill="#0d0d0d"') + K.swoosh(540 - key.w * .44, key.base + 24, key.w * .88, 26, '#e0140f') + '</g>');
+  return t;
+}
+</script></body></html>

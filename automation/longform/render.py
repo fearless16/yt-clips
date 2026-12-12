@@ -3,7 +3,7 @@
 Per segment: cut from the source at 1080p 30 fps (lanczos downscale keeps 4K
 detail crisp), two-pass loudness-normalized voice (-16 LUFS, the Shorts
 target), then measured-silent pauses shrink to a short breath
-(post_edit.plan_keeps). Segments are joined without another encode and carry
+(clean_cuts.plan). Segments are joined without another encode and carry
 MP4 chapters plus a description chapter list. No music, no added audio.
 """
 
@@ -12,11 +12,15 @@ import os
 import subprocess
 from pathlib import Path
 
+from automation import clean_cuts
 from automation import post_edit as pe
 from automation.gameplay_export import source_audio_filter
 
 VIDEO = ("scale=1920:1080:flags=lanczos:force_original_aspect_ratio=decrease,"
          "pad=1920:1080:(ow-iw)/2:(oh-ih)/2:color=black,fps=30,format=yuv420p")
+
+
+FRAME = (0, 0, 1920, 1080)
 
 
 def _stamp(seconds):
@@ -61,13 +65,18 @@ def render_segment(source, segment, output, scratch, *, max_pause=0.5, pad=0.15,
                    check=True, capture_output=True, timeout=3600)
     length = pe._duration(raw)
     silences = pe.detect_silences(raw, pe.silence_threshold(raw))
-    keeps = pe.plan_keeps(None, silences, length, max_pause=max_pause, pad=pad)
-    subprocess.run(pe.cut_command(raw, output, keeps, crf=crf, preset=preset),
+    keeps, joins, cut_plan = clean_cuts.plan(silences, length, clean_cuts.panel_frames(raw),
+                                             max_pause=max_pause, pad=pad)
+    look = {}
+    if not all(join["clean"] for join in joins):
+        look = clean_cuts.shots(raw, FRAME, keeps, joins)
+    subprocess.run(pe.cut_command(raw, output, keeps, crf=crf, preset=preset, **look),
                    check=True, capture_output=True, timeout=3600)
     raw.unlink(missing_ok=True)
-    return {"source_range": [segment["start"], segment["end"]], "keeps": keeps,
+    return {"source_range": [segment["start"], segment["end"]], "keeps": keeps, "cut_plan": cut_plan,
+            "joins": {"total": len(joins), "shot_changes": sum(not j["clean"] for j in joins)},
             "removed_seconds": round(length - sum(b - a for a, b in keeps), 2),
-            "duration": round(pe._duration(output), 3), "audio": audio["measurement"]}
+            "duration": round(pe._duration(output), 3), "audio": audio}   # input measurement AND the verified output loudness
 
 
 def render_plan(source, plan, out_dir, *, preset="medium"):

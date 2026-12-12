@@ -23,7 +23,6 @@ def test_export_keeps_rendered_timeline_and_precise_boundaries(monkeypatch, tmp_
         "export_strategy": {"should_drop": False}, "layout": {"layout_type": "solo"}})
     monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
     monkeypatch.setitem(export.cfg["export"], "captions", {"enabled": False, "require_word_timing": False})
-    monkeypatch.setitem(export.cfg["export"], "super_resolution", False)
     monkeypatch.setitem(export.cfg["export"], "max_workers", 1)
     calls = MagicMock()
     monkeypatch.setattr(export.subprocess, "run", calls)

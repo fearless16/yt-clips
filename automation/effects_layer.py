@@ -1,5 +1,5 @@
-"""Effects pass over a finished stadium Short: stock cutaways, meme stickers,
-punch zooms, sound hits and a progress bar.
+"""Effects pass over a finished Short (stadium or centred 16:9 layout): stock cutaways, one small
+emoji reaction, soft sound hits and (stadium layout) a progress bar.
 
 The pass runs on the encoded clip, after the gated render, so it never moves a
 cut or a caption. Events come from the clip's own words: a word or phrase
@@ -12,27 +12,35 @@ picks a stock tag or a reaction. Nothing is invented without a spoken cue.
 from __future__ import annotations
 
 import json
-import math
 import random
 import re
 import subprocess
 import wave
-from dataclasses import dataclass, field
+import zlib
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
 
+from automation.broll.newspaper import cue_tag
 from automation.stadium_layout import GAMEPLAY, HOST
 
 ROOT = Path(__file__).resolve().parents[1]
 STOCK_INDEX = ROOT / "assets/stock/cricket_stock_index.json"
 DEFAULT_STOCK_DIR = Path.home() / "CricketStockImages"
 EMOJI_FONT = Path("C:/Windows/Fonts/seguiemj.ttf")
-MEME_FONT = Path("C:/Windows/Fonts/impact.ttf")
+STICKER_PX = 112           # emoji size on screen: a reaction beside the words, never bigger than the face
+STICKER_CANVAS = 200       # room for the outline, the shadow and the pop's overshoot, so nothing is cut off
 FPS = 30
 SAMPLE_RATE = 48000
 # Inset inside the panel art so its angular border stays visible.
 PANEL_INSET = 10
+STADIUM_PANELS = {"host": HOST, "cutaway": GAMEPLAY, "inset": PANEL_INSET}
+CINEMATIC_ENOUGH = 3
+# One look for every stock photo: deeper contrast, cool shadows, warm light, darker corners.
+GRADE = ("eq=contrast=1.12:saturation=1.12:brightness=-0.01:gamma=0.97,"
+         "colorbalance=rs=-0.04:bs=0.06:rh=0.06:bh=-0.05,vignette=PI/5")
+DISSOLVE = 0.2             # s; a photo melts in and out, it never pops or flashes
 PROGRESS_Y = 1838
 PROGRESS_H = 8
 # Delivery QC's ceiling is -1 dBTP (true peak). A sample-peak limiter at -2 dBFS let SFX
@@ -67,7 +75,7 @@ MEME_CUES = [
 
 @dataclass
 class Event:
-    kind: str            # "stock" | "meme"
+    kind: str            # "stock" | "meme" | "card"
     start: float
     duration: float
     cue: str             # the spoken words that triggered it
@@ -79,16 +87,31 @@ class Event:
 
 
 def load_stock_index(path=STOCK_INDEX, stock_dir=DEFAULT_STOCK_DIR):
-    """Enabled entries only, as {tag: [absolute paths]}; missing files are skipped."""
+    """Enabled entries only, as {tag: [absolute paths]}; missing files are skipped.
+
+    A tag with at least CINEMATIC_ENOUGH photos marked `cinematic` (owner's B-roll
+    reference, 2026-12-12) offers only those; fewer would repeat the same photo."""
     entries = json.loads(Path(path).read_text(encoding="utf-8"))
-    by_tag = {}
+    by_tag, best = {}, {}
     for name, entry in sorted(entries.items()):
         image = Path(stock_dir) / name
         if not entry.get("enabled") or not image.exists():
             continue
         for tag in entry.get("tags", []):
             by_tag.setdefault(tag, []).append(str(image))
-    return by_tag
+            if entry.get("cinematic"):
+                best.setdefault(tag, []).append(str(image))
+    return {tag: best[tag] if len(best.get(tag, [])) >= CINEMATIC_ENOUGH else images
+            for tag, images in by_tag.items()}
+
+
+def camera_move(image, frames):
+    """zoompan expressions for a slow push, pull or drift; the same photo always moves the same way."""
+    p = f"on/{max(1, frames)}"
+    centre = "x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
+    moves = (f"z='1.02+0.10*{p}':{centre}", f"z='1.12-0.10*{p}':{centre}",
+             f"z='1.10':x='(iw-iw/zoom)*{p}':y='ih/2-(ih/zoom/2)'")
+    return moves[zlib.crc32(Path(image).name.encode()) % len(moves)]
 
 
 def _windows(words, size=3):
@@ -118,8 +141,11 @@ def plan_events(words, duration, stock, *, seed="", max_stock=4, max_meme=2,
     max_delay inside the gap waits for it to end instead of being dropped.
     """
     candidates = []
-    for spoken, text in _windows(words):
+    for index, (spoken, text) in enumerate(_windows(words)):
         options = []
+        news = cue_tag(words, index, stock)
+        if news:
+            options.append(("stock", news))
         meme = _cue(MEME_CUES, text)
         if meme:
             options.append(("meme", meme))
@@ -190,6 +216,40 @@ def schedule(candidates, duration, stock, *, seed="", max_stock=4, max_meme=2,
     return events, skipped
 
 
+def clear_of_cuts(events, cuts, duration, *, settle=0.8, after=0.5, tail_guard=1.5):
+    """Keep stock photos away from shot changes the viewer sees (`cuts`, output seconds).
+
+    Cut, then a photo half a second later, is two jolts: the photo waits until the new shot has
+    stood for `settle`. A cut just after the photo: the photo stays up until the cut has
+    happened behind it. Returns (events, moves); a photo with under 1 s left is dropped."""
+    kept, moves = [], []
+    for index, event in enumerate(events):
+        if event.kind != "stock":
+            kept.append(event)
+            continue
+        start, end = event.start, event.start + event.duration
+        following = next((e.start for e in events[index + 1:]), duration)
+        latest = max(end, min(duration - tail_guard, following - 0.3))
+        # A cut while the photo is still melting in shows through it, so it counts as "before" too.
+        while before := [c for c in cuts if -DISSOLVE < start - c < settle - 1e-6]:
+            start = max(before) + settle
+            end = min(latest, start + event.duration)
+        behind = [c for c in cuts if end - DISSOLVE < c <= end + after and c + DISSOLVE + 0.1 <= latest]
+        if behind:
+            end = max(behind) + DISSOLVE + 0.1
+        if (start, end) == (event.start, event.start + event.duration):
+            kept.append(event)
+            continue
+        move = {"cue": event.cue, "from": [event.start, round(event.start + event.duration, 3)],
+                "to": [round(start, 3), round(end, 3)]}
+        if end - start < 1.0:
+            moves.append({**move, "to": None, "reason": "a shot change leaves it under 1 s"})
+            continue
+        kept.append(replace(event, start=round(start, 3), duration=round(end - start, 3)))
+        moves.append(move)
+    return kept, moves
+
+
 def words_from_captions(captions_path):
     """Clip-relative roman words from an export's *_captions.json."""
     data = json.loads(Path(captions_path).read_text(encoding="utf-8"))
@@ -210,37 +270,48 @@ def _ease_out_back(x):
     return 1 + c3 * (x - 1) ** 3 + c1 * (x - 1) ** 2
 
 
+def sticker_art(emoji, scale=4):
+    """The emoji with a thin white edge and a soft shadow, `scale` times larger than shown."""
+    from PIL import Image, ImageDraw, ImageFilter, ImageFont
+    side, px, edge = STICKER_CANVAS * scale, STICKER_PX * scale, 5 * scale
+    glyph = Image.new("RGBA", (2 * px, 2 * px), (0, 0, 0, 0))
+    ImageDraw.Draw(glyph).text((px // 4, px // 4), emoji, font=ImageFont.truetype(str(EMOJI_FONT), px),
+                               embedded_color=True)
+    glyph = glyph.crop(glyph.getbbox())
+    ratio = px / max(glyph.size)
+    glyph = glyph.resize((round(glyph.width * ratio), round(glyph.height * ratio)), Image.LANCZOS)
+    art = Image.new("RGBA", (side, side), (0, 0, 0, 0))
+    art.alpha_composite(glyph, ((side - glyph.width) // 2, (side - glyph.height) // 2))
+    # Blur then cut the blur low: a round, even edge at any emoji shape.
+    outline = art.getchannel("A").filter(ImageFilter.GaussianBlur(edge)).point(lambda v: 255 if v > 24 else 0)
+    outline = outline.filter(ImageFilter.GaussianBlur(scale / 2))
+    shadow = Image.new("L", art.size, 0)
+    shadow.paste(outline, (0, 4 * scale))
+    out = Image.new("RGBA", art.size, (0, 0, 0, 0))
+    out.putalpha(shadow.filter(ImageFilter.GaussianBlur(6 * scale)).point(lambda v: int(v * 0.45)))
+    white = Image.new("RGBA", art.size, (255, 255, 255, 0))
+    white.putalpha(outline)
+    out.alpha_composite(white)
+    out.alpha_composite(art)
+    return out
+
+
 def render_sticker(event, directory, fps=FPS):
-    """PNG sequence: emoji + meme word that pops in, wobbles, fades. Returns pattern, size."""
-    from PIL import Image, ImageDraw, ImageFont
-    size = (560, 460)
-    emoji_font = ImageFont.truetype(str(EMOJI_FONT), 109)
-    text_font = ImageFont.truetype(str(MEME_FONT), 92)
-    base = Image.new("RGBA", size, (0, 0, 0, 0))
-    glyph = Image.new("RGBA", (160, 160), (0, 0, 0, 0))
-    ImageDraw.Draw(glyph).text((0, 0), event.emoji, font=emoji_font, embedded_color=True)
-    glyph = glyph.crop(glyph.getbbox()).resize((230, 230), Image.LANCZOS)
-    base.alpha_composite(glyph, ((size[0] - 230) // 2, 10))
-    draw = ImageDraw.Draw(base)
-    width = draw.textlength(event.text, font=text_font)
-    if width > size[0] - 20:
-        text_font = ImageFont.truetype(str(MEME_FONT), int(92 * (size[0] - 20) / width))
-        width = draw.textlength(event.text, font=text_font)
-    draw.text(((size[0] - width) / 2, 260), event.text, font=text_font, fill="white",
-              stroke_width=8, stroke_fill="black")
-    frames = max(2, round(event.duration * fps))
+    """PNG sequence: the emoji pops in on its word, holds still, fades. Returns pattern, size."""
+    from PIL import Image
+    art, size = sticker_art(event.emoji), (STICKER_CANVAS, STICKER_CANVAS)
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
-    for frame in range(frames):
+    for frame in range(max(2, round(event.duration * fps))):
         t = frame / fps
-        pop = min(1.0, t / 0.18)
-        scale = max(0.05, _ease_out_back(pop))
-        angle = 6 * math.sin(t * 14) * math.exp(-t * 2.5)
+        side = max(2, round(STICKER_CANVAS * max(0.05, _ease_out_back(min(1.0, (t + 1 / fps) / 0.2)))))
+        image, canvas = art.resize((side, side), Image.LANCZOS), Image.new("RGBA", size, (0, 0, 0, 0))
+        if side > STICKER_CANVAS:       # overshoot: the margin is empty, the emoji stays whole
+            cut = (side - STICKER_CANVAS) // 2
+            canvas = image.crop((cut, cut, cut + STICKER_CANVAS, cut + STICKER_CANVAS))
+        else:
+            canvas.alpha_composite(image, ((STICKER_CANVAS - side) // 2,) * 2)
         alpha = min(1.0, (event.duration - t) / 0.18)
-        image = base.resize((max(1, int(size[0] * scale)), max(1, int(size[1] * scale))),
-                            Image.LANCZOS).rotate(angle, resample=Image.BICUBIC, expand=False)
-        canvas = Image.new("RGBA", size, (0, 0, 0, 0))
-        canvas.alpha_composite(image, ((size[0] - image.width) // 2, (size[1] - image.height) // 2))
         if alpha < 1:
             canvas.putalpha(canvas.getchannel("A").point(lambda v, a=alpha: int(v * a)))
         canvas.save(directory / f"{frame:03d}.png")
@@ -272,15 +343,10 @@ def _write_wav(path, samples):
 
 
 def synth_sfx(directory):
-    """Make our own sound hits (no licensed SFX needed): boom, whoosh, pop."""
+    """Make our own sound hits (no licensed SFX needed): whoosh, pop."""
     directory = Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     rng = np.random.default_rng(7)
-    t = np.arange(int(0.9 * SAMPLE_RATE)) / SAMPLE_RATE
-    freq = 38 + 50 * np.exp(-t * 9)
-    boom = np.sin(2 * np.pi * np.cumsum(freq) / SAMPLE_RATE) * np.exp(-t * 4.5)
-    click = rng.standard_normal(t.size) * np.exp(-t * 90) * 0.5
-    boom = np.tanh(2.2 * (boom + click)) * 0.9
     t = np.arange(int(0.45 * SAMPLE_RATE)) / SAMPLE_RATE
     noise = rng.standard_normal(t.size)
     kernel = np.ones(24) / 24
@@ -288,23 +354,33 @@ def synth_sfx(directory):
     whoosh = (noise - np.convolve(noise, kernel, mode="same")) * swell * 0.35
     t = np.arange(int(0.09 * SAMPLE_RATE)) / SAMPLE_RATE
     pop = np.sin(2 * np.pi * (500 + 2500 * t) * t) * np.exp(-t * 45) * 0.7
-    return {"boom": _write_wav(directory / "boom.wav", boom),
-            "whoosh": _write_wav(directory / "whoosh.wav", whoosh),
+    return {"whoosh": _write_wav(directory / "whoosh.wav", whoosh),
             "pop": _write_wav(directory / "pop.wav", pop)}
 
 
 # ── ffmpeg graph ────────────────────────────────────────────────────────────
 
 def build_command(source, output, events, duration, scratch, *, start=0.0,
-                  progress_bar=True, sfx_volume=0.55, crf=18, preset="medium"):
-    """One encode: source [start, start+duration) plus events in output seconds."""
+                  progress_bar=None, sfx_volume=0.55, crf=18, preset="medium", panels=None,
+                  channel_layout="stereo"):
+    """One encode: source [start, start+duration) plus events in output seconds.
+
+    `channel_layout` is the source audio's; the mono SFX are matched to it and the
+    mix is held to it. Left to negotiate, amix could fold a stereo voice to mono,
+    which measures ~1 LU quieter and fails the -16 LUFS delivery check.
+
+    `panels` is the layout's geometry: {"host": speaker rect, "cutaway": stock rect,
+    "inset": border pixels, "sticker": centre of the emoji, "progress_bar": shown or not}.
+    Default: the stadium panels."""
     scratch = Path(scratch)
     scratch.mkdir(parents=True, exist_ok=True)
     sfx = synth_sfx(scratch / "sfx")
-    gx, gy, gw, gh = GAMEPLAY
-    px, py = gx + PANEL_INSET, gy + PANEL_INSET
-    pw, ph = gw - 2 * PANEL_INSET, gh - 2 * PANEL_INSET
-    hx, hy, hw, hh = HOST
+    panels = panels or STADIUM_PANELS
+    inset = int(panels.get("inset", PANEL_INSET))
+    gx, gy, gw, gh = panels["cutaway"]
+    px, py = gx + inset, gy + inset
+    pw, ph = gw - 2 * inset, gh - 2 * inset
+    hx, hy, hw, hh = panels["host"]
     inputs = ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(source)]
     graph, audio = ["[0:v]setpts=PTS-STARTPTS[v0]"], []
     last, n = "v0", 1
@@ -316,61 +392,60 @@ def build_command(source, output, events, duration, scratch, *, start=0.0,
             inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{d:.3f}", "-i", event.image]
             frames = round(d * FPS)
             graph.append(
-                f"[{n}:v]scale={pw * 2}:{ph * 2}:force_original_aspect_ratio=increase,"
-                f"crop={pw * 2}:{ph * 2},"
-                f"zoompan=z='1+0.10*on/{frames}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)'"
-                f":d=1:s={pw}x{ph}:fps={FPS},eq=saturation=1.15:contrast=1.05,format=rgba,"
-                f"fade=t=in:st=0:d=0.12:alpha=1,fade=t=out:st={max(0, d - 0.18):.3f}:d=0.18:alpha=1,"
+                # Moved at 3x size: zoompan steps in whole pixels, which shakes at 1x.
+                f"[{n}:v]scale={pw * 3}:{ph * 3}:force_original_aspect_ratio=increase,"
+                f"crop={pw * 3}:{ph * 3},zoompan={camera_move(event.image, frames)}"
+                f":d=1:s={pw}x{ph}:fps={FPS},{GRADE},format=rgba,"
+                f"fade=t=in:st=0:d={DISSOLVE}:alpha=1,"
+                f"fade=t=out:st={max(0, d - DISSOLVE):.3f}:d={DISSOLVE}:alpha=1,"
                 f"setpts=PTS-STARTPTS+{t0:.3f}/TB[s{i}]")
             graph.append(f"[{last}][s{i}]overlay={px}:{py}:eof_action=pass:enable='{enable}'[o{i}]")
             n += 1
             inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{d:.3f}", "-i", label]
             graph.append(f"[{n}:v]setpts=PTS-STARTPTS+{t0:.3f}/TB[l{i}]")
             graph.append(f"[o{i}][l{i}]overlay={px + 16}:{py + ph - 52}:eof_action=pass:"
-                         f"enable='{enable}'[q{i}]")
+                         f"enable='{enable}'[e{i}]")
             n += 1
-            graph.append(f"color=c=white:s={pw}x{ph}:r={FPS}:d=0.16,format=rgba,"
-                         f"fade=t=out:st=0:d=0.16:alpha=1,setpts=PTS-STARTPTS+{t0:.3f}/TB[f{i}]")
-            graph.append(f"[q{i}][f{i}]overlay={px}:{py}:eof_action=pass[e{i}]")
             last = f"e{i}"
             audio.append((sfx["whoosh"], max(0.0, t0 - 0.12), 0.8))
         elif event.kind == "meme":
             pattern, (sw, sh) = render_sticker(event, scratch / f"sticker{i}")
-            # Punch-in with a decaying shake, kept inside the speaker panel's
-            # border: crop the panel interior, enlarge it, then crop back.
-            ix, iy = hx + PANEL_INSET, hy + PANEL_INSET
-            iw, ih = hw - 2 * PANEL_INSET, hh - 2 * PANEL_INSET
-            zw, zh = int(iw * 0.86) // 2 * 2, int(ih * 0.86) // 2 * 2
-            graph.append(f"[{last}]split[a{i}][b{i}]")
-            shake = f"10*sin((t-{t0:.3f})*70)*exp(-(t-{t0:.3f})*6)"
-            graph.append(f"[b{i}]crop={zw}:{zh}:{ix + (iw - zw) // 2}:{iy + (ih - zh) // 2},"
-                         f"scale={iw + 24}:{ih + 24}:flags=lanczos,"
-                         f"crop={iw}:{ih}:x='12+{shake}':y='12+{shake}*0.6'[z{i}]")
-            graph.append(f"[a{i}][z{i}]overlay={ix}:{iy}:enable='{enable}'[p{i}]")
+            # Beside the speaker, not on the picture's movement: no zoom, no shake, no boom.
+            cx, cy = panels.get("sticker") or (hx + hw // 2, hy + hh - inset - sh // 2)
             inputs += ["-framerate", str(FPS), "-i", pattern]
             graph.append(f"[{n}:v]setpts=PTS-STARTPTS+{t0:.3f}/TB[k{i}]")
-            # Lower right of the speaker panel, fully inside it.
-            graph.append(f"[p{i}][k{i}]overlay={ix + iw - sw}:{iy + ih - sh}:"
-                         f"eof_action=pass[e{i}]")
+            graph.append(f"[{last}][k{i}]overlay={cx - sw // 2}:{cy - sh // 2}:eof_action=pass[e{i}]")
             n += 1
             last = f"e{i}"
-            audio.append((sfx["boom"], t0, 1.0))
-            audio.append((sfx["pop"], t0 + 0.02, 0.7))
-    if progress_bar:
+            audio.append((sfx["pop"], t0, 0.5))
+        elif event.kind == "card":
+            # End-of-clip value card (automation/broll): silent overlay at extra["box"] = (x, y, w, h).
+            bx, by = event.extra["box"][:2]
+            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{d:.3f}", "-i", event.image]
+            graph.append(f"[{n}:v]format=rgba,fade=t=in:st=0:d=0.15:alpha=1,"
+                         f"fade=t=out:st={max(0.0, d - 0.15):.3f}:d=0.15:alpha=1,"
+                         f"setpts=PTS-STARTPTS+{t0:.3f}/TB[c{i}]")
+            graph.append(f"[{last}][c{i}]overlay={bx}:{by}:eof_action=pass:enable='{enable}'[e{i}]")
+            n += 1
+            last = f"e{i}"
+    if panels.get("progress_bar", True) if progress_bar is None else progress_bar:
         graph.append(f"color=c=0xFFC21A:s=1080x{PROGRESS_H}:r={FPS}:d={duration:.3f}[bar]")
         graph.append(f"[{last}][bar]overlay=x='-w+w*t/{duration:.3f}':y={PROGRESS_Y}:"
                      f"shortest=1[pb]")
         last = "pb"
     graph.append(f"[{last}]format=yuv420p[vout]")
-    mix = ["[0:a]asetpts=PTS-STARTPTS[a0]"]
+    layout = f"aformat=channel_layouts={channel_layout}"
+    # The clip may begin or end on breath or room noise: fade the edges so neither clicks.
+    mix = [f"[0:a]asetpts=PTS-STARTPTS,afade=t=in:d=0.015,"
+           f"afade=t=out:st={max(0.0, duration - 0.08):.3f}:d=0.08,{layout}[a0]"]
     for j, (path, at, gain) in enumerate(audio):
         inputs += ["-i", path]
         delay = int(at * 1000)
-        mix.append(f"[{n}:a]adelay={delay}|{delay},volume={gain * sfx_volume:.3f}[x{j}]")
+        mix.append(f"[{n}:a]{layout},adelay={delay}:all=1,volume={gain * sfx_volume:.3f}[x{j}]")
         n += 1
     labels = "[a0]" + "".join(f"[x{j}]" for j in range(len(audio)))
     mix.append(f"{labels}amix=inputs={len(audio) + 1}:duration=first:normalize=0,"
-               f"{TRUE_PEAK_LIMITER}[aout]")
+               f"{TRUE_PEAK_LIMITER},{layout}[aout]")
     cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error", *inputs,
            "-filter_complex", ";".join(graph + mix), "-map", "[vout]", "-map", "[aout]",
            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-r", str(FPS),
@@ -379,7 +454,23 @@ def build_command(source, output, events, duration, scratch, *, start=0.0,
     return cmd
 
 
+def source_channel_layout(source):
+    """The first audio stream's layout ("stereo", "mono", ...); stereo when unknown."""
+    probe = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "a:0", "-show_entries",
+                            "stream=channel_layout,channels", "-of", "json", str(source)],
+                           capture_output=True, text=True, timeout=60)
+    try:
+        stream = json.loads(probe.stdout)["streams"][0]
+    except (ValueError, KeyError, IndexError):
+        return "stereo"
+    layout = stream.get("channel_layout") or ""
+    if not re.fullmatch(r"[\w.()+-]+", layout):
+        layout = {1: "mono", 2: "stereo"}.get(stream.get("channels"), "stereo")
+    return layout
+
+
 def render(source, output, events, duration, scratch, **options):
+    options.setdefault("channel_layout", source_channel_layout(source))
     cmd = build_command(source, output, events, duration, scratch, **options)
     subprocess.run(cmd, check=True, capture_output=True, timeout=900)
     return str(output)

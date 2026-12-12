@@ -1,0 +1,150 @@
+"""Run preflight for ai.provider=local (utils/local_llm.py)."""
+
+import pytest
+
+from utils import local_llm
+
+CFG = {"ai": {"provider": "local", "local_base_url": "http://127.0.0.1:9/v1",
+              "local_model": "qwen4-35b-a3b", "local_autostart_wait_seconds": 0}}
+
+
+@pytest.fixture(autouse=True)
+def _no_env(monkeypatch):
+    monkeypatch.delenv("LOCAL_LLM_BASE_URL", raising=False)
+
+
+def _down(*_a, **_k):
+    raise ConnectionRefusedError("refused")
+
+
+def test_cloud_provider_is_not_checked(monkeypatch):
+    monkeypatch.setattr(local_llm, "served_models", _down)
+    assert local_llm.ensure_ready({"ai": {"provider": "deepseek"}}) is None
+
+
+def test_ready_when_model_is_served(monkeypatch):
+    monkeypatch.setattr(local_llm, "served_models", lambda *a, **k: {"qwen4-35b-a3b"})
+    assert local_llm.ensure_ready(CFG) == "http://127.0.0.1:9/v1"
+
+
+def test_down_without_autostart_raises_with_fix(monkeypatch):
+    monkeypatch.setattr(local_llm, "served_models", _down)
+    with pytest.raises(RuntimeError, match="not running.*start-llama-swap"):
+        local_llm.ensure_ready(CFG)
+
+
+def test_down_autostarts_then_ready(monkeypatch, tmp_path):
+    script = tmp_path / "start.ps1"
+    script.write_text("")
+    state = {"started": False}
+    monkeypatch.setattr(local_llm, "_launch", lambda s: state.update(started=True))
+    monkeypatch.setattr(local_llm, "served_models",
+                        lambda *a, **k: {"qwen4-35b-a3b"} if state["started"] else _down())
+    cfg = {"ai": {**CFG["ai"], "local_autostart_script": str(script), "local_autostart_wait_seconds": 5}}
+    assert local_llm.ensure_ready(cfg) == "http://127.0.0.1:9/v1"
+    assert state["started"]
+
+
+def test_still_down_after_autostart_raises(monkeypatch):
+    monkeypatch.setattr(local_llm, "_launch", lambda s: None)
+    monkeypatch.setattr(local_llm, "served_models", _down)
+    cfg = {"ai": {**CFG["ai"], "local_autostart_script": "x.ps1"}}
+    with pytest.raises(RuntimeError, match="still does not answer"):
+        local_llm.ensure_ready(cfg)
+
+
+def test_missing_model_raises(monkeypatch):
+    monkeypatch.setattr(local_llm, "served_models", lambda *a, **k: {"gemma-4-31b-it"})
+    with pytest.raises(RuntimeError, match="does not serve 'qwen4-35b-a3b'"):
+        local_llm.ensure_ready(CFG)
+
+
+def test_orchestrator_aborts_before_download(monkeypatch):
+    from automation import orchestrator
+
+    def _fail(cfg):
+        raise RuntimeError("llama-swap is not running")
+
+    monkeypatch.setattr(local_llm, "ensure_ready", _fail)
+    called = []
+    monkeypatch.setattr(orchestrator, "_cfg", lambda: {"ai": {"provider": "local"}, "export": {}})
+    import download
+    monkeypatch.setattr(download, "download", lambda *a, **k: called.append(1))
+    result = orchestrator.run("https://youtu.be/x")
+    assert any("local LLM: llama-swap is not running" in f for f in result.failures)
+    assert not called
+
+
+STOP = {"ai": {**CFG["ai"], "local_stop_script": "stop.ps1"}}
+
+
+@pytest.fixture
+def stops(monkeypatch):
+    ran = []
+    monkeypatch.setattr(local_llm, "_run_script", lambda s: ran.append(s))
+    monkeypatch.setattr(local_llm, "_started_here", False)
+    return ran
+
+
+def test_release_only_stops_what_this_run_started(stops):
+    assert local_llm.release(STOP) is False      # already running before the run
+    local_llm._started_here = True
+    assert local_llm.release(STOP) is True
+    assert stops == ["stop.ps1"] and local_llm._started_here is False
+
+
+def test_release_always_and_never(stops):
+    assert local_llm.release({"ai": {**STOP["ai"], "local_autostop": "never"}}) is False
+    assert local_llm.release({"ai": {**STOP["ai"], "local_autostop": "always"}}) is True
+
+
+def test_release_ignores_cloud_and_never_raises(monkeypatch, stops):
+    assert local_llm.release({"ai": {"provider": "deepseek", "local_autostop": "always"}}) is False
+
+    def boom(s):
+        raise RuntimeError("script not found")
+
+    monkeypatch.setattr(local_llm, "_run_script", boom)
+    assert local_llm.release({"ai": {**STOP["ai"], "local_autostop": "always"}}) is False
+
+
+def test_launch_marks_started(stops):
+    local_llm._launch("start.ps1")
+    assert local_llm._started_here is True
+
+
+@pytest.mark.parametrize("crash", [False, True])
+def test_orchestrator_releases_on_every_exit(monkeypatch, crash):
+    from automation import orchestrator
+
+    released = []
+    monkeypatch.setattr(local_llm, "release", lambda cfg: released.append(1) or True)
+
+    def _ready(cfg):
+        if crash:
+            raise KeyboardInterrupt
+        raise RuntimeError("down")
+
+    monkeypatch.setattr(local_llm, "ensure_ready", _ready)
+    monkeypatch.setattr(orchestrator, "_cfg", lambda: {"ai": {"provider": "local"}, "export": {}})
+    if crash:
+        with pytest.raises(KeyboardInterrupt):
+            orchestrator.run("https://youtu.be/x")
+    else:
+        orchestrator.run("https://youtu.be/x")
+    assert released == [1]
+
+
+def test_orchestrator_skips_llm_preflight_when_no_llm_stage_runs(monkeypatch):
+    from automation import orchestrator
+
+    checked = []
+    monkeypatch.setattr(local_llm, "ensure_ready", lambda cfg: checked.append(1))
+    monkeypatch.setattr(orchestrator, "_cfg", lambda: {"ai": {"provider": "local"}, "export": {}})
+    import download
+    monkeypatch.setattr(download, "download", lambda *a, **k: None)
+    try:
+        orchestrator.run("https://youtu.be/x", skip_highlight=True, skip_export=True, skip_seo=True)
+    except Exception:
+        pass  # later stages may fail on the stub config; only the preflight matters here
+    assert not checked

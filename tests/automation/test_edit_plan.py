@@ -79,3 +79,12 @@ def test_action_photo_on_a_line_about_a_named_player_is_rejected():
     assert [e.tag for e in events] == ["stadium"]
     assert rejected[0]["reason"] == "action photo on a line about Rohit"
     assert ep.named_player_near(_words("aaj koli ne shot maara"), 3) == "koli"
+
+
+def test_a_list_where_a_name_belongs_drops_only_that_item():
+    words = [{"start": i * 1.0, "end": i + 0.5, "text": "haha"} for i in range(20)]
+    style = next(iter(ep.MEME_STYLES))
+    plan = {"events": [{"word": 3, "kind": "stock", "tag": ["wicket"]}, {"word": 5, "kind": "meme", "style": {}},
+                       {"word": 9, "kind": "meme", "style": style}]}
+    events, rejected = ep.check_plan(plan, words, 20.0, {})
+    assert [e.start for e in events] == [9.0] and len(rejected) == 2

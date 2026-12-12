@@ -374,7 +374,7 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
 - **Repair found by the dry run:** `post_edit._duration` parsed bare ffprobe text; it now reads JSON, which also works under the dry-run stub. Before this, stage 9 Long-form failed in the dry run.
 - **Guard:** `tests/test_removed_junk.py` fails if a removed path returns or any `*.py` imports a removed module.
 - **North star unchanged** (deleting code does not ship Shorts): funnel `mp4=41 meta=15 review=15 receipts=2 seo_failed=1`.
-- **Still open, owner decision:** D1–D5 in the plan (CUDA premium stack, `--mode` enhancement, hook overlay, Instagram, default composition = C6).
+- **Still open, owner decision:** D4–D5 in the plan (Instagram, default composition = C6). D1–D3 (CUDA premium stack, `--mode` enhancement, hook overlay + its A5 audit) deleted 2026-12-07.
 
 ## Fix log 2026-12-07: Phase 1b bug hunt
 
@@ -384,3 +384,44 @@ Evidence: one read-only agent over the pipeline and the Phase 1 diff; every find
 - **Smaller:** finish timeline returned after replace (B4); long-form keyed per file for QUICK runs + atomic write (B5); dead `quality_score` slot ranking removed (B6, A5); UTF-8 config reads (B7); `_duration` carries the ffprobe error (B8, A13); `_qc.json` refreshed after finishing (B9).
 - **Guard:** `tests/automation/test_phase1b_fixes.py` (7 tests). Tests 1269 passed + 2 xfail; `dry_run.py` PASS.
 - **North star unchanged:** funnel `mp4=41 meta=15 review=15 receipts=2 seo_failed=1`. B1 is the first fix in this pass that changes what a published Short looks like.
+
+## C15. HIGH. The local LLM was down, so a run burned download time and ended in heuristic drafts. FIXED 2026-12-09
+- **Seen:** run 830d6e5a (`g2iKhLks4Hc`) printed "Transcript name fix: chunk N failed: Connection error" and "Editorial decision unavailable: APIConnectionError". The result was NO OUTPUT / HEURISTIC_DRAFTS after 146 s of download.
+- **Root cause, not the model:** llama-swap was not running. Nothing listened on 8081, and its log stopped at 19:44 while the run started at 19:45. `ai.fallback_providers: []` (C14), and nothing checked the server before the run.
+- **Fix:** `utils/local_llm.py`.
+  - `ensure_ready` runs in `orchestrator.run` before download. It starts llama-swap with `ai.local_autostart_script` and waits up to `ai.local_autostart_wait_seconds`. If the server or the configured model is still missing, it aborts with `[ABORT] local LLM: …` and the fix.
+  - `release` runs in `_report_run`'s `finally`, so it covers every exit including crashes. With `ai.local_autostop: started` it stops llama-swap and orphaned llama-server only when this run started them; `always` and `never` are the other modes.
+  - The script runs with no pipes: a detached child that inherits a stdout pipe made `capture_output` hang forever on Windows.
+- **Measured on this machine:** the server was stopped, autostart answered in about 4.4 s, `release` stopped it, and 0 llama processes were left. A real Qwen4 generation after autostart was NOT RUN.
+- **Guard:** `tests/test_local_llm.py` (13). `tests/conftest.py` and `dry_run.py` stub the preflight.
+
+## Fix log 2026-12-12: review of the in-pipeline-editing changes
+- Table with evidence and root cause: `docs/research/2026-12-12-realrun-findings.md`, last section.
+- **Whole-clip losses removed (A2):** long words in pop captions; a B-roll card that fails QC; malformed `uncertain` fields.
+- **Evidence that lied (A5/A13):** ranker sharpness was always 0; cover `frame_t` was up to 4.9 s off; `broll: rendered` on a clip without the card; long-form loudness showed the input only.
+- **Single LLM slot:** edit plan and captions now queue in `utils/llm_gate.py` beside SEO. A new local call that can overlap the SEO threads must use `stage_scope` or `stage_slot`.
+- **No gate added.** North star not moved by this session: no real run, no upload.
+
+## Fix log 2026-12-12: covers rebuilt as five cutout templates
+- **Why:** owner rejected the blur-melt covers (pink, hair/face cut, visible chest edge) and sent a reference sheet to keep as templates.
+- **Change:** `automation/thumbs/cutout.py` + five files in `templates/`; old shock/verdict/funny/hottake and the unused 16:9 layouts are gone. No new hold: a bad cutout moves to the next frame, a title that does not fit moves to the next template, reasons go to `_cover_rank.json["skipped"]`, and C8 still lets the Short upload without a cover.
+- **Metrics that lied (A5):** `ocr_similarity` now reads only the title lines (newsprint letters scored 0.38 for a readable title); `face_sharpness` leaves out the chin, where a template's own edges counted as sharpness.
+- **Dependency:** `selfie_multiclass_256x256.tflite` in the repo root (missing file = named CoverError per clip).
+- **North star:** not moved: no run, no upload, no new receipt. No CTR evidence for any template yet.
+
+## Fix log 2026-12-12: cuts checked at the join, marker look
+- **Cuts:** `automation/clean_cuts.py` places joins in real silence and writes a `cut_check` (start, end, every join) into `_finish.json`; `tools/cut_report.py` makes a contact sheet per clip. A REVIEW verdict is evidence for the owner, not a hold (A1).
+- **Look:** owner rejected the pop captions, the large emoji and the yellow/black/navy colours. Default is now `marker-royal-v1` (`automation/marker_caption.py`); the emoji is small and centred on the frame's lower edge; no boom, zoom or shake; an effect moves away from a cut.
+- **Still open:** the ASR mishears words and the captions print them ("VAS" for bas, "JATA" for zyada, "Polter" for Walter). Any fix must be measured on real clips and must not invent words.
+- **Still open:** real clip a2 starts in the middle of a sound; the check reports it, the cut does not repair it.
+- **North star:** not moved. No upload, no new receipt.
+
+## Fix log 2026-12-12: four review findings closed, face_os on the skip list
+- **Last word with zero length** (`word_timing.refine`): a word heard after the last sound was placed at the end of the file. It now stays on that sound, and every word keeps 40 ms.
+- **Lead silence** (`clean_cuts.LEAD`): 0.3-0.45 s of silence at the start used to stay; the limit is now 0.3 s.
+- **The check never measured a "shot change"** (A5): it only looked at the shot length. `clean_cuts.reframed` now compares the two pictures. On real clip a1 with the zoom switched off it says "jump cut without a new shot size at 6.1s"; with the zoom on it passes.
+- **Face position sampled once, at mid-clip:** now the median of 3 pictures per shot (`clean_cuts.shots`), shared by Shorts and long-form.
+- **Evidence:** 4 real segments trimmed and checked, effects and LLM off: 5 shot changes and 1 match cut, no join flagged. Two of the four were flagged for starting inside a sound (a2, and one range picked by hand).
+- **face_os:** the root `conftest.py` never collects it; `RUN_FACE_OS_TESTS=1` turns it on for work on face_os itself.
+- **Still open:** real clip a2 starts in the middle of a sound (the cut does not repair it); captions print misheard words.
+- **North star:** not moved. No upload, no new receipt.

@@ -15,6 +15,7 @@ markers = [
     "gpu: marks GPU-dependent tests (skip when no CUDA available)",
     "slow: marks slow integration tests (deselect with '-m not slow')",
     "premium: marks premium feature tests (YOLO, FILM, GFPGAN)",
+    "real_model: thumbs-v1 test that loads the shipped host segmentation model instead of the colour stub",
     "real_name_fix: runs the real transcript_fix.fix_transcript_names (with a fake AI)",
 ]
 filterwarnings = [

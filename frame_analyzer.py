@@ -37,6 +37,10 @@ def _compute_similarity(emb1: np.ndarray, emb2: np.ndarray) -> float:
     emb2 = emb2 / (np.linalg.norm(emb2) + 1e-6)
     return float(np.dot(emb1, emb2))
 
+# Pre-filter analysis runs 2 clips at once (export.py); cap each ffmpeg decode at
+# 2 threads so the pair never takes more than 4 of the 16 logical CPUs.
+ANALYSIS_THREADS = ("-threads", "2")
+
 # Per-clip crop smoothing state — thread-local to prevent bleed across parallel exports
 _crop_local = threading.local()
 
@@ -71,7 +75,7 @@ def _smooth_int(prev: Optional[int], current: int, alpha: float = 0.25) -> int:
 
 def _detect_face_at_timestamp(video_path: str, timestamp: float, frame_w: int, frame_h: int) -> Optional[Dict]:
     cmd = [
-        "ffmpeg", "-y", "-ss", f"{timestamp:.3f}",
+        "ffmpeg", "-y", *ANALYSIS_THREADS, "-ss", f"{timestamp:.3f}",
         "-i", video_path,
         "-frames:v", "1",
         "-f", "rawvideo", "-pix_fmt", "bgr24",
@@ -268,7 +272,7 @@ def _sample_brightness_series(video_path: str, start: float, end: float, sample_
     frame_size = 160 * 90
 
     cmd = [
-        "ffmpeg", "-y",
+        "ffmpeg", "-y", *ANALYSIS_THREADS,
         "-ss", f"{start:.3f}", "-t", f"{duration:.3f}",
         "-i", video_path,
         "-vf", f"fps={sample_count}/{duration:.3f},scale=160:90,format=gray",
@@ -430,7 +434,7 @@ def detect_layout(video_path: str, start: float, end: float) -> Dict:
     """
     duration = max(0.01, end - start)
     cmd = [
-        "ffmpeg", "-y",
+        "ffmpeg", "-y", *ANALYSIS_THREADS,
         "-ss", f"{start:.3f}", "-t", f"{duration:.3f}",
         "-i", video_path,
         "-vf", f"fps=12/{duration:.3f},scale=320:180,format=gray",
@@ -592,7 +596,7 @@ def _get_video_dimensions(video_path: str) -> Dict:
 def detect_dead_air(video_path: str, start: float, end: float) -> Dict:
     duration = max(0.01, end - start)
     cmd = [
-        "ffmpeg", "-y", "-ss", str(start), "-t", str(duration),
+        "ffmpeg", "-y", *ANALYSIS_THREADS, "-ss", str(start), "-t", str(duration),
         "-i", video_path,
         "-af", "silencedetect=noise=-35dB:d=1",
         "-f", "null", "-"

@@ -4,8 +4,6 @@ import json
 import math
 import shutil
 import subprocess
-import sys
-from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -46,7 +44,7 @@ def test_loader_preserves_word_text_timing_and_provenance(tmp_path):
 def batch(tmp_path, monkeypatch):
     monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
     monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"], "max_workers": 1,
-        "super_resolution": False, "captions": {"enabled": True, "require_word_timing": True}})
+        "captions": {"enabled": True, "require_word_timing": True}})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {
         "export_strategy": {}, "layout": {"layout_type": "solo"}})
     monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
@@ -247,10 +245,7 @@ def test_required_caption_preparation_rejects_empty_evidence(tmp_path):
         prepare_clip_captions([], 10, 20, tmp_path, require_word_timing=True)
 
 
-@pytest.mark.parametrize("alternate", ["premium_enabled", "super_res_enabled"])
-def test_required_captions_force_standard_renderer(tmp_path, monkeypatch, alternate):
-    monkeypatch.setattr(export, "premium_enabled", alternate == "premium_enabled")
-    monkeypatch.setattr(export, "super_res_enabled", alternate == "super_res_enabled")
+def test_required_captions_render_caption_cards(tmp_path, monkeypatch):
     monkeypatch.setattr(export, "_get_video_info", lambda *a: {"fps": 30, "width": 1920, "height": 1080})
     monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
     monkeypatch.setattr(export, "_has_audio_stream", lambda *a: True)
@@ -263,16 +258,11 @@ def test_required_captions_force_standard_renderer(tmp_path, monkeypatch, altern
     monkeypatch.setattr("automation.caption_engine.prepare_clip_captions", build)
     render = Mock(return_value=(True, ""))
     monkeypatch.setattr(export, "_run_ffmpeg_with_retry", render)
-    premium, sr = Mock(), Mock()
-    monkeypatch.setitem(sys.modules, "premium_render", SimpleNamespace(PremiumRender=premium))
-    monkeypatch.setitem(sys.modules, "utils.super_res", SimpleNamespace(SuperResEnhancer=sr))
     analysis = {"export_strategy": {}}
     output = str(tmp_path / "out.mp4")
     assert export.export_clip("source.mp4", 10, 20, output,
                               transcript_segments=[{"start": 10, "end": 20}], analysis=analysis) == output
     build.assert_called_once()
-    premium.assert_not_called()
-    sr.assert_not_called()
     assert "v_cap_final" in " ".join(render.call_args.args[0])
     assert analysis["edit_timeline"][0]["source_start"] == 10
 
@@ -310,8 +300,6 @@ def test_real_encoded_caption_audio_timing_has_no_growing_drift(tmp_path, monkey
         "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(source)],
         check=True, capture_output=True, timeout=60)
     Image.new("RGBA", (1080, 320), (255, 255, 255, 255)).save(card)
-    monkeypatch.setattr(export, "premium_enabled", False)
-    monkeypatch.setattr(export, "super_res_enabled", False)
     monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
     monkeypatch.setattr(export, "_build_enhance_stack", lambda *a, **k: "[v_src]scale=1080:1920,setsar=1[v_out]")
     # Execute real source-word -> relative-cue conversion; substitute only PNG

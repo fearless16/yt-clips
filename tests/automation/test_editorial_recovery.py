@@ -41,7 +41,7 @@ def test_crossing_cut_is_repaired_before_render_and_old_review_is_invalidated(tm
     before = copy.deepcopy(original)
     monkeypatch.setattr("automation.speech_alignment.transcribe_range", Mock(return_value=evidence))
     result = align_candidate("source.mp4", original, settings(), tmp_path)
-    assert [result["start"], result["end"]] == [10, 19.9]
+    assert [result["start"], result["end"]] == [9.9, 20.15]  # words 10-19.9 + 0.1 s head, 0.25 s tail
     assert alignment_issues(result["speech_segments"], result["start"], result["end"]) == []
     assert completeness_value(result) is None  # never carry stale PASS into a repaired cut
     assert original == before
@@ -63,7 +63,8 @@ def test_invalid_asr_retries_without_fabricating_word_intervals(tmp_path, monkey
     for path in tmp_path.glob("speech-*.json"):
         identity = json.loads(path.read_text(encoding="utf-8"))["identity"]
         assert identity["version"] == 2
-        assert identity["decoding"] == {"engine": "whisper.cpp", "max_context": 0, "word_segments": "ml1-sow"}
+        assert identity["decoding"] == {"engine": "whisper.cpp", "max_context": 0, "word_segments": "ml1-sow",
+                                        "word_times": "dtw+loudness-v2"}
 
 
 def test_bad_timestamps_and_low_confidence_cannot_be_repaired_by_discarding_words(tmp_path, monkeypatch):
@@ -91,7 +92,7 @@ def test_source_anchors_remove_next_topic_without_guessing_times(tmp_path, monke
     item = {**candidate(), "opening_phrase": "word1 word2", "closing_phrase": "word16 word17"}
     monkeypatch.setattr("automation.speech_alignment.transcribe_range", Mock(return_value=[{"words": words()}]))
     result = align_candidate("source.mp4", item, settings(), tmp_path)
-    assert [result["start"], result["end"]] == [10.5, 18.9]
+    assert [result["start"], result["end"]] == [10.4, 19.0]  # words 10.5-18.9; room stops at the next word
     assert result["text"].startswith("word1 word2")
     assert result["text"].endswith("word16 word17")
     assert "word18" not in result["text"]
@@ -153,7 +154,7 @@ def test_word_review_may_trim_bad_edge_but_cannot_keep_or_skip_it(tmp_path, keep
     else:
         assert len(result) == 1
         assert result[0]["speech_segments"][0]["words"] == bank
-        assert result[0]["start"] == 10.5
+        assert result[0]["start"] == 10.4  # word at 10.5; the room never reaches the word before
         assert result[0]["boundary_method"] == "source_words"
         assert alignment_issues(result[0]["speech_segments"], result[0]["start"], result[0]["end"]) == []
         assert completeness_value(result[0]) is None
@@ -200,7 +201,7 @@ def test_dry_run_exercises_required_word_timing_instead_of_disabling_it(monkeypa
 def test_successful_exports_survive_a_sibling_failure(tmp_path, monkeypatch):
     import export
     monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"], "super_resolution": False,
+    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"],
         "composition": "portrait-caption-v1",
         "captions": {"enabled": False, "require_word_timing": False}, "max_workers": 1})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {"export_strategy": {}})
@@ -256,7 +257,7 @@ def test_dry_run_catches_missing_speech_artifacts_even_if_renderer_claims_succes
 def test_reviewed_reserve_fills_failed_export_without_rerendering_success(tmp_path, monkeypatch, reviewed):
     import export
     monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"], "super_resolution": False,
+    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"],
         "composition": "portrait-caption-v1", "captions": {"enabled": False, "require_word_timing": False}})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {"export_strategy": {}})
     monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")

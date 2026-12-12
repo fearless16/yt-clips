@@ -9,7 +9,13 @@
   `content-quality-playbook` and the `shorts-*` skills in `.claude/skills/`
   (`shorts-auto-edit` for effects, stock, memes and Premiere Pro).
 - Plan: `docs/ROADMAP-2026-12.md`. Research evidence: `docs/research/`.
-- Editing runs inside the pipeline: each gameplay Short gets pauses cut + the LLM edit plan
+- Shorts layout: `export.composition` (default `cricket-centre-16x9-v1`: stream frame centred, no gameplay;
+  the stadium/gameplay layouts stay selectable). Its captions: `export.centre.caption_style`
+  (default `marker-royal-v1`, one Anton line with a marker that slides to the spoken word, `automation/marker_caption.py`;
+  its palette also tints the canvas. `centre-pop-v1` and `stadium-reference-v1` stay selectable).
+- Covers: `thumbnail.engine: thumbs-v1` cuts the host out of a stream frame into one of 5 templates
+  (`automation/thumbs/templates/`; load skill `thumbnail-design` before changing one).
+- Editing runs inside the pipeline: each Short gets pauses cut + the LLM edit plan
   (`automation/post_edit.py`, `export.finish`), and each stream gets a 12–14 min long-form
   edit (`automation/longform/`, stage 9, `longform:`). Measure edit-plan changes with
   `tools/eval_edit_plan.py` before shipping them. No music is ever added.
@@ -29,6 +35,9 @@
 ```
 
 If either fails, DO NOT commit. Fix first.
+
+**Skip list:** `face_os/` and its tests are never run with the pipeline (owner, 2026-12-12); the root
+`conftest.py` enforces it. Work on face_os itself needs `RUN_FACE_OS_TESTS=1`.
 
 ---
 

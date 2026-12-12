@@ -4,7 +4,7 @@ Baseline: `e9b5d4a`. Scope: cricket Shorts only; no Face OS changes or publishin
 
 ## Active visual/caption/thumbnail contract (2026-11-02)
 
-**Latest integration audit:** [runtime/prompt/cleanup findings](docs/editorial/INTEGRATION_AUDIT_20261102.md).
+**Latest integration audit:** [runtime/prompt/cleanup findings](docs/archive/editorial/INTEGRATION_AUDIT_20261102.md).
 39 new regressions; final suite 1,083 passed,47 skipped,18 xfailed. Required,
 full-ingestion and fake-delivery dry runs PASS; real synthetic Chromium/FFmpeg
 smoke PASS. 459 source/transcript/asset/review files preserved by hash. Face OS
@@ -20,12 +20,12 @@ it does not change production defaults, publish, approve or learn from generated
 scores. See the package's `PACKAGING_DECISION.md` for exact requirements and limits.
 Speech and release gates remain unresolved; older status/counts below are history.
 
-Read [the detailed saved execution plan](docs/editorial/pilot-visual-plan-20261102/PLAN.md)
+Read [the detailed saved execution plan](docs/archive/editorial/pilot-visual-plan-20261102/PLAN.md)
 before resuming the pilot. It pins the supplied reference, inspected current
 thumbnail/source/frame evidence, proposed crop/card geometry, exact V4 Flash
 requirements, temporal-cut checks, thumbnail procedure and anti-drift ledger.
 Status: **Aurora visual rebuild rendered; technical validation and cleanup complete;
-release held**. See [actual results and remaining gates](docs/editorial/pilot-visual-plan-20261102/RESULTS.md).
+release held**. See [actual results and remaining gates](docs/archive/editorial/pilot-visual-plan-20261102/RESULTS.md).
 Final mandatory validation: **1,013 passed,47 skipped,18 xfailed**; required dry run
 PASS. Actual export full decode/audio/timestamp QC PASS. Speech errors and actual
 playback/phone/owner review remain unresolved. The later user brief authorizes a from-scratch futuristic

@@ -1,6 +1,6 @@
 ---
 name: shorts-auto-edit
-description: How the yt-clips Shorts get their edit — meme reaction stickers, cricket stock cutaways, punch zooms, sound effects and the progress bar — and how a LOCAL model (Qwen4-35B-A3B) plans, previews, checks and improves that edit without a full pipeline run, including when and how to drive Premiere Pro through the installed premiere-pro MCP. Use when choosing effect moments, changing the look of effects, previewing an edited Short, or doing any Premiere Pro work. Load local-model-operating-manual first.
+description: How the yt-clips Shorts get their edit — emoji reactions, cricket stock cutaways, sound effects and the captions — and how a LOCAL model (Qwen4-35B-A3B) plans, previews, checks and improves that edit without a full pipeline run, including when and how to drive Premiere Pro through the installed premiere-pro MCP. Use when choosing effect moments, changing the look of effects, previewing an edited Short, or doing any Premiere Pro work. Load local-model-operating-manual first.
 ---
 
 # Shorts auto-edit (effects, stock, memes, Premiere)
@@ -17,8 +17,8 @@ anything in `automation/`.
 | Pick the moments (which word gets a meme / stock photo) | **you, the LLM** | `automation/edit_plan.py` → `plan_with_llm` |
 | Check the picks (word exists, style/tag on the menu, images exist, timing) | code | `edit_plan.check_plan` → `effects_layer.schedule` |
 | Fallback when your plan fails to parse | code (cue rules), error recorded | `effects_layer.plan_events` |
-| Render (sticker, punch zoom, Ken Burns, flash, SFX, progress bar) | ffmpeg, deterministic | `effects_layer.build_command` / `render` |
-| Cut long pauses (measured silence only), then plan + effects, one QC-checked encode | code, in the pipeline | `automation/post_edit.finish_clip` ← `gameplay_export.render_gameplay_clip` (`export.finish`) |
+| Render (emoji, photo moves, dissolves, SFX) | ffmpeg, deterministic | `effects_layer.build_command` / `render` |
+| Cut long pauses (measured silence only), then plan + effects, one QC-checked encode | code, in the pipeline | `automation/post_edit.finish_clip` ← `centre_export.render_centre_clip` (default) or `gameplay_export.render_gameplay_clip` (`export.finish`) |
 | Long-form 12–14 min edit per stream (best parts, chapters, pauses cut) | **you** pick cue ranges; code checks + renders | `automation/longform/` (pipeline stage 9, `longform:` config) |
 | Optional Premiere finish | fixed recipe via MCP | `references/premiere-mcp.md` |
 
@@ -27,13 +27,26 @@ run time, and you never place effects by timestamp — you cite word ids. Code o
 
 ## 2. The look (house style — keep it)
 
-- Canvas 1080×1920 stadium layout (`automation/stadium_layout.py`): host panel top, gameplay
-  panel bottom, captions in the middle band. Effects stay **inside** a panel's inset (10 px).
-- **Meme:** emoji + Impact word with black stroke, pops in (ease-out-back 0.18 s), wobbles,
-  fades; host panel punch-zooms and shakes; boom + pop SFX. 1.4 s. Max 2 per Short.
-- **Stock cutaway:** photo over the gameplay panel, slow zoom 1.00→1.10, white flash in,
-  whoosh, "REPRESENTATIVE IMAGE" label always on. 2.2 s. Max 4 per Short.
-- Thin yellow progress bar above the legal footer.
+- Canvas 1080×1920. **Default layout (owner decision 2026-12-09): `cricket-centre-16x9-v1`**
+  (`automation/centre_export.py`): the whole stream frame, 16:9, centred at y 656–1264 on a
+  blurred copy of itself, tinted by the caption palette; captions under it. **No gameplay footage** (flag risk). The old stadium
+  layout (`automation/stadium_layout.py`: host panel top, gameplay panel bottom) stays selectable
+  via `export.composition: cricket-gameplay-stadium-v1`. Effects stay inside the layout's
+  panels (`effects_layer.build_command(panels=…)`; stadium inset 10 px, centre 0).
+- **Captions (centre layout, owner's pick 2026-12-12):** `marker-royal-v1` (`automation/marker_caption.py`):
+  one line of Anton capitals, up to 5 words / 24 letters; a blue marker sits behind the spoken word
+  and slides to the next one (real ASR word times). No tilt, no bounce, no keyword colours. A phrase
+  never starts with a leaning word (hai, ka, to…). Palettes `royal`, `ballred`, `floodlight`; the same
+  palette tints the canvas above and below the frame. The owner rejected the old yellow/green pop
+  look (`centre-pop-v1`) as cheap, and dislikes pink. Effects must not cover the caption band (y 1280–1512).
+- **Reaction (event kind `meme`):** one emoji, ~120 px with a white edge, whole, centred on the lower
+  edge of the stream frame, above the captions; pops in, fades; a soft pop sound. No words, no shake,
+  no punch zoom, no boom (owner, 2026-12-12: "too big, right aligned, cut from top"). 1.4 s. Max 2 per Short.
+- **Nothing fights a cut:** an effect never starts just after a shot change (`effects_layer.clear_of_cuts`
+  moves it, recorded as `moved_for_cuts`).
+- **Stock cutaway:** photo over the gameplay panel (stadium) or over the whole frame (centre), slow push, pull or drift
+  (`camera_move`), one colour grade for all photos (`GRADE`), 0.2 s dissolve in and out (never a flash), whoosh, "REPRESENTATIVE IMAGE" label always on. 2.2 s. Max 4 per Short.
+- Progress bar: stadium layout only.
 - Timing grammar: first 1 s clean (the hook is the streamer's face and words); last 2 s clean
   (the payoff belongs to the speaker); ≥ 2.5–3 s between effects; one effect at a time;
   the effect lands **on** the trigger word, never before it.
@@ -60,6 +73,10 @@ Code also rejects an action photo (batting, big_shot, bowling, fielding, celebra
 when a player was named in the 5 s before the trigger (`edit_plan.named_player_near`): it
 would pose as that player. Place photos (stadium, ground, crowd, india_fans) stay allowed.
 
+**News headlines** (`news_*` tags, `automation/broll/newspaper.py`): an own-drawn newspaper cutting, offered only in a
+clip whose words speak that news (`newspaper.spoken`); doubt words ("agar", "shayad") near the cue refuse it. A card
+never shows a score, date, crest or face. New topic = one `Topic` entry, then look at the drawn card.
+
 ## 3b. Measure before you change the prompt (eval harness)
 
 `evals/edit_plan/cases.json` = 14 real Shorts with labelled moments (where a good editor
@@ -77,10 +94,17 @@ deterministic: when a change scores near the bar, run it twice before deciding.
 
 ## 3c. Pauses (trimming)
 
-`post_edit.plan_keeps`: every silence longer than 0.45 s (threshold 18 dB under the
-clip's own speech level) shrinks to a 0.24 s breath; cuts land on whole frames; the
+`clean_cuts.plan`: every silence longer than 0.45 s (threshold 18 dB under the
+clip's own speech level) shrinks to a 0.16–0.45 s breath (at the very start the limit is 0.3 s). Inside the pause the cut lands on the two
+frames that look most alike; when none match, the shot changes size at the cut (`shots`, one face centre per shot,
+`export.finish.hide_jumps`) and a cut that saves under 0.5 s is not made. Whole frames only; the
 source→output timeline is recomposed (`_edit.json`, `_finish.json`). Loud gaps (crowd,
 laughs, missed speech) are never cut. ASR word times are not trusted for pauses.
+
+`clean_cuts.check` re-reads the finished file (edges, joins, whether a shot change really changed the shot, jumps nobody planned) into
+`_finish.json` → `cut_check`; a problem shows in the owner's review as "Cut: …" and never holds a clip.
+Look at it: `.venv/Scripts/python.exe tools/cut_report.py <clip or folder> --out <folder>` draws the start, the
+frames around every join, the effects and the end of each clip on one sheet.
 
 ## 4. Preview and check (never a full pipeline run)
 

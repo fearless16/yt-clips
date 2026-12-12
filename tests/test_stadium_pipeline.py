@@ -39,7 +39,8 @@ def test_default_and_cli_select_approved_profile():
     from automation.config import load
     from automation.cli import setup_argparse
     config = load()
-    assert config["export"]["composition"] == STADIUM_COMPOSITION
+    # Owner decision 2026-12-09: the centred 16:9 layout is the default; stadium stays selectable.
+    assert config["export"]["composition"] == "cricket-centre-16x9-v1"
     assert config["export"]["gameplay_manifest"] == "input/gameplay/library-clean-v2.json"
     assert config["release_review"]["required"] is True
     parsed = setup_argparse().parse_args(["https://youtu.be/test","--composition",STADIUM_COMPOSITION])
@@ -170,13 +171,6 @@ def test_missing_production_manifest_fails_before_any_download(monkeypatch,tmp_p
     download.assert_not_called()
 
 
-def test_post_render_enhancement_is_rejected_before_mutation(monkeypatch):
-    from automation import orchestrator
-    monkeypatch.setattr(orchestrator,"_CONFIG",{"export":{"composition":STADIUM_COMPOSITION}})
-    result = orchestrator.run("https://youtu.be/test",mode="ref_grade")
-    assert any("post-render enhancement" in e for e in result.failures)
-
-
 def test_unknown_profile_cannot_silently_fall_back(monkeypatch):
     from automation import orchestrator
     monkeypatch.setattr(orchestrator,"_CONFIG",{"export":{"composition":"typo-layout"}})
@@ -240,7 +234,8 @@ def test_seo_retry_retains_gameplay_attribution(tmp_path,monkeypatch):
 
 def test_default_dry_run_really_exercises_stadium_evidence():
     import dry_run
-    result = dry_run.dry_run("https://youtu.be/test",skip_download=True,skip_transcribe=True)
+    result = dry_run.dry_run("https://youtu.be/test",skip_download=True,skip_transcribe=True,
+                             composition=STADIUM_COMPOSITION)
     assert not result["failures"],result["failures"]
     assert result["validation"]["stadium_exports"] == len(result["exported"]) == 3
     assert result["uploaded_count"] == 0

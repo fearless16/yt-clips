@@ -1,0 +1,28 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>neon</title>
+<!-- Neon: navy grid room, a neon ring behind the head, blue edge light, the title in two neon boxes. -->
+<script type="application/json" id="spec">{"hair_top": 110, "head": 860, "chin_max": 985, "outline": 0}</script>
+<style>{{BASE}}</style></head><body>
+<svg id="back" viewBox="0 0 1080 1920"></svg><img id="host" src="host.png" alt=""><svg id="front" viewBox="0 0 1080 1920"></svg>
+<script>const COVER = {{COVER}};
+{{KIT}}
+function draw(K, C) {
+  const t = K.title({top: C.chin + 34, bottom: 1560, maxw: 880, pad: 36, gap: 14, share: .46, tilt: -3});
+  if (!t) return null;
+  const cx = C.face[0] + C.face[2] / 2, mid = C.hair + (C.chin - C.hair) * .46, last = t.lines.length - 1, R = 452;
+  const ring = (w, c, o, f) => `<circle cx="${cx}" cy="${mid}" r="${R}" fill="none" stroke="${c}" stroke-width="${w}" opacity="${o}" ${f ? 'filter="url(#glow)"' : ''}/>`;
+  K.set('back', K.defs + K.rim('rim', '#1fb6ff', 13, 1.2)
+    + `<filter id="glow" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="26"/></filter><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="${cx}" cy="${mid}" r="1150"><stop offset="0" stop-color="#12409a"/><stop offset=".5" stop-color="#081c4e"/><stop offset="1" stop-color="#030817"/></radialGradient>`
+    + `<rect width="1080" height="1920" fill="url(#g)"/><g stroke="#2f8dff" stroke-width="2" opacity=".28">` + K.range(13, i => `<path d="M${i * 90} 0V1920"/>`).join('') + K.range(22, i => `<path d="M0 ${i * 90}H1080"/>`).join('') + '</g>'
+    + ring(60, '#00c8ff', .75, 1) + ring(26, '#19dcff', 1, 0) + ring(9, '#effdff', 1, 0));
+  document.getElementById('host').style.filter = 'url(#rim)';
+  const box = (l, c, core) => { const w = l.w + l.h * .16 + 70, h = l.h + 62, at = `x="${K.n(540 - w / 2)}" y="${K.n(l.top - 31)}" width="${K.n(w)}" height="${K.n(h)}" rx="30"`;
+    return `<rect ${at} fill="#040b22" stroke="${c}" stroke-width="30" opacity=".75" filter="url(#glow)"/><rect ${at} fill="#050d28" stroke="${c}" stroke-width="13"/><rect ${at} fill="none" stroke="${core}" stroke-width="4"/>`; };
+  const floor = `<linearGradient id="h" x1="0" y1="1500" x2="0" y2="1920" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#1f6bff" stop-opacity="0"/><stop offset="1" stop-color="#2aa5ff" stop-opacity=".85"/></linearGradient><g stroke="url(#h)" stroke-width="4" fill="none">`     // lit floor under the title
+    + K.range(17, i => `<path d="M${540 + (i - 8) * 70} 1500L${540 + (i - 8) * 230 + .1} 1920"/>`).join('') + K.range(6, i => `<path d="M0 ${1560 + i * i * 14}L1080 ${1560.1 + i * i * 14}"/>`).join('') + '</g>';
+  const lit = (l, fill, c) => K.text(l, `fill="${c}" opacity=".8" filter="url(#soft)"`) + K.text(l, `fill="${fill}"`);
+  K.set('front', `<linearGradient id="f" x1="0" y1="${C.chin - 10}" x2="0" y2="${C.chin + 470}" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#040a1f" stop-opacity="0"/><stop offset=".7" stop-color="#040a1f" stop-opacity=".85"/><stop offset="1" stop-color="#040a1f"/></linearGradient><rect y="${C.chin - 10}" width="1080" height="${1930 - C.chin}" fill="url(#f)"/>`
+    + floor + `<g transform="${t.turn}">`
+    + t.lines.map((l, i) => i === last ? box(l, '#00d5ff', '#e6fdff') + lit(l, '#35e6ff', '#00a2ff') : box(l, '#2f6bff', '#d7e4ff') + lit(l, '#fff', '#3f7dff')).join('') + '</g>');
+  return t;
+}
+</script></body></html>

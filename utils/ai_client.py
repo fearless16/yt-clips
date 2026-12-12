@@ -436,8 +436,19 @@ class AIClient:
     def generate_json(self, prompt: str, system_instruction: Optional[str] = None, *,
                       reasoning_effort: Optional[str] = None, max_tokens: int = 16384,
                       timeout: float = 120, thinking: Optional[bool] = None,
-                      temperature: Optional[float] = None) -> str:
+                      temperature: Optional[float] = None,
+                      thinking_budget: Optional[int] = None,
+                      seed: Optional[int] = None) -> str:
         """Strict JSON on the configured route; no silent model/provider fallback.
+
+        ``seed`` is sent only to the local route (llama.cpp accepts it; verified
+        2026-12-12). Inside a ``utils.llm_gate.scope`` the call also waits its turn
+        for the single LLM slot, its HTTP timeout is the gate budget and the answer
+        is cached; outside a scope nothing changes.
+
+        ``thinking_budget`` caps local thinking tokens (llama-server
+        ``thinking_budget_tokens``); the server then ends the thinking and the
+        model writes its answer. Other providers ignore it.
 
         The caller owns bounded retries and semantic/schema validation. Never
         substitute reasoning_content for an incomplete or empty final answer.
@@ -466,8 +477,16 @@ class AIClient:
             "model": model, "messages": messages,
             "response_format": {"type": "json_object"}, "max_tokens": max_tokens,
         }
+        from utils import llm_gate
+        gate_scope = llm_gate.active_scope()
+        if gate_scope is not None:
+            # A scope supplies sampling only where the caller gave none.
+            temperature = gate_scope.temperature if temperature is None else temperature
+            seed = gate_scope.seed if seed is None else seed
         if temperature is not None:  # e.g. 0 for deterministic corrections
             kwargs["temperature"] = temperature
+        if seed is not None and provider == "local":
+            kwargs["seed"] = int(seed)
         if provider == "deepseek":
             # V4 thinking defaults to high effort. Leave room for the final
             # decision instead of accepting a reasoning-budget-truncated reply.
@@ -481,28 +500,42 @@ class AIClient:
             # thinking flag, then ai.local_thinking, decides.
             think = bool(reasoning_effort) or (self.local_thinking if thinking is None else thinking)
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": think}}
+            if think and thinking_budget is not None and int(thinking_budget) > 0:
+                kwargs["extra_body"]["thinking_budget_tokens"] = int(thinking_budget)
+            caller_timeout = timeout
             timeout = max(timeout, self.local_timeout)
+        else:
+            caller_timeout = timeout
         self._last_provider, self._last_model = provider, model
-        start = time.monotonic()
-        with OpenAI(api_key=key, base_url=base_url, timeout=timeout, max_retries=0) as client:
-            response = client.chat.completions.create(**kwargs)
-        choice = response.choices[0]
-        content = choice.message.content
-        log.info("LLM JSON: %s/%s finish_reason=%s chars=%d elapsed=%.1fs",
-                 provider, model, choice.finish_reason,
-                 len(content) if isinstance(content, str) else 0, time.monotonic() - start)
-        if choice.finish_reason != "stop":
-            raise JSONResponseError(f"{provider}/{model} incomplete JSON response (finish_reason={choice.finish_reason})",
-                                    content, choice.finish_reason)
-        if not isinstance(content, str) or not content.strip():
-            raise JSONResponseError(f"{provider}/{model} returned blank final JSON", content, choice.finish_reason)
-        try:
-            parsed = json.loads(content)
-        except json.JSONDecodeError as exc:
-            raise JSONResponseError(f"{provider}/{model} invalid final JSON: {exc}", content, choice.finish_reason) from exc
-        if not isinstance(parsed, dict):
-            raise ValueError("Strict JSON response must be an object")
-        return content.strip()
+
+        def _send(request_timeout: float) -> str:
+            start = time.monotonic()
+            with OpenAI(api_key=key, base_url=base_url, timeout=request_timeout, max_retries=0) as client:
+                response = client.chat.completions.create(**kwargs)
+            choice = response.choices[0]
+            content = choice.message.content
+            log.info("LLM JSON: %s/%s finish_reason=%s chars=%d elapsed=%.1fs",
+                     provider, model, choice.finish_reason,
+                     len(content) if isinstance(content, str) else 0, time.monotonic() - start)
+            if choice.finish_reason != "stop":
+                raise JSONResponseError(f"{provider}/{model} incomplete JSON response (finish_reason={choice.finish_reason})",
+                                        content, choice.finish_reason)
+            if not isinstance(content, str) or not content.strip():
+                raise JSONResponseError(f"{provider}/{model} returned blank final JSON", content, choice.finish_reason)
+            try:
+                parsed = json.loads(content)
+            except json.JSONDecodeError as exc:
+                raise JSONResponseError(f"{provider}/{model} invalid final JSON: {exc}", content, choice.finish_reason) from exc
+            if not isinstance(parsed, dict):
+                raise ValueError("Strict JSON response must be an object")
+            return content.strip()
+
+        if gate_scope is None:
+            return _send(timeout)
+        # Gated: the budget starts at dequeue and is the HTTP timeout (no orphan request).
+        params = {k: v for k, v in kwargs.items() if k not in ("messages", "model")}
+        return gate_scope.call(model=model, system=system_instruction, prompt=prompt, params=params,
+                               send=_send, default_budget_s=caller_timeout)
 
     def _all_models(self, prefer_provider: Optional[str] = None,
                     prefer_model: Optional[str] = None) -> List[tuple]:

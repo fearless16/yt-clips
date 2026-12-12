@@ -105,23 +105,20 @@ record is emitted on success **and** failure, all correlated by a per-run
 | 2 | `transcribe` | `transcribe.py` | whisper.cpp (ROCm/Vulkan GPU, `utils/whisper_cpp.py`); the only ASR engine, also used for clip word alignment |
 | 3 | `highlight` | `highlight.py` | audio RMS + transcript scoring + LLM refinement |
 | 4 | `export` | `export.py` + crop planner | 9:16 crop + encode |
-| 4.5 | `enhancement` | `ref_grade.py` / `face_mapper.py` | optional color grade / face-region grade |
 | 5 | `seo` | `automation/seo/seo.py` | LLM cricket-aware SEO (escalate-not-degrade) |
 | 5.5 | `thumbnails` | `thumbnail.py` | thumbnail generation |
 | 6 | `sync` | `sync.py` | Google Drive backup |
 | 7 | `upload` | `upload.py` | YouTube Data API v3 + jittered scheduling |
 | 8 | `analytics` | `automation/seo/analytics.py` | performance metrics → SEO learning feedback |
 
-Two analysis paths exist for crop planning during export:
-- **Cheap** (`frame_analyzer.py`): **SCRFD/YuNet** via `utils/face_detect.py`
-  (`face_detector.onnx`) + `face_recognition` identity match + EMA crop (CPU).
-- **Premium** (`premium_analyzer.py` + `premium_render.py`): **YOLOv8-face**
-  (GPU, explicit device + batched inference) + ByteTrack + Kalman + bezier crop,
-  with RIFE + GFPGAN (GPU).
+Crop planning during export uses `frame_analyzer.py`: **SCRFD/YuNet** via
+`utils/face_detect.py` + `face_recognition` identity match + EMA crop. (The
+CUDA-only premium analyzer/renderer and super-resolution were removed on
+2026-12-07; see `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`, D1.)
 
 > **Note:** there is **no Haar Cascade** anywhere in the pipeline. The cheap
 > detector is SCRFD/YuNet (ONNX, CPU). A regression test
-> (`tests/test_face_detection_gpu.py`) guards against reintroducing Haar.
+> (`tests/test_pipeline_face_gpu_runtime.py`) guards against reintroducing Haar.
 
 ### Module Ownership (clip pipeline)
 
@@ -137,7 +134,7 @@ Two analysis paths exist for crop planning during export:
 | Shorts outcomes | `shorts_intelligence/`, `automation/seo/analytics.py` | `ShortsIntelligence`, `sync_clip_performance_from_youtube()` |
 | Transcription | `transcribe.py`, `automation/transcript.py`, `utils/transcript_postproc.py` | `transcribe()`, `fetch()`, `correct_segments()` |
 | Upload | `upload.py` | `upload_video()` |
-| Crop planning | `frame_analyzer.py` (cheap) / `premium_analyzer.py` (premium) | `FaceDetector`, `analyze_clip()` |
+| Crop planning | `frame_analyzer.py` | `FaceDetector`, `analyze_clip()` |
 
 ### Reliability & quality behaviors (2026 overhaul)
 
@@ -236,7 +233,7 @@ Two config files:
 | File | Purpose |
 |---|---|
 | `face_os_config.yaml` | Face OS tuning (identity, renderer, crop, export, enhancement) |
-| `config.yaml` | Legacy pipeline config (download, transcription, premium face-detection, SEO, LLM resilience, upload) |
+| `config.yaml` | Legacy pipeline config (download, transcription, SEO, LLM resilience, upload) |
 
 ---
 

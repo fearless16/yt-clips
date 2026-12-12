@@ -120,3 +120,30 @@ def test_player_named_in_devanagari_speech_is_grounded(ai):
                    hashtags=["#Dhoni"]))
     meta = seo.build_metadata("clip1", "धोनी ने छक्का मारा यार, बुमराह भी हैरान", TITLE)
     assert meta["seo_method"] == "llm" and len(fake.prompts) == 1
+
+
+def test_model_reads_the_words_as_spoken_not_a_phonetic_copy(ai):
+    """Real run 2026-12-12: "sundara deedee" went in, "Sundar Dee Dee" came out on the cover."""
+    fake = ai(good(title="Pan card banane gaya tha", cover_text="Sundar Didi",
+                   description="Pan card banane gaya tha, wahan ek didi mili.", hashtags=[]))
+    speech = "मैं पैन कार्ड बनाने गया था वहां एक बहुत सुंदर दीदी थी"
+    meta = seo.build_metadata("clip1", speech, "धोनी LIVE")
+    assert fake.prompts[0]["clip_transcript"] == speech
+    assert "deedee" not in json.dumps(fake.prompts[0])
+    assert meta["cover_text"] == "Sundar Didi" and meta["seo_method"] == "llm"
+
+
+def test_team_named_in_devanagari_speech_is_not_called_invented(ai):
+    """Real run 2026-12-12: the clip said गुजरात टाइटंस, the check rejected "Gujarat Titans"."""
+    fake = ai(good(title="Gurnoor Brar Gujarat Titans se trade", cover_text="Trade Ho Gaya",
+                   description="Gurnoor Brar ka trade Gujarat Titans se ho gaya hai.", hashtags=[]))
+    meta = seo.build_metadata("clip1", "गुरनूर ब्रार बैक टू पंजाब किंग्स फ्रॉम गुजरात टाइटंस", "")
+    assert meta["seo_method"] == "llm" and len(fake.prompts) == 1
+
+
+def test_sound_match_does_not_ground_a_name_nobody_said(ai):
+    wrong = good(title="Kohli ka six", cover_text="Kohli Six", description="Kohli ka bada six, commentary reaction.",
+                 hashtags=[])
+    ai(wrong, wrong)
+    meta = seo.build_metadata("clip1", "क्या खेल खेला भाई, खाली मैदान में रन बनाए", "")
+    assert meta["seo_method"] == "template" and "kohli" in meta["seo_error"].lower()

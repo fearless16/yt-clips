@@ -7,7 +7,8 @@ Run the current suite from the repository root:
 .venv\Scripts\python.exe dry_run.py https://youtu.be/test --skip-download --skip-transcribe
 ```
 
-These commands do not run the separate `face_os/` suite. Face OS was excluded
+Skip list: the root `conftest.py` never collects `face_os/` (its suite is separate; set
+`RUN_FACE_OS_TESTS=1` only when working on face_os itself). Face OS was excluded
 from this cleanup; its files and configuration were not changed.
 
 ## Cleanup (completed 2026-11-03)

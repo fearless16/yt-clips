@@ -15,160 +15,21 @@ from typing import Dict, List, Optional, Tuple
 
 from utils.config import load_config
 from utils.logger import get_logger
-from frame_analyzer import analyze_clip as cheap_analyze_clip
+from frame_analyzer import analyze_clip
 
 cfg = load_config()
 log = get_logger("export", cfg["logging"]["log_file"], cfg["logging"]["level"])
-premium_enabled = cfg.get("premium", {}).get("enabled", False)
-super_res_enabled = cfg.get("export", {}).get("super_resolution", False)
-
-if premium_enabled:
-    try:
-        from premium_analyzer import PremiumAnalyzer
-        _premium_analyzer = PremiumAnalyzer()
-        analyze_clip = _premium_analyzer.analyze_clip
-        log.info("Premium analyzer ACTIVE — YOLOv8-face + ByteTrack")
-    except ImportError as e:
-        analyze_clip = cheap_analyze_clip
-        log.warning("Premium import failed (%s) — using cheap analyzer", e)
-else:
-    analyze_clip = cheap_analyze_clip
 
 _BEST_ENCODER = None
 _BEST_ENCODER_LOCK = Lock()
 MIN_OUTPUT_BYTES = 5_000
+ANALYSIS_WORKERS = 2  # pre-filter analyze_clip pool; each ffmpeg decode is capped at -threads 2
 SAFE_LIGHTING_FILTERS = ("eq=", "curves=", "hue=")
 
 
 def _new_export_batch_id() -> str:
     """Return a sortable batch ID that cannot collide within one second."""
     return f"{time.strftime('%Y-%m-%d_%H%M%S')}_{uuid.uuid4().hex[:8]}"
-
-
-# ── Hook Overlay (First 2s Retention) ─────────────────────────────────────────
-_HOOK_TEXT_MAP = {
-    "wicket": "🎯 WICKET!",
-    "six": "🔥 MASSIVE SIX!",
-    "four": "⚡ FOUR!",
-    "crowd_eruption": "👥 CROWD GOES WILD!",
-    "commentator_scream": "😱 UNBELIEVABLE!",
-    "reaction_face": "🤯 INSANE!",
-    "controversy": "⚠️ CONTROVERSY!",
-    "milestone": "🏆 MILESTONE!",
-    "drama": "🎭 DRAMA!",
-    "instant_payoff": "💥 PAYOFF!",
-    "generic_start": "",
-}
-
-
-def _generate_hook_overlay_text(hook_analysis: Dict) -> str:
-    """Generate engaging overlay text from hook analysis.
-
-    Args:
-        hook_analysis: Dict from hook_auditor.analyze_clip_hook()
-
-    Returns:
-        Short text (max ~3 words / 30 chars) for mobile-first readability.
-    """
-    if not isinstance(hook_analysis, dict) or not hook_analysis:
-        return ""
-
-    hook_type = hook_analysis.get("hook_type", "generic_start")
-    hook_score = hook_analysis.get("hook_score", 0)
-    hook_types = hook_analysis.get("hook_types_found", [])
-    if not isinstance(hook_types, (list, tuple, set)):
-        hook_types = []
-    hook_types = [item for item in hook_types if isinstance(item, str)]
-
-    try:
-        if float(hook_score) < 30:
-            return ""
-    except (TypeError, ValueError):
-        return ""
-
-    # Use a known, specific hook only. Unknown/generic analysis should not
-    # invent an overlay that is unrelated to the clip.
-    primary = hook_type if hook_type in _HOOK_TEXT_MAP and hook_type != "generic_start" else None
-    if primary is None:
-        primary = next(
-            (item for item in hook_types if item in _HOOK_TEXT_MAP and item != "generic_start"),
-            None,
-        )
-    if primary is None:
-        return ""
-
-    text = _HOOK_TEXT_MAP[primary]
-
-    # Ensure max length for mobile readability (3 words ~ 30 chars)
-    if len(text) > 30:
-        text = text[:27] + "..."
-
-    return text
-
-
-def _build_hook_overlay_filter(
-    overlay_text: str,
-    duration: float = 2.0,
-    position: str = "bottom",
-    font_size: int = 80,
-    font_color: str = "white",
-    stroke_color: str = "black",
-    stroke_width: int = 3,
-    font_file: str = "",
-) -> str:
-    """Build ffmpeg drawtext filter for hook overlay.
-
-    Args:
-        overlay_text: Text to display
-        duration: How long to show (seconds)
-        position: "top", "bottom", or "center"
-        font_size: Font size in pixels
-        font_color: Font color
-        stroke_color: Outline color
-        stroke_width: Outline width
-        font_file: Optional path to .ttf font file
-
-    Returns:
-        ffmpeg drawtext filter string with time-limited enable.
-    """
-    # Escape single quotes and colons for ffmpeg filter
-    safe_text = overlay_text.replace("'", r"\'").replace(":", r"\:")
-
-    # Position calculation
-    if position == "top":
-        y_expr = "20"
-    elif position == "center":
-        y_expr = "(h-text_h)/2"
-    else:  # bottom
-        y_expr = "h-text_h-80"  # 80px from bottom (above YouTube UI)
-
-    x_expr = "(w-text_w)/2"  # Center horizontally
-
-    # Build fontfile option if provided.
-    # Windows paths (C:\Windows\Fonts\arial.ttf) break filter parsing:
-    # normalize backslashes to forward slashes and escape the drive colon so
-    # the filter is parseable on real ffmpeg.
-    if font_file:
-        safe_font = font_file.replace("\\", "/").replace(":", r"\:")
-        fontfile_opt = f":fontfile='{safe_font}'"
-    else:
-        fontfile_opt = ""
-
-    # Time-limited enable: show only for first N seconds
-    enable_expr = f"enable='between(t,0,{duration})'"
-
-    return (
-        f"drawtext="
-        f"text='{safe_text}'"
-        f":fontsize={font_size}"
-        f":fontcolor={font_color}"
-        f":borderw={stroke_width}"
-        f":bordercolor={stroke_color}"
-        f":x={x_expr}"
-        f":y={y_expr}"
-        f"{fontfile_opt}"
-        f":{enable_expr}"
-    )
 
 
 def _build_caption_overlay_filter(
@@ -218,77 +79,6 @@ def _build_caption_overlay_filter(
         f":alpha='{alpha_expr}'"
         f":enable='between(t,0,{duration:.6f})'"
     )
-
-
-def _build_hook_overlay_from_analysis(
-    hook_analysis: Dict,
-    output_duration: Optional[float],
-) -> str:
-    """Build the drawtext filter for a clip's hook analysis, or "" if absent/disabled.
-
-    Central helper so the merge path AND the super-res final pass share one
-    source of truth for config + text generation.
-    """
-    if not isinstance(hook_analysis, dict) or not hook_analysis:
-        return ""
-
-    # Check config for hook overlay enabled
-    hook_cfg = cfg.get("export", {}).get("hook_overlay", {})
-    if not hook_cfg.get("enabled", True):
-        return ""
-
-    overlay_text = _generate_hook_overlay_text(hook_analysis)
-    if not overlay_text:
-        return ""
-
-    # Cap overlay duration at clip duration
-    overlay_dur = min(hook_cfg.get("duration", 2.0), output_duration or 2.0)
-    if overlay_dur <= 0:
-        return ""
-
-    return _build_hook_overlay_filter(
-        overlay_text=overlay_text,
-        duration=overlay_dur,
-        position=hook_cfg.get("position", "bottom"),
-        font_size=hook_cfg.get("font_size", 80),
-        font_color=hook_cfg.get("font_color", "white"),
-        stroke_color=hook_cfg.get("stroke_color", "black"),
-        stroke_width=hook_cfg.get("stroke_width", 3),
-        font_file=hook_cfg.get("font_file", ""),
-    )
-
-
-def _merge_hook_overlay_filter(
-    filter_base: str,
-    hook_analysis: Dict,
-    output_duration: Optional[float],
-    native_res: bool = False,
-) -> str:
-    """Merge hook overlay filter into the filter chain.
-
-    Args:
-        filter_base: Existing filter chain string (simple chain OR graph)
-        hook_analysis: Hook analysis dict from hook_auditor
-        output_duration: Clip output duration (seconds)
-        native_res: If True, hook overlay is skipped (applied at final res)
-
-    Returns:
-        Updated filter chain with hook overlay.
-    """
-    if native_res:
-        return filter_base
-
-    overlay_filter = _build_hook_overlay_from_analysis(hook_analysis, output_duration)
-    if not overlay_filter:
-        return filter_base
-
-    # Append to the END of the chain. For a simple chain this continues the
-    # same filter path; for a graph (guest_cam_on vstack) it continues the
-    # final segment — which IS the graph output. We must NOT rely on a
-    # "[v_tmp]" label here: that label is appended later by the logo wrap, so
-    # it does not exist at merge time (the old code silently dropped the
-    # overlay on vstack layouts).
-    return f"{filter_base},{overlay_filter}"
 
 
 def _compact_text(text: str, max_lines: int = 20) -> str:
@@ -800,7 +590,6 @@ def _build_enhance_stack(
     source_fps: float = 30.0,
     use_logo: Optional[bool] = None,
     output_duration: Optional[float] = None,
-    native_res: bool = False,
 ) -> str:
     """
     Build filtergraph based on frame analysis.
@@ -810,9 +599,6 @@ def _build_enhance_stack(
       guest_cam_on      → vertical stack, both panels stacked 9:16
       screen_share      → 9:16 canvas with blurred bg + sharp readable content
       guest_cam_off     → should have been dropped; crop active half as fallback
-
-    When native_res=True, skip final scale to 1080x1920 — export at crop
-    resolution for super-resolution processing.
     """
     strategy = analysis.get("export_strategy", {}) if isinstance(analysis, dict) else {}
     strategy = _sanitize_strategy(strategy)
@@ -832,7 +618,7 @@ def _build_enhance_stack(
     target_h = int(cfg["export"]["height"])   # 1920
     export_cfg = cfg.get("export", {})
     portrait = None
-    if analysis.get("composition", export_cfg.get("composition")) == "portrait-caption-v1" and not native_res:
+    if analysis.get("composition", export_cfg.get("composition")) == "portrait-caption-v1":
         from automation.portrait_layout import plan_portrait
         portrait = plan_portrait(analysis, target_w, target_h)
 
@@ -877,53 +663,35 @@ def _build_enhance_stack(
         # Guest has video: stack both halves vertically into 9:16
         # Left half → top panel, right half → bottom panel
         log.debug("GUEST CAM ON → vertical stack (both panels)")
-        if native_res:
-            # Split + crop both halves, stack at native resolution
-            filter_base = (
-                f"{enhance},split=2[left_raw][right_raw];"
-                f"[left_raw]crop=iw/2:ih:0:0[top];"
-                f"[right_raw]crop=iw/2:ih:iw/2:0[bot];"
-                f"[top][bot]vstack=inputs=2"
-            )
-        else:
-            half_h = target_h // 2  # 960px each
-            filter_base = (
-                f"{enhance},split=2[left_raw][right_raw];"
-                f"[left_raw]crop=iw/2:ih:0:0,scale={target_w}:{half_h}:flags=lanczos:force_original_aspect_ratio=decrease,"
-                f"pad={target_w}:{half_h}:(ow-iw)/2:(oh-ih)/2[top];"
-                f"[right_raw]crop=iw/2:ih:iw/2:0,scale={target_w}:{half_h}:flags=lanczos:force_original_aspect_ratio=decrease,"
-                f"pad={target_w}:{half_h}:(ow-iw)/2:(oh-ih)/2[bot];"
-                f"[top][bot]vstack=inputs=2"
-            )
+        half_h = target_h // 2  # 960px each
+        filter_base = (
+            f"{enhance},split=2[left_raw][right_raw];"
+            f"[left_raw]crop=iw/2:ih:0:0,scale={target_w}:{half_h}:flags=lanczos:force_original_aspect_ratio=decrease,"
+            f"pad={target_w}:{half_h}:(ow-iw)/2:(oh-ih)/2[top];"
+            f"[right_raw]crop=iw/2:ih:iw/2:0,scale={target_w}:{half_h}:flags=lanczos:force_original_aspect_ratio=decrease,"
+            f"pad={target_w}:{half_h}:(ow-iw)/2:(oh-ih)/2[bot];"
+            f"[top][bot]vstack=inputs=2"
+        )
 
     elif is_screen_share:
         # Screen share → keep the full 16:9 source visible inside a 9:16 Short.
         # A blurred cover-fill background avoids black bars while preserving the
         # foreground content instead of cropping off scorecards/charts.
         log.debug("SCREEN SHARE → 9:16 shorts canvas (blurred bg + fit foreground)")
-        if native_res:
-            # Export at source resolution, super-res will handle upscaling
-            filter_base = f"{enhance}"
-        else:
-            filter_base = (
-                f"{enhance},split=2[screen_bg][screen_fg];"
-                f"[screen_bg]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
-                f"crop={target_w}:{target_h},gblur=sigma=25[screen_blur];"
-                f"[screen_fg]scale={target_w}:{target_h}:flags=lanczos:force_original_aspect_ratio=decrease[screen_fit];"
-                f"[screen_blur][screen_fit]overlay=(W-w)/2:(H-h)/2"
-            )
+        filter_base = (
+            f"{enhance},split=2[screen_bg][screen_fg];"
+            f"[screen_bg]scale={target_w}:{target_h}:force_original_aspect_ratio=increase,"
+            f"crop={target_w}:{target_h},gblur=sigma=25[screen_blur];"
+            f"[screen_fg]scale={target_w}:{target_h}:flags=lanczos:force_original_aspect_ratio=decrease[screen_fit];"
+            f"[screen_blur][screen_fit]overlay=(W-w)/2:(H-h)/2"
+        )
 
     elif guest_cam_off:
         # Guest cam off: crop to the active (non-black) side only
         # This path should rarely be reached (should be dropped upstream),
         # but acts as a safety fallback.
         log.debug("GUEST CAM OFF fallback → crop active side (%s)", black_panel_side)
-        if native_res:
-            if black_panel_side == "right":
-                filter_base = f"{enhance},crop=iw/2:ih:0:0"
-            else:
-                filter_base = f"{enhance},crop=iw/2:ih:iw/2:0"
-        elif black_panel_side == "right":
+        if black_panel_side == "right":
             filter_base = (
                 f"{enhance},"
                 f"crop=iw/2:ih:0:0,"
@@ -942,12 +710,12 @@ def _build_enhance_stack(
         # Solo with face-detected crop region
         log.debug("SOLO + face crop → precise 9:16 crop")
         try:
-            if export_cfg.get("reserve_caption_band", False) and not native_res:
+            if export_cfg.get("reserve_caption_band", False):
                 cx, cy = int(active_crop["x"]), int(active_crop["y"])
                 cw, ch = int(active_crop["width"]), int(active_crop["height"])
             else:
                 cx, cy, cw, ch = _plan_solo_crop(active_crop, target_w, target_h)
-            if native_res or export_cfg.get("reserve_caption_band", False):
+            if export_cfg.get("reserve_caption_band", False):
                 filter_base = f"{enhance},crop={cw}:{ch}:{cx}:{cy}"
             else:
                 filter_base = (
@@ -956,17 +724,14 @@ def _build_enhance_stack(
                     f"scale={target_w}:{target_h}:flags=lanczos"
                 )
         except (TypeError, ValueError):
-            if native_res:
-                filter_base = f"{enhance},crop='trunc(ih*9/16)':ih"
-            else:
-                filter_base = (
-                    f"{enhance},"
-                    f"crop='trunc(ih*9/16)':ih,"
-                    f"scale={target_w}:{target_h}:flags=lanczos:force_original_aspect_ratio=increase,"
-                    f"crop={target_w}:{target_h}"
-                )
+            filter_base = (
+                f"{enhance},"
+                f"crop='trunc(ih*9/16)':ih,"
+                f"scale={target_w}:{target_h}:flags=lanczos:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{target_h}"
+            )
 
-    elif export_cfg.get("reserve_caption_band", False) and not native_res:
+    elif export_cfg.get("reserve_caption_band", False):
         # Unknown speaker geometry is not permission to crop away the subject.
         # Fit the available source; owner review can request a better region.
         filter_base = enhance
@@ -984,10 +749,7 @@ def _build_enhance_stack(
             else:
                 crop_filter = f"crop=iw-{chat_w}:ih:{chat_w}:0"
 
-            if native_res:
-                # Crop only — super-res handles upscaling
-                filter_base = f"{enhance},{crop_filter}"
-            elif chat_side == "right":
+            if chat_side == "right":
                 filter_base = (
                     f"{enhance},"
                     f"crop=iw-{chat_w}:ih:0:0,"
@@ -1004,21 +766,12 @@ def _build_enhance_stack(
                 )
                 log.debug("Chat exclusion: cropped right side to exclude left chat (%dpx)", chat_w)
         else:
-            if native_res:
-                # Just crop to 9:16 — super-res handles upscaling
-                filter_base = (
-                    f"{enhance},split=2[bg_raw][fg_raw];"
-                    f"[bg_raw]crop='trunc(ih*9/16)':ih[bg];"
-                    f"[fg_raw]crop='trunc(ih*9/16)':ih[fg];"
-                    f"[bg][fg]overlay=0:0"
-                )
-            else:
-                filter_base = (
-                    f"{enhance},"
-                    f"crop='trunc(ih*9/16)':ih,"
-                    f"scale={target_w}:{target_h}:flags=lanczos:force_original_aspect_ratio=increase,"
-                    f"crop={target_w}:{target_h}"
-                )
+            filter_base = (
+                f"{enhance},"
+                f"crop='trunc(ih*9/16)':ih,"
+                f"scale={target_w}:{target_h}:flags=lanczos:force_original_aspect_ratio=increase,"
+                f"crop={target_w}:{target_h}"
+            )
 
     # ── Lighting fix ──────────────────────────────────────────────────────────
     if strategy.get("apply_lighting_fix"):
@@ -1034,7 +787,7 @@ def _build_enhance_stack(
     if target_fps > source_fps + 5:
         filter_base += f",framerate=fps={target_fps:.6f}"
 
-    if (export_cfg.get("reserve_caption_band", False) and not native_res
+    if (export_cfg.get("reserve_caption_band", False)
             and not is_screen_share and not guest_cam_on and not portrait):
         # Explicit camera-local blur of a small baked source badge. This is not
         # face synthesis/removal, and is never inferred or applied to other clips.
@@ -1072,14 +825,11 @@ def _build_enhance_stack(
         if fade_out > 0:
             filter_base += f",fade=t=out:st={max(0.0, output_duration - fade_out):.6f}:d={fade_out:.6f}"
 
-    # ── Hook overlay (first 2s retention) ──────────────────────────────────────
-    hook_analysis = analysis.get("hook_analysis", {}) if isinstance(analysis, dict) else {}
-    filter_base = _merge_hook_overlay_filter(filter_base, hook_analysis, output_duration, native_res)
     caption_filter = _build_caption_overlay_filter(
         analysis.get("caption_overlay", {}) if isinstance(analysis, dict) else {},
         output_duration,
     )
-    if caption_filter and not native_res:
+    if caption_filter:
         filter_base = f"{filter_base},{caption_filter}"
 
     # ── Logo overlay ──────────────────────────────────────────────────────────
@@ -1104,78 +854,16 @@ def _build_enhance_stack(
             return f"[v_src]{filter_base},{scale_format}[v_out]"
 
 
-def _export_native_res(
-    video_path: str,
-    input_seek: float,
-    trim_start: float,
-    clip_duration: float,
-    speed: float,
-    v_filter: str,
-    clip_id: str,
-) -> Optional[str]:
-    """
-    Export clip at native crop resolution (no 1080x1920 upscale).
-    Returns path to temp file, or None on failure.
-    """
-    import tempfile as _tf
-    temp_dir = _tf.mkdtemp()
-    temp_path = str(Path(temp_dir) / f"{clip_id}_native.mp4")
-
-    video_complex = (
-        f"[0:v]trim=start={trim_start:.6f}:duration={clip_duration:.6f},"
-        f"setpts=(PTS-STARTPTS)/{speed:.6f}[v_src];{v_filter}"
-    )
-
-    enc_args = ["-c:v", "libx264", "-crf", "16", "-preset", "fast"]
-    encoder = _get_best_encoder()
-    if encoder == "h264_nvenc":
-        enc_args = ["-c:v", "h264_nvenc", "-preset", "p4", "-tune", "hq", "-rc", "vbr", "-cq", "26"]
-    elif encoder == "h264_amf":
-        enc_args = ["-c:v", "h264_amf", "-quality", "balanced", "-rc", "vbr", "-qvbr", "26"]
-
-    cmd = [
-        "ffmpeg", "-y",
-        "-ss", f"{input_seek:.6f}",
-        "-t", f"{(trim_start + clip_duration):.6f}",
-        "-i", video_path,
-        "-filter_complex", video_complex,
-        "-map", "[v_out]",
-        *enc_args,
-        "-pix_fmt", "yuv420p",
-    ]
-
-    # Include audio if available
-    if _has_audio_stream(video_path):
-        a_filter = _build_audio_filter(speed, trim_start=trim_start,
-                                       trim_duration=clip_duration,
-                                       output_duration=clip_duration / speed)
-        if a_filter:
-            cmd.extend(["-map", "0:a:0?", "-af", a_filter,
-                        "-c:a", "aac", "-b:a", "192k", "-shortest"])
-
-    cmd.append(temp_path)
-
-    log.info("[%s] Exporting native-res for super-res...", clip_id)
-    t0 = time.perf_counter()
-    success, error = _run_ffmpeg_with_retry(cmd, temp_path, clip_id,
-                                            expected_duration=clip_duration / speed)
-    if not success:
-        log.error("[%s] Native-res export failed: %s", clip_id, error)
-        shutil.rmtree(temp_dir, ignore_errors=True)
-        return None
-    log.info("[%s] Native-res export done in %.1fs → %s", clip_id,
-             time.perf_counter() - t0, Path(temp_path).name)
-
-    return temp_path
-
-
 def _caption_options(analysis: dict) -> tuple[dict, bool, bool]:
     """Use the same per-highlight caption contract in preparation and rendering."""
     options = cfg.get("export", {}).get("captions", {})
     from automation.cricket_gameplay import GAMEPLAY_COMPOSITIONS, STADIUM_COMPOSITION
     composition = analysis.get("composition", cfg.get("export", {}).get("composition"))
-    if composition in GAMEPLAY_COMPOSITIONS:
-        style = "stadium-reference-v1" if composition == STADIUM_COMPOSITION else "gameplay-hud-v1"
+    from automation.centre_export import COMPOSITION as CENTRE, caption_style as centre_style
+    if composition in GAMEPLAY_COMPOSITIONS or composition == CENTRE:
+        style = ("stadium-reference-v1" if composition == STADIUM_COMPOSITION
+                 else centre_style(cfg.get("export", {})) if composition == CENTRE
+                 else "gameplay-hud-v1")
         return {**options, "enabled": True, "require_word_timing": True, "style": style}, True, True
     enabled = options.get("enabled", False)
     overlay = analysis.get("caption_overlay")
@@ -1203,8 +891,6 @@ def export_clip(
     clip_id: str = "clip",
     transcript_segments: Optional[List[Dict]] = None,
     analysis: Optional[Dict] = None,
-    device: str = None,
-    sr_instance=None,
 ) -> Optional[str]:
     t_start = time.perf_counter()
 
@@ -1237,6 +923,13 @@ def export_clip(
     info = _get_video_info(video_path)
     analysis["source_dimensions"] = {"width": info["width"], "height": info["height"]}
     from automation.cricket_gameplay import GAMEPLAY_COMPOSITIONS
+    from automation.centre_export import COMPOSITION as CENTRE
+    if analysis.get("composition", cfg.get("export", {}).get("composition")) == CENTRE:
+        # Centred 16:9 stream frame, no gameplay panel.
+        from automation.centre_export import render_centre_clip
+        if not _check_free_space(output_path, end-start):
+            return None
+        return render_centre_clip(video_path, start, end, output_path, analysis, transcript_segments, cfg)
     if analysis.get("composition", cfg.get("export", {}).get("composition")) in GAMEPLAY_COMPOSITIONS:
         from automation.gameplay_export import render_gameplay_clip
         if not _check_free_space(output_path, end-start):
@@ -1248,10 +941,7 @@ def export_clip(
     if use_logo and not _is_readable_media_input(logo_file):
         log.warning("[%s] Logo not readable; skipping logo.", clip_id)
         use_logo = False
-        
-    # AI voice (cta.mp3) disabled — no longer mixing intro audio
-    use_cta = False
-    
+
     has_audio = _has_audio_stream(video_path)
     if not has_audio:
         log.warning("[%s] No audio stream; exporting silent video.", clip_id)
@@ -1259,32 +949,6 @@ def export_clip(
     caption_cfg, captions_enabled, required_captions = _caption_options(analysis)
     if required_captions and not transcript_segments:
         raise ValueError("Required captions have no word-timed speech evidence")
-    if required_captions and (premium_enabled or super_res_enabled):
-        log.warning("[%s] Required word captions use standard renderer; alternate renderers do not support this contract", clip_id)
-
-    # ── Premium Render Path ──────────────────────────────────────────────────
-    if premium_enabled and not required_captions:
-        if strategy.get("speed_factor", 1.0) > 1.0:
-            log.warning("[%s] Premium render ignores speed_factor %.2fx — clip may exceed target duration",
-                        clip_id, strategy.get("speed_factor", 1.0))
-        try:
-            from premium_render import PremiumRender
-            pr = PremiumRender()
-            result = pr.render_clip(
-                video_path, start, end, output_path,
-                clip_id=clip_id,
-                face_enhance=cfg.get("premium", {}).get("face_enhancement", True),
-                two_pass=True,
-            )
-            if result:
-                dur = max(time.perf_counter() - t_start, 0.001)
-                log.info("✅ [%s] Premium render done in %.1fs", clip_id, dur)
-                return output_path
-            log.error("[%s] Premium render failed", clip_id)
-            return None
-        except Exception as e:
-            log.error("[%s] Premium render error: %s — falling back to standard", clip_id, e)
-
     enable_var_speed = cfg["export"].get("enable_variable_speed", True)
     global_speed = _normalize_speed(cfg["export"].get("global_speed_factor", 1.0))
     analysis_speed = _normalize_speed(strategy.get("speed_factor", 1.0))
@@ -1314,62 +978,6 @@ def export_clip(
 
     if not _check_free_space(output_path, output_duration):
         return None
-
-    # ── Super-Resolution Path ───────────────────────────────────────────────
-    if super_res_enabled and not premium_enabled and not required_captions:
-        try:
-            sr = sr_instance
-            if sr is None:
-                from utils.super_res import SuperResEnhancer
-                sr = SuperResEnhancer(scale=4, device=device)
-            if sr.available:
-                log.info("[%s] Super-res mode: native-res export → 4x upscale", clip_id)
-                v_filter_native = _build_enhance_stack(
-                    analysis, source_fps=info["fps"],
-                    use_logo=False, output_duration=output_duration,
-                    native_res=True,
-                )
-                native_path = _export_native_res(
-                    video_path, input_seek, trim_start, clip_duration,
-                    speed, v_filter_native, clip_id,
-                )
-                if native_path:
-                    output_file = Path(output_path)
-                    output_file.parent.mkdir(parents=True, exist_ok=True)
-                    target_w = int(cfg["export"]["width"])
-                    target_h = int(cfg["export"]["height"])
-                    # Hook overlay applied at FINAL res during the upscale encode
-                    # (baking it into native frames would scale it 4x).
-                    hook_overlay = _build_hook_overlay_from_analysis(
-                        analysis.get("hook_analysis"), output_duration)
-                    caption_overlay = _build_caption_overlay_filter(
-                        analysis.get("caption_overlay", {}), output_duration)
-                    if caption_overlay:
-                        hook_overlay = ",".join(
-                            part for part in (hook_overlay, caption_overlay) if part
-                        )
-                    success = sr.upscale_video(
-                        native_path, output_path,
-                        target_w=target_w, target_h=target_h,
-                        vf=hook_overlay,
-                    )
-                    # Clean up temp native-res file
-                    try:
-                        temp_dir = str(Path(native_path).parent)
-                        shutil.rmtree(temp_dir, ignore_errors=True)
-                    except Exception:
-                        pass
-                    if success:
-                        dur = max(time.perf_counter() - t_start, 0.001)
-                        log.info("✅ [%s] Super-res done in %.1fs", clip_id, dur)
-                        return output_path
-                    log.error("[%s] Super-res failed; falling back to standard", clip_id)
-                else:
-                    log.error("[%s] Native-res export failed; falling back to standard", clip_id)
-            else:
-                log.info("[%s] Super-res unavailable; using standard pipeline", clip_id)
-        except Exception as e:
-            log.warning("[%s] Super-res error (%s); falling back to standard", clip_id, e)
 
     a_filter = (
         _build_audio_filter(speed, trim_start=trim_start,
@@ -1457,13 +1065,7 @@ def export_clip(
         video_filter_complex = f"{video_filter_complex};" + ";".join(card_filter_parts)
         out_v_map = "[v_cap_final]"
 
-    # CTA audio disabled — no intro voice
-    cta_idx = 2 if use_logo else 1
-
     a_map = "0:a:0?"
-    if has_audio:
-        # AI voice mixing disabled — using original audio only
-        pass
 
     cmd.extend([
         "-filter_complex", video_filter_complex,
@@ -1608,11 +1210,61 @@ def _export_insta_worker(clip_id, info, clip_dir, out_dir, seo_context):
         return None
 
 
-def _seo_worker(clip_id: str, info: dict, ctx: dict) -> dict:
-    """Build metadata only; the export thread decides whether to persist it."""
+def _seo_worker(clip_id: str, info: dict, ctx: dict, gate: Optional[dict] = None) -> dict:
+    """Build metadata only; the export thread decides whether to persist it.
+
+    ``gate`` (from ``_llm_gate_plan``) routes this clip's LLM calls through the
+    single-slot gate: served by (priority, clip order), budget from dequeue,
+    seeded and cached. ``None`` keeps the original ungated call.
+    """
     from automation.seo.seo import build_metadata
-    return build_metadata(clip_id, info.get("text", ""), ctx.get("video_title", ""),
-                          ctx.get("video_description", ""))
+    args = (clip_id, info.get("text", ""), ctx.get("video_title", ""), ctx.get("video_description", ""))
+    if not gate:
+        return build_metadata(*args)
+    from utils import llm_gate
+    seed = gate["seed"] if gate.get("seed") is not None else llm_gate.derive_seed(
+        gate.get("fingerprint"), clip_id, "seo")
+    with llm_gate.scope(priority=llm_gate.PRIORITY_SEO, order=(_selection_rank(clip_id, info), "seo"),
+                        seed=seed, temperature=gate.get("temperature"), budget_s=gate.get("budget_s"),
+                        cache_dir=gate.get("cache_dir") if gate.get("cache") else None,
+                        label=f"seo:{clip_id}") as sc:
+        meta = build_metadata(*args)
+    meta["llm_gate"] = sc.evidence()  # the seed that was sent, recorded with the result
+    return meta
+
+
+def _llm_gate_plan(out_dir: Path, video_path: str) -> Optional[dict]:
+    """ai.llm_gate -> the plan handed to ``_seo_worker``; None when disabled (old path)."""
+    from utils import llm_gate
+    settings = llm_gate.settings(cfg.get("ai"))
+    if not settings["enabled"]:
+        return None
+    try:
+        from automation.speech_alignment import _fingerprint
+        fingerprint = _fingerprint(video_path)
+    except Exception:  # fingerprint only seeds sampling; never block packaging on it
+        fingerprint = [str(video_path)]
+    fixed = settings.get("seed")
+    return {
+        "seed": fixed if isinstance(fixed, int) and not isinstance(fixed, bool) else None,
+        "temperature": float(settings["temperature"]) if settings.get("temperature") is not None else None,
+        "cache": bool(settings["cache"]), "cache_dir": out_dir / str(settings["cache_dir"]),
+        "budget_s": _seo_budget_seconds(), "fingerprint": fingerprint,
+    }
+
+
+def _selection_rank(clip_id: str, info: Optional[dict] = None) -> tuple:
+    """Stable selection order: primaries before reserves, then natural id order.
+
+    Selection writes clip1..clipN best-first, but yaml.dump sorts the keys, so
+    the file order (clip1, clip10, clip2) is not the selection order. Export
+    completion order is timing, never content (determinism rule D1).
+    """
+    import re
+    reserve = isinstance(info, dict) and info.get("role") == "reserve"
+    natural = tuple(int(part) if part.isdigit() else part.casefold()
+                    for part in re.split(r"(\d+)", str(clip_id)))
+    return (reserve, natural)
 
 
 def _seo_budget_seconds() -> float:
@@ -1626,7 +1278,8 @@ class ExportBatchError(RuntimeError):
 
     def __init__(self, failures, exported):
         super().__init__("Export batch incomplete: " + "; ".join(failures))
-        self.exported = sorted(exported)
+        # Keep the caller's (selection) order: sorting paths puts clip10 before clip2.
+        self.exported = list(exported)
         self.failures = list(failures)
 
 
@@ -1649,8 +1302,8 @@ def export_all(
     """
     composition = composition or cfg.get("export", {}).get("composition")
     gameplay_library = None
-    from automation.cricket_gameplay import GAMEPLAY_COMPOSITIONS
-    if composition and composition not in (*GAMEPLAY_COMPOSITIONS, "portrait-caption-v1"):
+    from automation.cricket_gameplay import GAMEPLAY_COMPOSITIONS, KNOWN_COMPOSITIONS
+    if composition and composition not in KNOWN_COMPOSITIONS:
         raise ValueError(f"Unknown composition: {composition}")
     if composition in GAMEPLAY_COMPOSITIONS:
         from automation.cricket_gameplay import load_render_library
@@ -1771,13 +1424,20 @@ def export_all(
 
     # Pre-filter: run analysis upfront to reject bad clips early
     # Degraded mode: if face detection fails, try center crop instead of dropping
-    filtered_items = []
+    #
+    # Three steps keep the result independent of thread timing (D1/D7):
+    #   A. serial, input order: cheap holds (reserve review, gameplay coverage)
+    #   B. analyze_clip on a small pool; every task returns ("ok", analysis) or
+    #      ("held", "<ExcType>: <message>") and never raises into the driver
+    #   C. serial, input order: logs, export_errors and filtered_items are built
+    #      from the collected results, so the reserve queue sees the same order.
+    plans = []  # (item, verdict) in `items` order
     for clip_id, start, end, info in items:
         if info.get("role") == "reserve":
             from shorts_intelligence.completeness import completeness_value
             if (completeness_value({**info, "start": start, "end": end}) is not True
                     or info.get("semantic_review") != "text_only"):
-                log.warning("[%s] Reserve held: missing/stale final completeness review", clip_id)
+                plans.append(((clip_id, start, end, info), ("reserve_held", None)))
                 continue
         if gameplay_library is not None:
             from automation.cricket_gameplay import select_gameplay
@@ -1786,20 +1446,48 @@ def export_all(
             except ValueError as exc:
                 # Preserve sibling successes and bounded, reviewed reserve
                 # recovery, but reject this range before analysis/alignment/SEO.
-                export_errors.append(f"{clip_id}: gameplay coverage preflight: {exc}")
-                log.warning("[%s] Gameplay coverage held: %s", clip_id, exc)
+                plans.append(((clip_id, start, end, info), ("coverage_held", exc)))
                 continue
+        plans.append(((clip_id, start, end, info), ("analyse", None)))
+
+    def _analyse_task(task):
+        clip_id, start, end, _info = task
         try:
             analysis = analyze_clip(video_path, start, end,
                                     transcript_segments=transcript_segments, clip_id=clip_id)
             if not isinstance(analysis, dict):
                 raise ValueError("expected an analysis object")
-        except Exception as exc:
-            # Analysis is per candidate, just like rendering. One failed detector
-            # must not erase siblings or prevent already-reviewed reserve recovery.
-            export_errors.append(f"{clip_id}: analysis failed: {exc}")
-            log.warning("[%s] Analysis held: %s", clip_id, exc)
+            return ("ok", analysis)
+        except Exception as exc:  # per candidate, like rendering: report it, never raise
+            return ("held", f"{type(exc).__name__}: {exc}")
+
+    to_analyse = [position for position, (_, verdict) in enumerate(plans) if verdict[0] == "analyse"]
+    outcomes = {}
+    if to_analyse:
+        with ThreadPoolExecutor(max_workers=min(ANALYSIS_WORKERS, len(to_analyse)),
+                                thread_name_prefix="analyse") as analysis_pool:
+            pending = [(position, analysis_pool.submit(_analyse_task, plans[position][0]))
+                       for position in to_analyse]
+            for position, future in pending:  # collected by input index, not completion order
+                outcomes[position] = future.result()
+
+    filtered_items = []
+    for position, ((clip_id, start, end, info), (verdict, detail)) in enumerate(plans):
+        if verdict == "reserve_held":
+            log.warning("[%s] Reserve held: missing/stale final completeness review", clip_id)
             continue
+        if verdict == "coverage_held":
+            export_errors.append(f"{clip_id}: gameplay coverage preflight: {detail}")
+            log.warning("[%s] Gameplay coverage held: %s", clip_id, detail)
+            continue
+        status, payload = outcomes[position]
+        if status == "held":
+            # One failed detector must not erase siblings or prevent
+            # already-reviewed reserve recovery.
+            export_errors.append(f"{clip_id}: analysis failed: {payload}")
+            log.warning("[%s] Analysis held: %s", clip_id, payload)
+            continue
+        analysis = payload
         if composition:
             analysis["composition"] = composition
         if composition in GAMEPLAY_COMPOSITIONS:
@@ -1824,29 +1512,6 @@ def export_all(
             analysis["layout"]["face_cx"] = None  # Force center detection
             analysis["layout"]["face_cy"] = None
 
-        # Hook analysis for first-2s retention overlay
-        # Uses transcript text from highlight info or segments
-        clip_text = info.get("text", "")
-        if not clip_text and transcript_segments:
-            # Extract transcript text for this clip window
-            clip_segments = [
-                seg for seg in transcript_segments
-                if seg["end"] > start and seg["start"] < end
-            ]
-            clip_text = " ".join(seg.get("text", "") for seg in clip_segments)
-        clip_duration = end - start
-        try:
-            from automation.clip_selection.hook_auditor import analyze_clip_hook
-            hook_result = analyze_clip_hook(
-                clip_path="",  # Not needed for text-only analysis
-                transcript_text=clip_text,
-                start_sec=start,
-                clip_duration=clip_duration,
-            )
-            analysis["hook_analysis"] = hook_result
-        except Exception as e:
-            log.debug("[%s] Hook analysis skipped: %s", clip_id, e)
-            analysis["hook_analysis"] = {}
         # Per-highlight opt-in; absent configuration leaves all existing exports unchanged.
         caption_overlay = info.get("caption_overlay", {})
         if isinstance(caption_overlay, dict) and caption_overlay.get("enabled"):
@@ -1869,55 +1534,15 @@ def export_all(
     # Use thread pool for I/O-bound FFmpeg processes
     encoder = _get_best_encoder()
     export_cfg = cfg.get("export", {})
-    super_res = export_cfg.get("super_resolution", False)
-    if super_res and all(_caption_options(item[-1])[2] for item in filtered_items):
-        log.info("Required word captions use standard rendering; skipping super-res initialization")
-        super_res = False
-    # Super-res needs CUDA; auto-disable + warn rather than crash on CPU/Windows.
-    if super_res:
-        try:
-            import torch
-            cuda_available = torch.cuda.is_available()
-            if not cuda_available:
-                log.warning("super_resolution enabled but CUDA unavailable — skipping super-res")
-                super_res = False
-            else:
-                gpu_count = torch.cuda.device_count()
-                max_workers = max(1, min(gpu_count, len(filtered_items)))
-        except ImportError:
-            log.warning("torch not installed — disabling super_resolution")
-            super_res = False
-    if not super_res:
-        cfg_workers = int(export_cfg.get("max_workers", 0) or 0)
-        if cfg_workers > 0:
-            max_workers = max(1, min(cfg_workers, len(filtered_items)))
-        else:
-            max_workers = max(1, min(2 if encoder == "h264_nvenc" else 4, len(filtered_items)))
-    log.info("Starting parallel export with %d workers (super_res=%s)", max_workers, super_res)
-
-    # Pre-initialize SuperResEnhancer per GPU BEFORE spawning threads.
-    # This prevents concurrent GFPGAN model loading which causes heap corruption.
-    _sr_instances = {}
-    if super_res and not premium_enabled:
-        from utils.super_res import SuperResEnhancer
-        # Device is configurable; "auto" → first visible CUDA device.
-        device_cfg = str(export_cfg.get("super_res_device", "auto")).lower()
-        for g in range(torch.cuda.device_count()):
-            dev = f"cuda:{g}" if device_cfg == "auto" else device_cfg
-            _sr_instances[dev] = SuperResEnhancer(scale=4, device=dev)
-            log.info("Pre-initialized SuperResEnhancer on %s", dev)
-        # Warm up: process a dummy frame on each device to avoid first-frame stall
-        for dev, sr in _sr_instances.items():
-            if sr.available and sr.upsampler is not None:
-                try:
-                    import numpy as np
-                    dummy = np.zeros((64, 64, 3), dtype=np.uint8)
-                    sr.upscale_frame(dummy)
-                    log.info("Warm-up complete for %s", dev)
-                except Exception as e:
-                    log.debug("Warm-up skip for %s: %s", dev, e)
+    cfg_workers = int(export_cfg.get("max_workers", 0) or 0)
+    if cfg_workers > 0:
+        max_workers = max(1, min(cfg_workers, len(filtered_items)))
+    else:
+        max_workers = max(1, min(2 if encoder == "h264_nvenc" else 4, len(filtered_items)))
+    log.info("Starting parallel export with %d workers", max_workers)
 
     exported_clips = []
+    exported_ranked = []  # (selection rank, path): sorted once the pool is drained
 
     def _export_one(args):
         """Worker function for parallel export."""
@@ -1975,17 +1600,8 @@ def export_all(
                 "source_range": [start, end], "text": info["text"], **text_evidence,
                 "verification": "Transcript text at ASR word times; listening review required"})
         out_file = out_dir / f"{clip_id}.mp4"
-        # Assign GPU round-robin for super-res workers
-        device = None
-        sr_inst = None
-        if super_res:
-            import torch
-            gpu_count = torch.cuda.device_count() if torch.cuda.is_available() else 1
-            device = f"cuda:{(idx - 1) % gpu_count}" if gpu_count > 1 else "cuda:0"
-            sr_inst = _sr_instances.get(device)
         path = export_clip(video_path, start, end, str(out_file),
-                           clip_id, transcript_segments=clip_transcript, analysis=analysis,
-                            device=device, sr_instance=sr_inst)
+                           clip_id, transcript_segments=clip_transcript, analysis=analysis)
         if path and (not Path(path).is_file() or Path(path).stat().st_size == 0):
             raise ValueError(f"{clip_id}: renderer returned missing or empty media")
 
@@ -2012,6 +1628,7 @@ def export_all(
                 "portrait_layout": analysis.get("portrait_layout"),
                 "composition": composition,
                 "gameplay_layout": analysis.get("gameplay_layout"),
+                "centre_layout": analysis.get("centre_layout"),
                 "export_config": cfg.get("export", {}),
                 "qc_status": "NOT CHECKED",
             })
@@ -2051,8 +1668,8 @@ def export_all(
     # ── Parallel Export + Immediate SEO ──────────────────────────────────────────
     # Export clips in parallel. As each clip finishes, its SEO is submitted
     # to a separate thread pool immediately — no waiting for all exports.
-    # SEO uses OpenCode Go models only (qwen3.7-max, mimo-v2.5-pro, deepseek-v4-pro).
     seo_futures = []
+    gate_plan = _llm_gate_plan(out_dir, video_path) if (generate_seo and seo_context) else None
     insta_executor = _make_insta_executor() if generate_seo else None
     insta_futures = []
     with ThreadPoolExecutor(max_workers=max_workers) as export_executor:
@@ -2075,10 +1692,11 @@ def export_all(
                 idx, total, clip_id, path, info = future.result()
                 if path:
                     exported_clips.append(Path(path))
+                    exported_ranked.append((_selection_rank(clip_id, info), Path(path)))
                     log.info("[%d/%d] Exported: %s", idx, total, clip_id)
                     # Fire SEO immediately — runs parallel to remaining exports
                     if seo_executor and seo_context:
-                        seo_fut = seo_executor.submit(_seo_worker, clip_id, info, seo_context)
+                        seo_fut = seo_executor.submit(_seo_worker, clip_id, info, seo_context, gate_plan)
                         seo_futures.append((seo_fut, clip_id, info, time.monotonic()))
                     if insta_executor is not None:
                         insta_futures.append(insta_executor.submit(
@@ -2092,16 +1710,36 @@ def export_all(
                 log.error("[%s] Export error: %s", failed_id, e)
                 export_errors.append(f"{failed_id}: {e}")
 
+    # D1: results follow selection order, not the order the renders finished in
+    # (upload slots are handed out in this order).
+    exported_clips[:] = [path for _, path in sorted(exported_ranked, key=lambda pair: pair[0])]
+
     # Packaging is per clip: a slow or failed provider call degrades only that
     # clip to template packaging (owner review), never its siblings (C4/A2).
     if seo_futures:
         from automation.seo.seo import template_metadata, write_metadata
         budget = _seo_budget_seconds()
-        log.info("Waiting for %d SEO tasks (per-clip budget %.0fs)...", len(seo_futures), budget)
+        log.info("Waiting for %d SEO tasks (per-clip budget %.0fs%s)...", len(seo_futures), budget,
+                 ", gated: counted from dequeue" if gate_plan else "")
+        ordered_seo = seo_futures
+        gate_cap = 0.0
+        if gate_plan:
+            # Gated requests are bounded by their own HTTP timeout once they leave
+            # the queue, so no per-clip deadline from submit exists. This cap only
+            # stops a hang outside the HTTP call: every request served alone, to its full budget.
+            from concurrent.futures import wait as _wait_futures
+            gate_cap = len(seo_futures) * 2 * budget + 30.0
+            _wait_futures([item[0] for item in seo_futures], timeout=gate_cap)
+            ordered_seo = sorted(seo_futures, key=lambda item: _selection_rank(item[1], item[2]))
         try:
-            for fut, clip_id, info, submitted in seo_futures:
+            for fut, clip_id, info, submitted in ordered_seo:
                 try:
-                    meta = fut.result(timeout=max(1.0, submitted + budget - time.monotonic()))
+                    if gate_plan:
+                        if not fut.done():
+                            raise TimeoutError(f"SEO queue did not drain within {gate_cap:.0f}s")
+                        meta = fut.result()
+                    else:
+                        meta = fut.result(timeout=max(1.0, submitted + budget - time.monotonic()))
                 except Exception as exc:  # timeout or worker crash: this clip only
                     fut.cancel()
                     reason = f"{type(exc).__name__}: {str(exc) or 'packaging exceeded per-clip budget'}"

@@ -46,7 +46,7 @@ sirf `run_pipeline.bat` hai (desktop shortcut isi ko chalata hai). Direct CLI:
 ```
 
 Useful flags: `--skip-download --skip-transcribe --skip-highlight
---skip-export --skip-seo --skip-enhancement --sample-minutes N`.
+--skip-export --skip-seo --sample-minutes N`.
 
 **Default:** two distinct source moments with `cricket-gameplay-stadium-v1`,
 existing EA07 stock, seeded continuous gameplay excerpts, muted gameplay and
@@ -74,7 +74,7 @@ See [stock runtime and recovery](docs/STOCK_GAMEPLAY_RUNTIME.md) and
 Resume a specific existing batch with `--skip-export --export-dir shorts/BATCH`.
 Multiple batches require that explicit choice; nested review renders are not
 auto-discovered. Existing covers are preserved, and Drive/DB backup requires
-`--sync`. See the [integration audit](docs/editorial/INTEGRATION_AUDIT_20261102.md)
+`--sync`. See the [integration audit](docs/archive/editorial/INTEGRATION_AUDIT_20261102.md)
 for verified checks and remaining production limitations.
 
 **NEW RUN outputs:** clips + `<clip>_metadata.json` → `shorts/<source-id>/<batch>/`;
@@ -164,11 +164,6 @@ URL → Source-scoped download (yt-dlp + aria2c)
 .venv/Scripts/python.exe -m shorts_intelligence sync     # shelf + outcomes
 ```
 
-### Modes
-
-**Cheap** (default): MediaPipe BlazeFace + heuristics, works anywhere  
-**Premium** (`premium.enabled: true`): YOLOv8-face + ByteTrack + Kalman + GFPGAN, GPU required  
-
 ### Config
 
 Edit `config.yaml` for the cricket pipeline (`highlight`, `clip_selection`,
@@ -241,7 +236,7 @@ Output: `reports/analytics/analytics_report.html`
 | `face_os/STATE.md` | Face OS state reference & drift status |
 | `automation/AGENTS.md` | Orchestrator + learning ownership rules |
 | `docs/PIPELINE_CLEANUP_PLAN-2026-12.md` | Pipeline cleanup plan: removed junk (evidence), owner decisions, quality and refactor TODOs |
-| `docs/REPOSITORY_CLEANUP_20261104.md` | Earlier cleanup (Nov 2026), superseded by the plan above |
+| `docs/archive/REPOSITORY_CLEANUP_20261104.md` | Earlier cleanup (Nov 2026), superseded by the plan above |
 
 ---
 

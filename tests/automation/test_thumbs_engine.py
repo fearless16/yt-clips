@@ -1,0 +1,405 @@
+"""thumbs-v1 acceptance tests (spec section 3 (i)); Chromium renders are real, detectors are stubbed."""
+
+import json
+import threading
+from pathlib import Path
+from unittest import mock
+
+import numpy as np
+import pytest
+from PIL import Image, ImageDraw
+
+from automation import html_render
+from automation.thumbs import cutout, engine, frames, render
+from automation.thumbs.cutout import CutoutFailed
+from automation.thumbs.frames import (CoverError, CoverTextInvalid, FrameCandidate, NoUsableFrame,
+                                      choose_templates)
+
+W, H = 1920, 1080
+FACE = [800, 160, 320, 400]
+
+
+def make_frame(path: Path, size=(W, H), hair_top=30):
+    """A host on a blue wall: brown hair, skin, dark red jacket running off the frame. Person = red > blue."""
+    image = Image.new("RGB", (W, H), (70, 110, 150))
+    draw = ImageDraw.Draw(image)
+    for y in range(0, H, 6):                            # texture so the wall is not a flat colour
+        draw.line([(0, y), (W, y)], fill=(70 + y % 40, 110, 150 - y % 30))
+    x, y, w, h = FACE
+    draw.polygon([(x - 10, 560), (x + w + 10, 560), (W, 900), (W, H), (0, H), (0, 900)], fill=(62, 40, 34))
+    draw.ellipse([x - 40, hair_top, x + w + 40, y + 260], fill=(70, 44, 22))
+    draw.ellipse([x, y, x + w, y + h], fill=(224, 172, 140))
+    image.resize(size).save(path, quality=95)
+    return path
+
+
+@pytest.fixture(autouse=True)
+def fake_person_mask(request, monkeypatch):
+    """The synthetic host is found by colour; `real_model` tests use the shipped segmenter."""
+    if "real_model" not in request.keywords:
+        monkeypatch.setattr(cutout, "person_probability",
+                            lambda rgb: (rgb[..., 0].astype(int) > rgb[..., 2].astype(int) + 8).astype(np.float32))
+
+
+def _open(size):
+    return frames._Clean(np.zeros((size[1] // 8 + 1, size[0] // 8 + 1), bool))
+
+
+def candidate(path: Path, *, t=1.0, score=3.0, host=None, face=None, size=(W, H)):
+    face = face or FACE
+    plan = frames.plan_layout(size, face, _open(size), frames.resolve())
+    assert plan, "fixture must have a layout"
+    return FrameCandidate(t=t, path=str(path), face=face, upscale=plan["upscale"], sharpness=.7, eyes_open=.9,
+                          gaze_down=.0, yaw=.0, energy=.3, host_similarity=host, overlay_mask_coverage=0.0,
+                          layout=plan["layout"], window=plan["window"],
+                          face_frac=plan["face_frac"], score=score, source_size=size)
+
+
+@pytest.fixture
+def frame(tmp_path):
+    return candidate(make_frame(tmp_path / "f.jpg"))
+
+
+def test_template_choice_is_pure_complete_and_can_be_overridden():
+    files = {p.stem for p in render.TEMPLATE_DIR.glob("*.html")}
+    assert set(frames.TEMPLATES) == files == {"glow", "burst", "neon", "newspaper", "poster"}
+    for order in frames.TEMPLATE_ORDER.values():
+        assert sorted(order) == sorted(files)                     # a failing template always has a replacement
+    assert [choose_templates(k)[0] for k in ("moment", "debate", "comedy", "news")] == [
+        "burst", "newspaper", "poster", "newspaper"]
+    assert files == {t for order in frames.TEMPLATE_ORDER.values() for t in order[:3]}      # each one gets used
+    assert choose_templates("anything-else") == choose_templates("debate")
+    assert choose_templates("moment", ["neon", "glow"]) == ["neon", "glow"]
+    with pytest.raises(CoverError, match="shock"):
+        choose_templates("moment", ["shock"])
+
+
+def test_pick_frames_single_decode(tmp_path):
+    scratch = tmp_path / "scratch"
+    make_frame(tmp_path / "seed.jpg")
+
+    def fake_run(cmd, **kwargs):
+        assert cmd[0] == "ffmpeg"
+        for i in range(1, 9):
+            (scratch / f"f_{i:03d}.jpg").write_bytes((tmp_path / "seed.jpg").read_bytes())
+        return mock.Mock(returncode=0)
+
+    with mock.patch("automation.thumbs.frames.subprocess.run", side_effect=fake_run) as run:
+        out = frames.pick_frames(tmp_path / "src.mp4", 10.0, 30.0, count=8, scratch=scratch, seed=1,
+                                 face_fn=lambda a: ([int(v * a.shape[1] / W) for v in FACE],
+                                                    {"smile": .5, "jaw_open": .2, "brow_up": .1, "eye_wide": 0,
+                                                     "blink": .05, "look_down": 0, "yaw": .05}),
+                                 text_fn=lambda a: [], host_fn=lambda img, face: .9)
+    assert run.call_count == 1
+    assert len(out) == 8 and all(c.layout for c in out)
+    assert [c.t for c in out] == sorted(c.t for c in out) or out[0].score >= out[-1].score
+    assert frames.time_grid(10.0, 30.0, 8) == frames.time_grid(10.0, 30.0, 8)
+
+
+def test_window_shows_hair_and_jacket_and_is_wide_enough_for_the_canvas():
+    s = frames.resolve()
+    for size, face in (((W, H), FACE), ((3840, 2160), [1569, 501, 702, 852])):
+        plan = frames.plan_layout(size, face, _open(size), s)
+        x, y, w, h = plan["window"]
+        assert plan["layout"] == "cutout" and plan["upscale"] <= s["max_upscale"]
+        assert y <= max(0, face[1] - .5 * face[3]) and y + h > face[1] + 1.4 * face[3]        # hair above, jacket below
+        assert w * plan["upscale"] >= 1079
+    assert frames.plan_layout((W, H), [900, 300, 40, 50], _open((W, H)), s)["upscale"] <= s["max_upscale"]
+
+
+def test_window_avoids_side_panels_and_a_bottom_callout():
+    size = (3840, 2160)
+    mask = np.zeros((270, 480), bool)
+    mask[:, :120] = mask[:, 360:] = True
+    mask[1560 // 8:, 130:] = True                                 # callout 40 px under the chin
+    clean = frames._Clean(mask)
+    plan = frames.plan_layout(size, [1509, 612, 756, 906], clean, frames.resolve())
+    assert clean.covered(*plan["window"]) == 0 and plan["window"][1] + plan["window"][3] == 1560
+
+
+def test_no_window_when_a_panel_would_cut_the_shoulder_inside_the_canvas():
+    mask = np.zeros((270, 480), bool)
+    mask[:, (1569 + 702 + 60) // 8:] = True                       # panel right beside the cheek
+    assert frames.plan_layout((3840, 2160), [1569, 501, 702, 852], frames._Clean(mask), frames.resolve()) is None
+
+
+def test_panel_margin_covers_chrome_wider_than_its_text():
+    """2026-12-12 stream: last detected word of the score panel ends at x=975, the header bar at x=1142 of 3840."""
+    from automation import cover_frames as cf
+    mask = frames._widen(cf.overlay_mask((3840, 2160), [[[891, 219, 975, 261]]]),
+                         frames.resolve()["overlay_side_margin"])
+    assert mask[240 // 8, :1142 // 8 + 1][975 // 8:].all() and not mask[240 // 8, 1300 // 8]
+
+
+def test_decoded_frame_is_the_one_at_its_grid_time(tmp_path):
+    """round=near delivered every frame half a grid step late (up to 4.9 s)."""
+    import subprocess
+    video = tmp_path / "ramp.mp4"
+    subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-f", "lavfi", "-i",
+                    "color=c=black:s=160x90:r=10:d=40,format=gray,geq=lum='20+5*T'", "-pix_fmt", "yuv420p",
+                    "-color_range", "pc", "-crf", "4", str(video)], check=True)
+    for start, end, count in ((2, 38, 8), (0, 40, 4)):
+        got = frames._decode(video, start, end, count, tmp_path / f"d{count}")
+        assert [t for t, _ in got] == frames.time_grid(start, end, count)
+        for t, path in got:
+            shown = (np.asarray(Image.open(path).convert("L")).mean() - 20) / 5
+            assert abs(shown - t) < .4, (t, shown)
+
+
+def test_overlay_mask_blocks_every_layout():
+    mask = np.ones((H // 8 + 1, W // 8 + 1), bool)
+    assert frames.plan_layout((W, H), FACE, frames._Clean(mask), frames.resolve()) is None
+
+
+def test_render_deterministic(tmp_path, frame):
+    a = render.render_cover("burst", frame, "Sach Bol Diya", out_png=tmp_path / "a.png")
+    b = render.render_cover("burst", frame, "Sach Bol Diya", out_png=tmp_path / "b.png")
+    assert a["sha256"] == b["sha256"]
+    assert Image.open(tmp_path / "a.png").size == (1080, 1920)
+    assert a["title_bottom"] <= 1580 and a["chromium_version"]
+
+
+@pytest.mark.parametrize("name", frames.TEMPLATES)
+def test_every_template_keeps_hair_face_and_title_in_frame(tmp_path, frame, name):
+    for text, lines in (("Paise Mat Lagao", ["PAISE", "MAT LAGAO"]), ("Suryavanshi", ["SURYAVANSHI"])):
+        d = render.render_cover(name, frame, text, out_png=tmp_path / "t.png")
+        assert d["design"] == f"thumbs-v1/{name}" and d["title_lines"] == lines
+        assert d["hair_y"] >= 24                                              # the full hair is on the canvas
+        x, y, w, h = d["face_box"]
+        assert x >= 40 and x + w <= 1040 and d["face_canvas_chin_y"] < 1300
+        assert d["font_size"] >= frames.resolve()["title_font_min"] and d["title_bottom"] <= 1580
+        for bx, by, bw, bh in d["title_boxes"]:
+            assert bx >= 0 and bx + bw <= 1080
+            assert by > y + h * .9 or by + bh < y                             # no line over the face
+        assert engine._text_metrics(tmp_path / "t.png", d)["title_contrast"] >= 3
+
+
+def test_jacket_continues_to_the_canvas_edges_and_bottom(tmp_path, frame):
+    """Owner 2026-12-12: the body must not end in a visible chest cut."""
+    render.render_cover("burst", frame, "Sach Bol Diya", out_png=tmp_path / "b.png", work_dir=tmp_path / "work")
+    host = np.asarray(Image.open(tmp_path / "work" / "host.png")).astype(float)
+    alpha = host[..., 3]
+    assert (alpha[1500:, [2, 540, 1077]] > 250).all()                         # both edges and the bottom are body
+    body = host[1100:, 540, :3].mean(1)
+    assert np.abs(np.diff(body)).max() < 6                                    # no seam where the source ends
+
+
+def test_cut_hair_is_never_shown_with_space_above(tmp_path):
+    cropped = candidate(make_frame(tmp_path / "c.jpg", hair_top=-60))
+    d = render.render_cover("glow", cropped, "Sach Bol Diya", out_png=tmp_path / "g.png")
+    assert d["hair_cut_by_frame"] and d["hair_y"] <= 1
+    with pytest.raises(CutoutFailed, match="cuts the hair"):
+        render.render_cover("poster", cropped, "Sach Bol Diya", out_png=tmp_path / "p.png")
+
+
+def test_cutout_without_a_person_fails_with_numbers(frame):
+    with pytest.raises(CutoutFailed, match="0% of the face"):
+        cutout.cut_host(frame.path, frame.window, frame.face, lambda rgb: np.zeros(rgb.shape[:2], np.float32))
+
+
+@pytest.mark.real_model
+def test_shipped_segmenter_loads(tmp_path):
+    prob = cutout.person_probability(np.asarray(Image.open(make_frame(tmp_path / "m.jpg")).resize((480, 270))))
+    assert prob.shape == (270, 480) and prob.min() >= -.01 and prob.max() <= 1.01
+
+
+def test_face_sharpness_metric_is_on_the_ranker_scale(tmp_path, frame):
+    """The engine used to send a 0-1 value into a norm of 1.0-3.0, so sharpness never counted."""
+    from automation.ranker import metrics_image
+    d = render.render_cover("glow", frame, "Sach Bol Diya", out_png=tmp_path / "s.png")
+    sharp = metrics_image.face_sharpness(tmp_path / "s.png", d["face_box"])
+    full = metrics_image.image_metrics(tmp_path / "s.png", face_box=d["face_box"], title="Sach Bol Diya",
+                                       safe_area=(0, 0, 1080, 1580), title_box=d["title_box"], upscale=1.0,
+                                       ocr_fn=lambda rgb: "SACH BOL DIYA")
+    assert sharp == full["face_sharpness"]
+    Image.open(tmp_path / "s.png").resize((108, 192)).resize((1080, 1920)).save(tmp_path / "soft.png")
+    assert metrics_image.face_sharpness(tmp_path / "soft.png", d["face_box"]) < sharp
+
+
+@pytest.mark.parametrize("name", ["glow", "burst", "neon", "newspaper"])     # poster: line 1 runs behind the head by design
+def test_title_legible_at_feed_size(tmp_path, frame, name):
+    d = render.render_cover(name, frame, "Sach Bol Diya", out_png=tmp_path / "t.png")
+    assert engine._ocr_similarity(tmp_path / "t.png", "Sach Bol Diya", (270, 480), d["title_boxes"]) >= 0.8
+
+
+def test_text_overflow_raises_render_overflow(tmp_path, frame):
+    with pytest.raises(html_render.RenderOverflow):
+        render.render_cover("glow", frame, "Supercalifragilistic Extraordinarilyy Unbelievableness",
+                            out_png=tmp_path / "o.png")
+    mid = render.render_cover("glow", frame, "Chhakka Chhakka Chhakka", out_png=tmp_path / "m.png")
+    assert mid["title_box"][0] >= 0 and mid["title_box"][0] + mid["title_box"][2] <= 1080     # shrinks, never clips
+    for bad in ("", "one two three four", "x" * 30):
+        with pytest.raises(CoverTextInvalid):
+            render.cover_words(bad)
+
+
+def test_render_html_shares_the_caption_lock():
+    from automation import caption_engine
+    assert html_render._PLAYWRIGHT_LOCK is caption_engine._PLAYWRIGHT_LOCK
+
+
+def test_render_html_from_three_threads(tmp_path):
+    results, errors = [], []
+
+    def work(i):
+        try:
+            results.append(html_render.render_html("<body style='margin:0;background:#246'>x</body>", size=(64, 64),
+                                                   out_png=tmp_path / f"{i}.png", transparent=False,
+                                                   assets_dir=tmp_path / f"a{i}")["sha256"])
+        except Exception as exc:  # pragma: no cover
+            errors.append(repr(exc))
+
+    threads = [threading.Thread(target=work, args=(i,)) for i in range(3)]
+    [t.start() for t in threads]
+    [t.join(60) for t in threads]
+    assert not errors and len(set(results)) == 1 and len(results) == 3
+
+
+def seed_clip(directory: Path, stem: str, source: Path, *, text="Sach Bol Diya"):
+    clip = directory / f"{stem}.mp4"
+    clip.write_bytes(b"video")
+    clip.with_name(f"{stem}_edit.json").write_text(json.dumps(
+        {"source_path": str(source), "source_start": 0.0, "source_end": 20.0, "text": "what a six"}))
+    clip.with_name(f"{stem}_metadata.json").write_text(json.dumps(
+        {"title": "Six", "description": "d", "cover_text": text}))
+    return clip
+
+
+def stub_picker(path, host=None):
+    def pick(source, start, end, *, count, scratch, seed, settings, host_fn):
+        return [candidate(path, t=2.0, score=3.0, host=host), candidate(path, t=9.0, score=2.0),
+                candidate(path, t=15.0, score=1.0)]
+    return pick
+
+
+def test_build_covers_installs_rank_one_and_release_review_binds_it(tmp_path):
+    from automation import release_review
+    src = make_frame(tmp_path / "src.jpg")
+    clip = seed_clip(tmp_path, "clip1", src)
+    result = engine.build_covers(clip, picker=stub_picker(src), settings={"legibility_ocr": False})
+    rank = json.loads(clip.with_name("clip1_cover_rank.json").read_text("utf-8"))
+    assert rank["engine"] == "thumbs-v1" and rank["format"] == "9:16" and rank["review_status"] == "NOT CHECKED"
+    assert len(rank["variants"]) == 3 and rank["installed"] == rank["ranking"]["order"][0] == result.installed
+    # R15: the rank-1 variant is what was installed
+    winner = next(v for v in rank["variants"] if v["variant_id"] == rank["installed"])
+    installed = Image.open(clip.with_name("clip1_thumb.jpg"))
+    reference = Image.open(winner["png"]).convert("RGB")
+    assert installed.size == (1080, 1920)
+    assert np.abs(np.asarray(installed, float) - np.asarray(reference, float)).mean() < 3
+    assert clip.with_name("clip1_thumb.jpg").stat().st_size <= 2_000_000
+    assert [v["template"] for v in rank["variants"]] == ["burst", "glow", "poster"]     # "what a six" -> moment
+    paths = release_review._base_paths(clip, src)
+    hashes = release_review._hashes(paths)
+    assert {"cover", "cover_plan"} <= set(hashes)
+    assert json.loads(clip.with_name("clip1_cover.json").read_text("utf-8"))["design"]["design"].startswith("thumbs-v1/")
+    assert not list(tmp_path.glob(".clip1-*"))                    # scratch cleaned up
+
+
+def test_rank_fallback_records_reason_and_demotes_non_host(tmp_path):
+    src = make_frame(tmp_path / "src.jpg")
+    clip = seed_clip(tmp_path, "clip1", src)
+
+    def pick(source, start, end, *, count, scratch, seed, settings, host_fn):
+        # the best frame-score belongs to a face that does not match the host (R4)
+        return [candidate(src, t=2.0, score=9.0, host=.05), candidate(src, t=9.0, score=2.0, host=.9),
+                candidate(src, t=15.0, score=1.0, host=.9)]
+
+    def no_ranker(variants, kind):
+        raise ImportError("automation.ranker missing")
+
+    result = engine.build_covers(clip, picker=pick, rank_fn=no_ranker, settings={"legibility_ocr": False})
+    assert result.ranking["method"] == "frame-score-fallback: ImportError"
+    rank = json.loads(clip.with_name("clip1_cover_rank.json").read_text("utf-8"))
+    worst = next(v for v in rank["variants"] if v["hard"]["host_match"] is False)
+    assert rank["installed"] != worst["variant_id"] and rank["ranking"]["order"][-1] == worst["variant_id"]
+
+
+def test_near_tie_installs_the_better_face_but_a_clear_win_stands():
+    rows = [{"variant_id": v, "frame_t": 1.0, "hard": {}, "metrics": {"frame_score": f}}
+            for v, f in (("v01", 3.9), ("v02", 3.6), ("v03", 3.4))]
+    near = lambda variants, kind: {"order": ["v03", "v01", "v02"], "scores": {"v03": .913, "v01": .909, "v02": .80}}
+    clear = lambda variants, kind: {"order": ["v03", "v01", "v02"], "scores": {"v03": .95, "v01": .90, "v02": .80}}
+    got = engine._rank(rows, near, .02)
+    assert got["order"] == ["v01", "v03", "v02"] and got["method"].endswith("+frame-score-tiebreak")
+    assert engine._rank(rows, clear, .02)["order"][0] == "v03"
+
+
+def test_ranker_error_is_visible_not_silent(tmp_path):
+    src = make_frame(tmp_path / "src.jpg")
+    clip = seed_clip(tmp_path, "clip1", src)
+
+    def bad_ranker(variants, kind):
+        raise ValueError("missing metric: ocr_similarity")
+
+    result = engine.build_covers(clip, picker=stub_picker(src), rank_fn=bad_ranker, settings={"legibility_ocr": False})
+    assert result.ranking["method"] == "frame-score-fallback: ValueError: missing metric: ocr_similarity"
+
+
+def test_failure_isolated(tmp_path):
+    src = make_frame(tmp_path / "src.jpg")
+    bad, good = seed_clip(tmp_path, "bad", src), seed_clip(tmp_path, "good", src)
+    ok_pick = stub_picker(src)
+
+    def pick(source, start, end, **kw):
+        if "bad" in kw["scratch"].name:
+            raise NoUsableFrame("overlay everywhere")
+        return ok_pick(source, start, end, **kw)
+
+    ok, failed = engine.build_batch([bad, good], picker=pick, settings={"legibility_ocr": False})
+    assert list(ok) == ["good"] and failed == {"bad": "NoUsableFrame: overlay everywhere"}
+    assert good.with_name("good_thumb.jpg").is_file() and not bad.with_name("bad_thumb.jpg").exists()
+
+
+def test_failed_cutouts_move_to_the_next_frame_and_stay_visible(tmp_path):
+    src, cropped = make_frame(tmp_path / "src.jpg"), make_frame(tmp_path / "crop.jpg", hair_top=-60)
+    clip = seed_clip(tmp_path, "clip1", src)
+    pick = lambda *a, **k: [candidate(cropped, t=2.0, score=3.0), candidate(src, t=9.0, score=2.0)]
+    engine.build_covers(clip, picker=pick, settings={"legibility_ocr": False, "templates": ["poster", "neon"]})
+    rank = json.loads(clip.with_name("clip1_cover_rank.json").read_text("utf-8"))
+    assert [(v["template"], v["frame_t"]) for v in rank["variants"]] == [("poster", 9.0), ("neon", 9.0)]
+    assert rank["skipped"] and rank["skipped"][0].startswith("poster t=2.0: CutoutFailed")
+
+
+def test_no_cutout_at_all_is_a_named_failure(tmp_path, monkeypatch):
+    src = make_frame(tmp_path / "src.jpg")
+    clip = seed_clip(tmp_path, "clip1", src)
+    monkeypatch.setattr(cutout, "person_probability", lambda rgb: np.zeros(rgb.shape[:2], np.float32))
+    with pytest.raises(NoUsableFrame, match="CutoutFailed"):
+        engine.build_covers(clip, picker=stub_picker(src))
+    assert not clip.with_name("clip1_thumb.jpg").exists()
+    monkeypatch.undo()
+
+
+def test_no_usable_frame_when_nothing_is_feasible(tmp_path):
+    src = make_frame(tmp_path / "src.jpg")
+    clip = seed_clip(tmp_path, "clip1", src)
+    dead = lambda *a, **k: [FrameCandidate(t=1.0, path=str(src), face=None, upscale=0.0, sharpness=0, eyes_open=0,
+                                           gaze_down=0, yaw=0, energy=0, host_similarity=None,
+                                           overlay_mask_coverage=0.0)]
+    with pytest.raises(NoUsableFrame):
+        engine.build_covers(clip, picker=dead)
+    assert not clip.with_name("clip1_thumb.jpg").exists()
+
+
+def test_invalid_cover_text_fails_before_decode(tmp_path):
+    src = make_frame(tmp_path / "src.jpg")
+    clip = seed_clip(tmp_path, "clip1", src, text="one two three four")
+    boom = mock.Mock(side_effect=AssertionError("must not decode"))
+    with pytest.raises(CoverTextInvalid):
+        engine.build_covers(clip, picker=boom)
+    assert issubclass(CoverTextInvalid, CoverError)
+
+
+def test_thumbnail_py_delegates_when_flag_on(tmp_path, monkeypatch):
+    import thumbnail
+    src = make_frame(tmp_path / "src.jpg")
+    clip = seed_clip(tmp_path, "clip1", src)
+    calls = {}
+    monkeypatch.setattr("automation.thumbs.engine.build_covers",
+                        lambda c, **kw: calls.update(clip=c, **kw))
+    generator = thumbnail.ThumbnailGenerator()
+    generator.config = {"engine": "thumbs-v1", "variants": 3}
+    generator._cover_evidence_path = tmp_path / "ev.json"
+    assert generator._generate_source_cover(clip, {"cover_text": "x"}, tmp_path / "clip1_edit.json",
+                                            tmp_path / "out.jpg") is True
+    assert calls["clip"] == clip and calls["output_jpg"] == tmp_path / "out.jpg"

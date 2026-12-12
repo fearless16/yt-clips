@@ -48,16 +48,85 @@ def test_flash_actual_payload_and_word_mapping(monkeypatch, tmp_path):
 @pytest.mark.parametrize("bad", [
     [{"id": 0, "roman": "aaj", "uncertain": False, "reason": ""}],
     [{**r, "id": 0} for r in rows()],
-    [{**r, "roman": "<b>invented</b>"} for r in rows()],
-    [{**r, "roman": "आज"} for r in rows()],
-    [{**r, "uncertain": "false"} for r in rows()],
 ])
-def test_flash_invalid_output_fails_closed(monkeypatch, bad):
+def test_flash_structural_failure_retries_once_then_fails_closed(monkeypatch, bad):
     from automation.caption_hinglish import romanize_words_flash
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
-    monkeypatch.setattr("urllib.request.urlopen", Mock(return_value=fake_response(bad)))
+    call = Mock(return_value=fake_response(bad))
+    monkeypatch.setattr("urllib.request.urlopen", call)
     with pytest.raises(ValueError):
         romanize_words_flash(speech()[0]["words"])
+    assert call.call_count == 2
+    assert [json.loads(c.args[0].data)["temperature"] for c in call.call_args_list] == [0.1, 0.3]
+
+
+def test_flash_structural_failure_recovers_on_retry(monkeypatch):
+    from automation.caption_hinglish import romanize_words_flash
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    call = Mock(side_effect=[fake_response(rows()[:1]), fake_response(rows())])
+    monkeypatch.setattr("urllib.request.urlopen", call)
+    converted, evidence = romanize_words_flash(speech()[0]["words"])
+    assert call.call_count == 2 and evidence["attempts"] == 2
+    assert [w["roman"] for w in converted] == ["aaj", "nahi", "jeete"]
+
+
+@pytest.mark.parametrize("bad", [
+    [{**r, "roman": "<b>invented</b>"} for r in rows()],
+    [{**r, "roman": "\u0906\u091c"} for r in rows()],
+])
+def test_flash_invalid_words_are_repaired_not_fatal(monkeypatch, bad):
+    from automation.caption_hinglish import romanize_words_flash
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    call = Mock(return_value=fake_response(bad))
+    monkeypatch.setattr("urllib.request.urlopen", call)
+    words = speech()[0]["words"]
+    converted, evidence = romanize_words_flash(words)
+    assert call.call_count == 1 and evidence["attempts"] == 1
+    assert evidence["repaired_words"]
+    assert all(w["roman"].isascii() and w["roman"].strip() for w in converted)
+    assert [(w["start"], w["end"], w["roman_source_id"]) for w in converted] == [
+        (10, 10.5, 0), (10.5, 11, 1), (11, 12, 2)]
+    assert all(u["uncertain"] and "deterministic fallback" in u["reason"] for u in evidence["uncertainties"])
+    assert {r["id"] for r in evidence["repaired_words"]} <= {0, 1, 2}
+
+
+@pytest.mark.parametrize("flags", [
+    {"uncertain": "false"}, {"uncertain": None, "reason": None}, {"uncertain": True, "reason": " "},
+])
+def test_flash_missing_uncertainty_evidence_keeps_the_valid_text(monkeypatch, flags):
+    from automation.caption_hinglish import romanize_words_flash
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    entries = rows()
+    entries[0].update(flags)
+    monkeypatch.setattr("urllib.request.urlopen", Mock(return_value=fake_response(entries)))
+    converted, evidence = romanize_words_flash(speech()[0]["words"])
+    assert [w["roman"] for w in converted] == ["aaj", "nahi", "jeete"]      # not the fallback "aaja"
+    assert evidence["repaired_words"] == []
+    assert [u["id"] for u in evidence["uncertainties"]] == [0]
+    assert evidence["uncertainties"][0]["uncertain"] is True and evidence["uncertainties"][0]["reason"].strip()
+
+
+@pytest.mark.parametrize("source, shown", [
+    ("ट्रेड", "trade"), ("न्यूज़", "news"), ("पंत", "panta"), ("बल्लेबाज", "ballebaaz"), ("वनडे", "one day"),
+])
+def test_flash_fallback_is_readable_and_never_translates(source, shown):
+    from automation.caption_hinglish import _fallback_roman
+    assert _fallback_roman(source) == shown
+
+
+def test_flash_one_bad_word_leaves_the_others_untouched(monkeypatch):
+    from automation.caption_hinglish import romanize_words_flash
+    monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
+    model_romans = ["one", "two", "<b>bad</b>", "four", "five"]
+    entries = [{"id": i, "roman": t, "uncertain": False, "reason": ""} for i, t in enumerate(model_romans)]
+    words = [{"word": w, "start": i, "end": i + 1} for i, w in enumerate(["एक", "दो", "तीन", "चार", "पांच"])]
+    monkeypatch.setattr("urllib.request.urlopen", Mock(return_value=fake_response(entries)))
+    converted, evidence = romanize_words_flash(words)
+    assert [w["roman"] for i, w in enumerate(converted) if i != 2] == ["one", "two", "four", "five"]
+    assert converted[2]["roman"].isascii() and converted[2]["roman"] != "<b>bad</b>"
+    assert [r["id"] for r in evidence["repaired_words"]] == [2]
+    assert evidence["repaired_words"][0]["source"] == "तीन"
+    assert [u["id"] for u in evidence["uncertainties"]] == [2]
 
 
 def test_flash_no_model_fallback(monkeypatch):
@@ -80,13 +149,15 @@ def test_retired_model_successor_requires_explicit_option_and_disclosure(monkeyp
     assert "NOT original V4" in evidence["model_resolution_note"]
 
 
-def test_flash_cannot_change_number(monkeypatch):
+def test_flash_changed_number_is_repaired_keeping_source_digits(monkeypatch):
     from automation.caption_hinglish import romanize_words_flash
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
     monkeypatch.setattr("urllib.request.urlopen", Mock(return_value=fake_response([
         {"id": 0, "roman": "280", "uncertain": False, "reason": ""}])))
-    with pytest.raises(ValueError, match="number"):
-        romanize_words_flash([{"word": "260", "start": 0, "end": 1}])
+    converted, evidence = romanize_words_flash([{"word": "260", "start": 0, "end": 1}])
+    assert converted[0]["roman"] == "260"
+    assert evidence["repaired_words"][0]["why"] == "source number changed"
+    assert evidence["repaired_words"][0]["raw_roman"] == "'280'"
 
 
 def test_flash_missing_key_never_calls_local(monkeypatch):
@@ -109,14 +180,17 @@ def test_flash_network_failure_stays_explicit(monkeypatch):
     assert call.call_count == 1
 
 
-def test_flash_cannot_drop_negation(monkeypatch):
+def test_flash_dropped_negation_is_repaired_with_a_negation_word(monkeypatch):
+    import re
     from automation.caption_hinglish import romanize_words_flash
     monkeypatch.setenv("DEEPSEEK_API_KEY", "fixture")
     bad = rows()
     bad[1]["roman"] = "haan"
     monkeypatch.setattr("urllib.request.urlopen", Mock(return_value=fake_response(bad)))
-    with pytest.raises(ValueError, match="negation"):
-        romanize_words_flash(speech()[0]["words"])
+    converted, evidence = romanize_words_flash(speech()[0]["words"])
+    assert re.search(r"\b(nahi|nahin|naheen|na|no|not)\b", converted[1]["roman"], re.I)
+    assert [r["why"] for r in evidence["repaired_words"]] == ["source negation changed"]
+    assert [converted[0]["roman"], converted[2]["roman"]] == ["aaj", "jeete"]
 
 
 def test_active_timed_route_uses_flash_and_preserves_evidence(monkeypatch, tmp_path):

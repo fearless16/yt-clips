@@ -50,7 +50,7 @@ From `docs/research/architecture-map-2026-12.md`:
 4. **Sequence spec.** → **1920x1080, 30 fps** (source is 2560x1440 60 fps VP9; 1440p60 doubles mezzanine size).
 5. **Premiere finish.** `external` (hold until you export from Premiere) or `auto` (ffmpeg rough cut ships)? → **`external` for the first 4 videos, then decide.**
 6. **Rights policy.** Contiguous match-footage cap and IPL handling. → **≤6 s contiguous, broadcast audio ducked −18 dB; IPL long-form face-cam only.**
-7. **Non-cricket Shorts.** → **Off this channel.**
+7. **Non-cricket Shorts.** → DECIDED 2026-12-09 (owner): **banter and live moments from a cricket stream are allowed**, on the same payoff bar; cricket wins a tie. Non-cricket sources stay off.
 8. **Shorts cadence.** → **2–3 per day max, 1 per distinct moment.**
 
 ---
@@ -124,9 +124,9 @@ Decision: ffmpeg stays the Shorts engine (`automation/effects_layer.py`). Premie
 ## 4b. Shorts effects layer (prototype 2026-12-07)
 
 `automation/effects_layer.py` runs after the gated render and never moves a cut or a caption. Every effect needs a spoken cue in the clip's own words:
-- **Stock cutaways:** a slow zoom on a tagged photo in the gameplay panel, with a "REPRESENTATIVE IMAGE" tag, a white flash and a whoosh.
-- **Meme reactions:** an emoji + Impact word sticker, a punch-zoom with a decaying shake on the speaker panel, a boom and a pop.
-- **Progress bar:** above the legal footer.
+- **Stock cutaways:** a slow zoom on a tagged photo in the gameplay panel, with a "REPRESENTATIVE IMAGE" tag, a dissolve (the white flash was removed 2026-12-12) and a whoosh.
+- **Reactions:** one small whole emoji and a soft pop (2026-12-12; the Impact word, punch-zoom, shake and boom were removed on the owner's feedback).
+- **Progress bar:** above the legal footer, stadium layout only.
 
 Sound hits are synthesised (no licensed SFX). Stock comes from `assets/stock/cricket_stock_index.json` over `~/CricketStockImages`:
 - 149 Pexels images are tagged by eye and enabled.

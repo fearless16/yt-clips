@@ -16,6 +16,7 @@ import logging
 import time
 
 from automation import effects_layer as fx
+from automation.broll import newspaper
 
 log = logging.getLogger(__name__)
 
@@ -100,6 +101,9 @@ def _menu(stock):
     memes = "\n".join(f"- {name}: {emoji} {caption} - {when}"
                       for name, (emoji, caption, when) in MEME_STYLES.items())
     tags = "\n".join(f"- {tag}: {about}" for tag, about in STOCK_TAGS.items() if stock.get(tag))
+    news = "\n".join(f"- {tag}: {topic.about}" for tag, topic in newspaper.TOPICS.items() if stock.get(tag))
+    if news:  # only in a clip that speaks such news (newspaper.add_cards)
+        tags += f"\nNews headlines (kind stock; allowed on a named player's news, cite the news word):\n{news}"
     return f"Meme styles:\n{memes}\n\nStock tags (photos available):\n{tags or '- none'}"
 
 
@@ -137,12 +141,18 @@ def check_plan(plan, words, duration, stock, *, seed="", **limits):
         if index is None or not 0 <= index < len(words):
             rejected.append({"item": item, "reason": "word id not in the clip"})
             continue
+        # A list or object here cannot be looked up; one bad item must not cost the whole plan.
+        item = {**item, **{k: None for k in ("style", "tag") if not isinstance(item.get(k), str)}}
         if kind == "meme" and item.get("style") in MEME_STYLES:
             emoji, caption, _ = MEME_STYLES[item["style"]]
             option = ("meme", (emoji, caption))
-        elif kind == "stock" and item.get("tag") in STOCK_TAGS:
+        elif kind == "stock" and (item.get("tag") in STOCK_TAGS or item.get("tag") in newspaper.TOPICS):
             if not stock.get(item["tag"]):
                 rejected.append({"item": item, "reason": f"no enabled images tagged {item['tag']}"})
+                continue
+            unsaid = newspaper.spoken(item["tag"], words, index) if item["tag"] in newspaper.TOPICS else None
+            if unsaid:
+                rejected.append({"item": item, "reason": unsaid})
                 continue
             name = named_player_near(words, index) if item["tag"] in PERSON_TAGS else None
             if name:
@@ -169,8 +179,14 @@ def plan_with_llm(words, duration, stock, *, ai=None, seed="", thinking=True):
             from utils.ai_client import AIClient
             ai = AIClient()
         evidence["model"] = f"{getattr(ai, '_provider', '?')}/{getattr(ai, '_model', '?')}"
-        raw = ai.generate_json(build_prompt(words, duration, stock), system_instruction=SYSTEM,
-                               max_tokens=8192, timeout=300, thinking=thinking, temperature=0.3)
+        # SEO threads use the same single LLM slot; ungated, this call's timeout would count their queue time.
+        from utils import llm_gate
+        with llm_gate.stage_scope(getattr(ai, "_provider", ""), priority=llm_gate.PRIORITY_EDIT_PLAN,
+                                  label=f"edit_plan:{seed}", budget_s=300) as gate:
+            raw = ai.generate_json(build_prompt(words, duration, stock), system_instruction=SYSTEM,
+                                   max_tokens=8192, timeout=300, thinking=thinking, temperature=0.3)
+        if gate is not None:
+            evidence["llm_gate"] = gate.evidence()
         plan = json.loads(raw)
         events, evidence["rejected"] = check_plan(plan, words, duration, stock, seed=seed)
         evidence["proposed"] = len(plan.get("events", []))

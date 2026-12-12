@@ -60,18 +60,10 @@ def setup_argparse():
         help="Download only first N minutes of video",
     )
     parser.add_argument(
-        "--mode", type=str, default=None,
-        help="Enhancement mode: ref_grade or face_mapper",
-    )
-    parser.add_argument(
-        "--skip-enhancement", action="store_true", default=False,
-        help="Skip enhancement phase (stage 6b)",
-    )
-    parser.add_argument(
         "--version", action="store_true", default=False,
         help="Print version and exit",
     )
-    parser.add_argument("--composition", choices=("portrait-caption-v1", "cricket-gameplay-split-v1", "cricket-gameplay-stadium-v1"),
+    parser.add_argument("--composition", choices=("portrait-caption-v1", "cricket-gameplay-split-v1", "cricket-gameplay-stadium-v1", "cricket-centre-16x9-v1"),
                          default=None, help="Override configured layout; does not change config.yaml")
     parser.add_argument("--gameplay-manifest", default=None,
                          help="Local gameplay library JSON; local-review stock renders drafts only")
@@ -140,12 +132,10 @@ def main(args=None):
                 skip_highlight=parsed.skip_highlight,
                 skip_export=parsed.skip_export,
                 skip_seo=parsed.skip_seo,
-                skip_enhancement=parsed.skip_enhancement,
                 auto_sync=parsed.sync,
                 auto_upload=parsed.upload,
                 auto_schedule=parsed.schedule,
                 sample_minutes=parsed.sample_minutes,
-                mode=parsed.mode,
                 existing_exports_dir=parsed.export_dir,
                 composition=parsed.composition,
                 gameplay_manifest=parsed.gameplay_manifest,

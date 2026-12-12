@@ -98,3 +98,9 @@ def test_normalize_rolling_transcript_segments():
     assert normalized[1]["start"] == 56.8
     assert normalized[1]["end"] <= 58.4
     assert normalized[2]["start"] == 58.2
+
+
+def test_suite_never_points_the_hinglish_converter_at_the_live_server():
+    from automation.caption_engine import convert_hindi_to_hinglish_llm
+    api_url = convert_hindi_to_hinglish_llm.__defaults__[0]
+    assert ":8081" not in api_url  # tests/conftest.py guard is active

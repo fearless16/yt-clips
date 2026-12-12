@@ -8,7 +8,7 @@ description: How to choose and cut cricket Shorts in yt-clips so clips are watch
 Load `shorts-automation-guardrails` first. Known defects live in its `references/cancer-register.md` (C2, C3, C6 and C11 are about cutting).
 
 ## What a good cut is (viewer contract)
-1. **Second 0–2 carries the hook.** Open on the claim, the reaction or the action, never on a lead-in like "so guys…" or "haan toh…". Lead silence must be at most 0.3 s. Remove the gap; do not reject the clip for it.
+1. **Second 0–2 carries the hook.** Open on the claim, the reaction or the action, never on a lead-in like "so guys…" or "haan toh…". Lead silence must be at most 0.3 s (`clean_cuts.LEAD`). Remove the gap; do not reject the clip for it.
 2. **One complete thought.** It has the setup that is needed and a payoff that lands inside the clip. Never end mid-sentence or on a topic change.
 3. **The payoff is the last beat.** End within about 0.5 s after the payoff word or the reaction peak. Do not trail.
 4. **Duration follows the thought**, normally 10–38 s. A strong complete 40–60 s thought is valid, because Shorts allow up to 180 s. Anything over 60 s with a Content ID risk is blocked globally. Do not let proposal limits and alignment limits disagree (C11, fixed: one bound, `clip_selection.output_*_duration`).
@@ -23,17 +23,29 @@ Load `shorts-automation-guardrails` first. Known defects live in its `references
 
 ## Boundary rules (word level)
 - Cut on word edges taken from local word-timed ASR. Snap to the nearest word gap of at least 80 ms, and add about 0.1 s of pad at the head and 0.25 s at the tail.
+- whisper.cpp's own word times are spread over the window, not measured: on 16 real ranges 135 words "started" in silence.
+  `automation/word_timing.py` measures them (DTW + loudness): 5 left. Never cut on the raw times.
+  The last word is the trap: heard late, it was placed in the closing silence with zero length.
 - Wordless ASR segments (noise or music) inside the range are **not** an error unless they sit at the cut edge (C2).
 - Low ASR confidence is a **caption** problem (flag the words for review). It is not a **cut** problem.
 - Check boundaries once, at alignment. Export reuses that verdict. Do not re-run the same gate (A1).
 
+## Join rules (inside the clip, `automation/clean_cuts.py`)
+- Cut only in measured silence, on the two frames that look most alike: an invisible cut.
+- No alike frames → change the shot size (1.16x on the face) so it reads as a new shot. A plain jump cut is a defect.
+- Pieces joined by an invisible cut are one shot: **one face centre for all of them**, or the reframing itself jumps.
+  The centre is the median of 3 pictures; one picture can catch the speaker leaning away.
+- Two visible cuts stay at least 0.8 s apart, and a visible cut must save at least 0.5 s.
+- `check` measures all of this in the finished file. Never widen a limit to make it pass.
+
 ## Render rules
 - Output 1080×1920, 30 fps, H.264 plus AAC, and loudness normalised to about −14 LUFS integrated. Measure this; do not just raise gain.
-- Captions: 2–4 words per cue, word-timed. Keep them out of the bottom ~25% and the right ~12% (ANECDOTAL safe zones; check on a phone).
+- Captions: one line, up to 5 short words, word-timed (`marker_caption.py`). Keep them out of the bottom ~25% and the right ~12% (ANECDOTAL safe zones; check on a phone).
 - No fade-in. The first frame is content.
 - Composition: default to the creator's own stream or webcam in portrait. Stock-gameplay split-screen is an experiment arm, not the default (C6, reused/inauthentic policy risk).
 
 ## Before you claim a cut change works
 1. Run it on one or more **real** sources (not fixtures).
 2. Report candidates → proposals → aligned → selected → exported, plus the top hold reasons (guardrails §4).
-3. Watch at least the first 3 s and the last 3 s of every exported clip yourself (extract frames or the audio waveform). If you cannot, say so plainly.
+3. Run `tools/cut_report.py <folder>` and look at both frames of every join.
+4. Watch at least the first 3 s and the last 3 s of every exported clip yourself (extract frames or the audio waveform). If you cannot, say so plainly.

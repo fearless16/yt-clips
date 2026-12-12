@@ -6,6 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
+from automation.speech_alignment import HEAD_ROOM
 from shorts_intelligence.completeness import completeness_value
 
 
@@ -41,7 +42,7 @@ def config():
                               "max_calls": 6, "max_transcript_chars": 10000}}}
 
 
-def run(tmp_path, monkeypatch, responses, segments=None, candidates=None, context=None):
+def run(tmp_path, monkeypatch, responses, segments=None, candidates=None, context=None, cfg=None):
     from automation import editorial_planner as planner
     ai = Mock()
     ai.generate_json.side_effect = [json.dumps(response) for response in responses]
@@ -50,7 +51,7 @@ def run(tmp_path, monkeypatch, responses, segments=None, candidates=None, contex
     if not source.exists():
         source.write_bytes(b"stable source identity")
     context = {} if context is None else context
-    result = planner.curate_clips(segments or material(), candidates or [], str(source), config(),
+    result = planner.curate_clips(segments or material(), candidates or [], str(source), cfg or config(),
                                  context, tmp_path / "curation.json")
     return result, ai, context
 
@@ -64,9 +65,19 @@ def test_whole_transcript_can_rescue_quiet_candidates_before_heuristic_filter(tm
     assert all(completeness_value(item) is True for item in result+context["editorial_reserves"])
     for call in ai.generate_json.call_args_list:
         assert call.kwargs["reasoning_effort"] == "high"
+        assert call.kwargs["thinking_budget"] is None  # unset = unlimited, as before
     prompt = ai.generate_json.call_args_list[0].args[0]
     assert "idea3" in prompt  # source-wide coverage, not the old eight survivors
     assert context["selection_summary"]["selected"] == 3
+
+
+def test_configured_thinking_budget_reaches_every_editorial_call(tmp_path, monkeypatch):
+    cfg = config()
+    cfg["clip_selection"]["editorial"]["thinking_budget_tokens"] = 8192
+    _, ai, _ = run(tmp_path, monkeypatch,
+        [{"proposals": [proposal(i) for i in range(4)]}, final()], cfg=cfg)
+    assert ai.generate_json.call_count == 2
+    assert all(c.kwargs["thinking_budget"] == 8192 for c in ai.generate_json.call_args_list)
 
 
 def test_final_review_sees_actual_aligned_words_not_extra_cue_text(tmp_path, monkeypatch):
@@ -86,7 +97,7 @@ def test_failed_primary_alignment_uses_another_shortlisted_moment(tmp_path, monk
     result, _, context = run(tmp_path, monkeypatch,
         [{"proposals": [proposal(i) for i in range(4)]}, final((1, 2, 3), ())], segments)
     assert len(result) == 3
-    assert all(item["start"] >= 40 for item in result)
+    assert all(item["start"] >= 40 - HEAD_ROOM for item in result)   # a breath before the first word
     assert len(context["editorial_decision"]["alignment_holds"]) == 1
 
 
@@ -137,7 +148,7 @@ def test_confirmed_failed_ranges_and_previously_published_ranges_are_not_rescued
         [{"proposals": [proposal(i) for i in range(4)]}, final((1, 2), ())],
         candidates=[known_failure], context=context)
     assert len(result) == 2
-    assert all(item["start"] >= 70 for item in result)
+    assert all(item["start"] >= 70 - HEAD_ROOM for item in result)
 
 
 def test_sectioning_covers_every_cue_or_fails_explicitly_without_api_call(tmp_path, monkeypatch):
@@ -147,6 +158,56 @@ def test_sectioning_covers_every_cue_or_fails_explicitly_without_api_call(tmp_pa
     assert {cue["cue_id"] for section in sections for cue in section} == set(range(4))
     with pytest.raises(ValueError, match="No partial coverage"):
         planner._sections(segments, 300, 1)
+
+
+def test_long_stream_gets_a_discovery_call_per_section_beyond_the_base_budget(tmp_path, monkeypatch):
+    """A 4 h stream needs several sections; max_calls is the one-section budget,
+    so each extra section adds its discovery calls instead of exhausting it."""
+    from automation import editorial_planner as planner
+    segments = material()
+    sections = planner._sections(segments, 300, 10)
+    assert len(sections) >= 2
+    cfg = config()
+    cfg["clip_selection"]["editorial"].update(max_transcript_chars=300, max_calls=1, max_sections=10)
+    ai = Mock()
+    ai.generate_json.side_effect = (
+        [json.dumps({"proposals": [proposal(cue["cue_id"]) for cue in section]}) for section in sections]
+        + [json.dumps(final(ids=(1, 2), reserves=()))])
+    monkeypatch.setattr(planner, "_get_ai", lambda: ai)
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"stable source identity")
+    context = {}
+    result = planner.curate_clips(segments, [], str(source), cfg, context, tmp_path / "curation.json")
+    assert ai.generate_json.call_count == len(sections) + 1
+    assert "error" not in context["editorial_decision"]
+    assert context["editorial_decision"]["transcript_sections"] == len(sections)
+    assert len(result) == 2 and all(completeness_value(item) is True for item in result)
+
+
+def test_long_stream_budget_covers_a_retry_on_every_extra_section(tmp_path, monkeypatch):
+    """The local model can fail JSON validation once per section; that retry must
+    not use up the budget the final review needs."""
+    from automation import editorial_planner as planner
+    segments = material()
+    sections = planner._sections(segments, 300, 10)
+    cfg = config()
+    # One-section budget: two discovery rounds, each with a retry, + one final review.
+    cfg["clip_selection"]["editorial"].update(max_transcript_chars=300, max_calls=5, max_sections=10)
+    ai = Mock()
+    replies = []
+    for section in sections:     # round 1 finds nothing, so round 2 runs
+        replies += ["not json", json.dumps({"proposals": []})]
+    for section in sections:
+        replies += ["not json", json.dumps({"proposals": [proposal(cue["cue_id"]) for cue in section]})]
+    ai.generate_json.side_effect = replies + [json.dumps(final(ids=(1, 2), reserves=()))]
+    monkeypatch.setattr(planner, "_get_ai", lambda: ai)
+    source = tmp_path / "source.mp4"
+    source.write_bytes(b"stable source identity")
+    context = {}
+    result = planner.curate_clips(segments, [], str(source), cfg, context, tmp_path / "curation.json")
+    assert ai.generate_json.call_count == 4 * len(sections) + 1
+    assert "error" not in context["editorial_decision"]
+    assert len(result) == 2
 
 
 def test_provider_exception_is_retried_with_feedback_not_unbounded_or_downgraded(tmp_path, monkeypatch):

@@ -12,6 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from automation import effects_layer as fx  # noqa: E402
+from automation.broll.newspaper import add_cards  # noqa: E402
 
 
 def main():
@@ -26,7 +27,7 @@ def main():
     clip = Path(args.clip)
     words = fx.words_from_captions(clip.with_name(clip.stem + "_captions.json"))
     duration = words[-1]["end"] if words else args.seconds
-    stock = fx.load_stock_index()
+    stock, _ = add_cards(fx.load_stock_index(), words)
     if args.planner == "llm":
         from automation.edit_plan import plan_with_llm
         planned, evidence = plan_with_llm(words, duration, stock, seed=clip.stem)

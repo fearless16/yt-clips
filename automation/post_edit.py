@@ -20,11 +20,16 @@ import tempfile
 import time
 from pathlib import Path
 
+import numpy as np
+
+from automation import clean_cuts
+from automation.clean_cuts import punch_filter
+
 log = logging.getLogger(__name__)
 
 DEFAULTS = {"enabled": True, "trim_pauses": True, "max_pause": 0.45, "pad": 0.12,
             "min_cut": 0.3, "tail_keep": 0.5, "silence_db": "auto", "effects": True,
-            "planner": "llm", "crf": 18, "preset": "medium"}
+            "hide_jumps": True, "planner": "llm", "crf": 18, "preset": "medium"}
 
 
 def detect_silences(path, noise_db=-35, min_seconds=0.25):
@@ -49,36 +54,6 @@ def silence_threshold(path, *, below_speech=18, lowest=-45, highest=-28):
         return -35.0
     speech = levels[int(0.7 * (len(levels) - 1))]
     return round(min(highest, max(lowest, speech - below_speech)), 1)
-
-
-def plan_keeps(words, silences, duration, *, max_pause=0.45, pad=0.12, min_cut=0.3, tail_keep=0.5,
-               fps=30):
-    """Output ranges to keep. The audio decides: every silence longer than
-    max_pause shrinks to a breath of 2*pad. ASR word times are not trusted for
-    this (they often stretch over a pause, or sit inside measured silence); the
-    threshold is already 18 dB under this clip's speech. `words` is kept for
-    callers and future use; long videos without word timing pass None."""
-    cuts = []
-    for s0, s1 in silences:
-        s1 = min(s1, duration)
-        if s1 - s0 <= max_pause:
-            continue
-        a = 0.0 if s0 <= 0.05 else s0 + pad
-        b = duration if s1 >= duration - 0.05 else s1 - pad
-        if b >= duration:
-            a = max(a, s0 + tail_keep)
-        # Whole frames, so every joined piece has equal audio and video length.
-        a, b = round(a * fps) / fps, min(round(b * fps) / fps, duration)
-        if b - a >= min_cut:
-            cuts.append((round(a, 4), round(b, 4)))
-    keeps, cursor = [], 0.0
-    for a, b in sorted(cuts):
-        if a > cursor:
-            keeps.append((cursor, a))
-        cursor = max(cursor, b)
-    if cursor < duration:
-        keeps.append((cursor, round(duration, 3)))
-    return [(a, b) for a, b in keeps if b - a >= 0.04]
 
 
 def remap(t, keeps):
@@ -110,13 +85,21 @@ def compose_timeline(timeline, keeps):
     return parts
 
 
-def cut_command(source, output, keeps, *, crf=18, preset="medium"):
-    """One encode that keeps only `keeps`; 10 ms audio fades hide every join."""
+def cut_command(source, output, keeps, *, crf=18, preset="medium", sizes=None, rect=None, centres=None):
+    """One encode that keeps only `keeps`; 10 ms audio fades hide every join.
+
+    `sizes` (one per kept piece, see clean_cuts.punches) enlarges the speaker panel
+    `rect` around its `centres` entry in that piece, so a cut that would jump reads as a new shot.
+    """
     graph, pads = [], []
+    half = 0.5 / clean_cuts.FPS  # a picture time sits on the cut itself; half a frame early is never ambiguous
     for i, (a, b) in enumerate(keeps):
         fade = min(0.01, (b - a) / 4)
-        graph.append(f"[0:v]trim=start={a:.3f}:end={b:.3f},setpts=PTS-STARTPTS[v{i}]")
-        graph.append(f"[0:a]atrim=start={a:.3f}:end={b:.3f},asetpts=PTS-STARTPTS,"
+        size = sizes[i] if sizes and rect else 1.0
+        graph.append(f"[0:v]trim=start={max(0.0, a - half):.5f}:end={b - half:.5f},setpts=PTS-STARTPTS[{'w' if size > 1 else 'v'}{i}]")
+        if size > 1:
+            graph.append(punch_filter(rect, size, centres[i], f"w{i}") + f";[w{i}_z]setsar=1[v{i}]")
+        graph.append(f"[0:a]atrim=start={a:.5f}:end={b:.5f},asetpts=PTS-STARTPTS,"
                      f"afade=t=in:d={fade:.3f},afade=t=out:st={b - a - fade:.3f}:d={fade:.3f}[a{i}]")
         pads.append(f"[v{i}][a{i}]")
     graph.append(f"{''.join(pads)}concat=n={len(keeps)}:v=1:a=1[v][a]")
@@ -152,7 +135,7 @@ def output_words(captions_path, timeline):
     return words
 
 
-def finish_clip(clip, timeline, config, *, ai=None):
+def finish_clip(clip, timeline, config, *, ai=None, panels=None):
     """Trim pauses and add the edit in place. Returns (timeline, evidence); on any
     failure the original file stays and evidence['error'] says why."""
     opts = {**DEFAULTS, **(config.get("export", {}).get("finish") or {})}
@@ -161,17 +144,25 @@ def finish_clip(clip, timeline, config, *, ai=None):
     if not opts["enabled"]:
         return timeline, {**evidence, "status": "disabled"}
     replaced = False
+    from automation.effects_layer import STADIUM_PANELS
+    rect = tuple((panels or STADIUM_PANELS)["host"])
     try:
         words = output_words(clip.with_name(clip.stem + "_captions.json"), timeline)
         duration = _duration(clip)
-        keeps = [(0.0, duration)]
+        keeps, joins, look, stream_cuts = [(0.0, duration)], [], {}, []
         if opts["trim_pauses"]:
             threshold = opts["silence_db"] if opts["silence_db"] != "auto" else silence_threshold(clip)
             silences = detect_silences(clip, threshold)
             evidence["silence_db"] = threshold
-            keeps = plan_keeps(words, silences, duration, max_pause=opts["max_pause"], pad=opts["pad"],
-                               min_cut=opts["min_cut"], tail_keep=opts["tail_keep"])
+            frames = clean_cuts.panel_frames(clip, rect)
+            stream_cuts = [i / clean_cuts.FPS for i in np.flatnonzero(clean_cuts.motion(frames) > clean_cuts.SPIKE)]
+            keeps, joins, evidence["cut_plan"] = clean_cuts.plan(
+                silences, duration, frames, max_pause=opts["max_pause"], pad=opts["pad"],
+                min_cut=opts["min_cut"], tail_keep=opts["tail_keep"])
+            if opts["hide_jumps"] and not all(j["clean"] for j in joins):
+                look = clean_cuts.shots(clip, rect, keeps, joins)
             evidence["silences"] = len(silences)
+            stream_cuts = [remap(t, keeps) for t in stream_cuts if any(a <= t <= b for a, b in keeps)]
         removed = round(duration - sum(b - a for a, b in keeps), 3)
         evidence.update(keeps=keeps, removed_seconds=removed, duration_before=round(duration, 3))
         events = []
@@ -188,14 +179,15 @@ def finish_clip(clip, timeline, config, *, ai=None):
             if removed > 0:
                 work = Path(scratch) / "trimmed.mp4"
                 subprocess.run(cut_command(clip, work, keeps, crf=10 if effects else opts["crf"],
-                                           preset="veryfast" if effects else opts["preset"]),
+                                           preset="veryfast" if effects else opts["preset"], **look),
                                check=True, capture_output=True, timeout=1800)
                 words = [{**w, "start": remap(w["start"], keeps), "end": remap(w["end"], keeps)} for w in words]
                 duration = _duration(work)
             if effects:
                 try:
                     events, final = _render_effects(clip, work, Path(scratch), words, duration,
-                                                    opts, evidence, target, ai=ai)
+                                                    opts, evidence, target, ai=ai, panels=panels,
+                                                    cuts=[*stream_cuts, *(j["at"] for j in joins if not j["clean"])])
                 except Exception as exc:  # the pause trim alone is still worth shipping
                     events = []
                     evidence["effects_error"] = f"{type(exc).__name__}: {exc}"[:400]
@@ -204,11 +196,13 @@ def finish_clip(clip, timeline, config, *, ai=None):
                 final = work
                 if effects:  # `work` is the near-lossless intermediate: encode it for delivery
                     final = Path(scratch) / "trimmed_final.mp4"
-                    subprocess.run(cut_command(clip, final, keeps, crf=opts["crf"], preset=opts["preset"]),
+                    subprocess.run(cut_command(clip, final, keeps, crf=opts["crf"], preset=opts["preset"],
+                                               **look),
                                    check=True, capture_output=True, timeout=1800)
                 qc = check_delivery(final, target)
                 if qc.get("status") != "PASS":
                     raise ValueError("finished file failed delivery QC: " + "; ".join(qc.get("errors", [])))
+            evidence["cut_check"] = _cut_check(final or clip, joins, events, stream_cuts, rect, evidence)
             if final is None:
                 return timeline, {**evidence, "status": "unchanged"}
             duration_after = round(_duration(final), 3)
@@ -227,19 +221,64 @@ def finish_clip(clip, timeline, config, *, ai=None):
         return timeline, {**evidence, "status": "failed", "error": error}
 
 
-def _render_effects(clip, work, scratch, words, duration, opts, evidence, target, *, ai=None):
+def _cut_check(path, joins, events, stream_cuts, rect, evidence):
+    """clean_cuts.check on the finished file; a check that cannot run asks for the owner's eyes."""
+    from automation.effects_layer import DISSOLVE
+    try:
+        return clean_cuts.check(path, joins, rect=rect, source_cuts=stream_cuts,
+                                effects=[(e.start, e.start + e.duration) for e in events if e.kind != "card"],
+                                # only a photo that is fully in hides the picture behind it
+                                covers=[(e.start + DISSOLVE, e.start + e.duration - DISSOLVE)
+                                        for e in events if e.kind == "stock"],
+                                limit=evidence.get("cut_plan", {}).get("clean_limit", clean_cuts.CLEAN_JUMP[1]))
+    except Exception as exc:
+        log.warning("cut check could not run on %s: %s", path, exc)
+        return {"status": "REVIEW", "problems": [f"cut check could not run: {type(exc).__name__}: {exc}"[:300]],
+                "joins": []}
+
+
+def _render_effects(clip, work, scratch, words, duration, opts, evidence, target, *, ai=None, panels=None,
+                    cuts=()):
     """Plan and render the effects pass. Returns (events, file) or raises with the reason."""
     from automation import effects_layer as fx
+    from automation.broll.newspaper import add_cards
     from automation.delivery_qc import check_delivery
-    stock = fx.load_stock_index()
+    stock, missing = add_cards(fx.load_stock_index(), words)
+    if missing:
+        evidence["news_cards_missing"] = missing
     if opts["planner"] == "llm":
         from automation.edit_plan import plan_with_llm
         events, evidence["edit_plan"] = plan_with_llm(words, duration, stock, ai=ai, seed=clip.stem)
     else:
         events = fx.plan_events(words, duration, stock, seed=clip.stem)
+    events, moved = fx.clear_of_cuts(events, sorted(cuts), duration)
+    if moved:
+        evidence["moved_for_cuts"] = moved
+    card = None
+    if (opts.get("broll") or {}).get("enabled"):  # decoration: a failed card never costs the clip
+        try:
+            from automation.broll.cards import attach_card
+            card, evidence["broll"] = attach_card(words, duration, opts["broll"], panels, scratch / "broll",
+                                                  seed=clip.stem)
+        except Exception as exc:
+            evidence["broll"] = {"status": "dropped", "reason": f"{type(exc).__name__}: {exc}"[:400]}
     final = scratch / "final.mp4"
-    fx.render(work, final, events, duration, scratch / "fx", crf=opts["crf"], preset=opts["preset"])
-    qc = check_delivery(final, target)
-    if qc.get("status") != "PASS":
-        raise ValueError("effects render failed delivery QC: " + "; ".join(qc.get("errors", [])))
+
+    def attempt(cards):
+        """One render that also passes delivery QC, or raises with the reason."""
+        fx.render(work, final, [*events, *cards], duration, scratch / "fx", crf=opts["crf"],
+                  preset=opts["preset"], panels=panels)
+        qc = check_delivery(final, target)
+        if qc.get("status") != "PASS":
+            raise ValueError("effects render failed delivery QC: " + "; ".join(qc.get("errors", [])))
+
+    if card is not None:
+        try:
+            attempt([card])
+            return events, final
+        except Exception as exc:  # a render OR QC failure of the card version drops only the card
+            evidence["broll"] = {**evidence["broll"], "status": "dropped",
+                                 "reason": f"{type(exc).__name__}: {exc}"[:400]}
+            log.warning("[%s] B-roll card dropped, rendering the effects without it: %s", clip.stem, exc)
+    attempt([])
     return events, final

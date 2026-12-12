@@ -1,0 +1,5 @@
+/* shared by every cover template: four stacked layers (back, sticker outline, host, front) */
+@font-face{font-family:Anton;src:url('{{FONT_URI}}')}
+*{margin:0;padding:0}
+html,body{width:1080px;height:1920px;overflow:hidden;background:#000}
+body>svg,body>img{position:absolute;left:0;top:0;width:1080px;height:1920px;display:block}

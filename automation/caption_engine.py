@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from automation.marker_caption import STYLES as MARKER_STYLES
+
 log = logging.getLogger("caption_engine")
 
 # Concurrency lock for Playwright browser instance across worker threads
@@ -47,6 +49,8 @@ class CaptionCue:
     text: str
     html: str
     words: List[str]
+    # (start, end, display text) per source word, clip-relative; set by word_timed_cues.
+    word_times: Optional[List[tuple]] = None
 
 
 @dataclass
@@ -315,8 +319,22 @@ def render_transparent_cards_batch(cues: List[CaptionCue], output_dir: Path, *,
         from automation.gameplay_caption import caption_document, DESIGN_VERSION, MEASURE_CAPTION_JS
     elif style == "stadium-reference-v1":
         from automation.stadium_caption import caption_document, DESIGN_VERSION, MEASURE_CAPTION_JS
+    elif style == "centre-pop-v1":
+        from automation.pop_caption import caption_document, DESIGN_VERSION, MEASURE_CAPTION_JS
+        from automation.pop_caption import card_states
+    elif style in MARKER_STYLES:
+        from automation import marker_caption
+        DESIGN_VERSION, MEASURE_CAPTION_JS = style, marker_caption.MEASURE_CAPTION_JS
+
+        def card_states(cue):
+            return marker_caption.card_states(cue, style)
     elif style != "neon-reference-v2":
         raise ValueError("Unknown caption style: " + style)
+
+    if style != "centre-pop-v1" and style not in MARKER_STYLES:
+        def card_states(cue):
+            # One still card per phrase; animated styles return one card per visual state.
+            return [(cue.start, cue.end, caption_document(cue.text), "phrase")]
 
     output_dir.mkdir(parents=True, exist_ok=True)
     cards = []
@@ -326,8 +344,8 @@ def render_transparent_cards_batch(cues: List[CaptionCue], output_dir: Path, *,
         with sync_playwright() as p:
             browser = p.chromium.launch(headless=True)
             page = browser.new_page(viewport={"width": 1080, "height": 320})
-            for i, cue in enumerate(cues):
-                html_body = caption_document(cue.text)
+            states = [(cue, *state) for cue in cues for state in card_states(cue)]
+            for i, (cue, start, end, html_body, label) in enumerate(states):
                 html_path = output_dir / f"card_{i}.html"
                 html_path.write_text(html_body, encoding="utf-8")
 
@@ -338,12 +356,13 @@ def render_transparent_cards_batch(cues: List[CaptionCue], output_dir: Path, *,
                 measurement = page.evaluate(MEASURE_CAPTION_JS)
                 if not measurement:
                     raise ValueError("Caption needs a shorter aligned phrase; exceeds readable card bounds")
-                bounds.append({"index": i, "text": cue.text, "start": cue.start, "end": cue.end, **measurement})
+                bounds.append({"index": i, "text": cue.text, "start": start, "end": end,
+                               "state": label, **measurement})
                 page.screenshot(path=str(png_path), omit_background=True)
                 cards.append(CaptionCard(
                     path=str(png_path),
-                    start=cue.start,
-                    end=cue.end,
+                    start=start,
+                    end=end,
                     text=cue.text
                 ))
             browser.close()
@@ -387,11 +406,17 @@ def prepare_clip_captions(
             (output_dir / "caption_processing.json").write_text(
                 json.dumps(evidence, ensure_ascii=False, indent=2), encoding="utf-8")
             transcript_segments = [{"start": clip_start, "end": clip_end, "words": converted}]
-        phrase_fits = None
+        phrase_fits = grouping = None
         if caption_style == "stadium-reference-v1":
             from automation.stadium_caption import phrase_fits
+        elif caption_style == "centre-pop-v1":
+            from automation.pop_caption import phrase_fits
+        elif caption_style in MARKER_STYLES:
+            from automation.marker_caption import group_words as grouping, hold, phrase_fits
         cues = word_timed_cues(transcript_segments, clip_start, clip_end, max_words_per_cue,
-                               phrase_fits=phrase_fits)
+                               phrase_fits=phrase_fits, grouping=grouping)
+        if caption_style in MARKER_STYLES:
+            cues = hold(cues, clip_end - clip_start)
         if not cues:
             raise ValueError("Word-timed captions required; cue-level estimates are not accepted")
         if caption_style != "neon-reference-v2":
@@ -455,11 +480,12 @@ def prepare_clip_captions(
 
 
 def word_timed_cues(segments: List[Dict], clip_start: float, clip_end: float,
-                    max_words: int = 4, *, phrase_fits=None) -> List[CaptionCue]:
+                    max_words: int = 4, *, phrase_fits=None, grouping=None) -> List[CaptionCue]:
     """Use actual ASR/alignment word intervals; never slice text by character share.
 
     Timings remain ASR estimates and require listening review. Boundary-straddling
     words are rejected rather than dropping half a syllable into the delivery.
+    `grouping(words)` lets a style choose its own phrases from (start, end, text) words.
     """
     from automation.hinglish_converter import rule_based_transliterate
     from automation.speech_alignment import words_in_range
@@ -490,9 +516,11 @@ def word_timed_cues(segments: List[Dict], clip_start: float, clip_end: float,
         group.append(word)
     if group:
         groups.append(group)
+    if grouping is not None:
+        groups = grouping(words)
     # Rebalance an orphan final auxiliary using its real preceding word. Do not
     # extend display into silence or synthesize a new word boundary to hide it.
-    if (len(groups) >= 2 and len(groups[-1]) == 1 and len(groups[-2]) >= 3
+    if (grouping is None and len(groups) >= 2 and len(groups[-1]) == 1 and len(groups[-2]) >= 3
             and groups[-1][0][2].lower().strip(".,!?") in {"hai", "hain", "tha", "the", "hoon"}
             and groups[-1][0][0] - groups[-2][-1][1] <= .45
             and len(groups[-2][-1][2].split()) + len(groups[-1][0][2].split()) <= max_words
@@ -502,7 +530,8 @@ def word_timed_cues(segments: List[Dict], clip_start: float, clip_end: float,
     for group in groups:
         text = " ".join(item[2] for item in group)
         cues.append(CaptionCue(group[0][0] - clip_start, group[-1][1] - clip_start,
-                               text, highlight_keywords_html(text), [item[2] for item in group]))
+                               text, highlight_keywords_html(text), [item[2] for item in group],
+                               [(s - clip_start, e - clip_start, t) for s, e, t in group]))
     # Clamp tiny timestamp rounding overlaps, never extend a phrase duration.
     for previous, current in zip(cues, cues[1:]):
         previous.end = min(previous.end, current.start)

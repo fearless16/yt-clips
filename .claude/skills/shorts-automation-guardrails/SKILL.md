@@ -6,9 +6,9 @@ description: Mandatory operating rules and anti-pattern defence for ANY agent re
 # Shorts automation guardrails
 
 ## 0. Scope fence
-- **Never edit `face_os/` or its tests.** It is a separate system. If a change seems to need it, stop and ask.
+- **Never edit or run `face_os/` or its tests.** It is a separate system, on the skip list in the root `conftest.py`. If a change seems to need it, stop and ask.
 - This skill covers ingest → selection → cut → render → SEO → review → schedule → upload.
-- Companion skills: `shorts-cut-quality` (how to cut), `shorts-publish-path` (how to ship).
+- Companion skills: `shorts-cut-quality` (how to cut), `shorts-auto-edit` (captions, effects), `thumbnail-design` (covers), `shorts-publish-path` (how to ship).
 - Known defects with file:line evidence: `references/cancer-register.md`. Read it before you propose work, and update it when you fix or find something.
 
 ## 1. North star (what "working" means)
@@ -71,3 +71,14 @@ If something looks like a rabbit hole (log archaeology, a 2000-line file read en
 - Map before you read: `grep -n "^def \|raise "` first, then read only the function involved.
 - Do not read tests unless a test is the thing being changed.
 - Send web research to a cheap subagent with a strict budget and evidence labels (OFFICIAL / SECONDARY / ANECDOTAL / UNVERIFIED).
+
+## 7. How to work with the owner (each rule comes from a mistake made on 2026-12-12)
+| Mistake | Rule |
+|---|---|
+| Three looks (covers, emoji, captions) were built fully and then rejected: cheap, pink, too big, cut off. | Anything a viewer sees starts as **3-5 still options at phone size**. The owner picks, then you build. Look at your own picture before you show it. |
+| A look passed every test and was still ugly (A12). | Tests prove it works, not that it looks good. Say which clips you viewed yourself and which nobody viewed. |
+| The owner asked for a rating several times and got none. | End each session with a rating out of 10 per area, its evidence, and the one thing that would raise it. No rating goes up without a new real clip. |
+| Full suites ran again and again, or were stopped because code changed under them. | While editing, run only the touched test files. One full suite + dry run at the end; no edits while it runs. |
+| Commands hung for minutes: ffmpeg or python waiting for input, forgotten test renders. | Every ffmpeg gets `-nostdin`, every script `</dev/null` and a `timeout`. Before you say "nothing is running", list the processes. Stop only what you started. |
+| Expensive models ran tests and searches. | Cheap model for tests, searches and lookups; the main model for design and code. Full pipeline runs only after the owner says yes. |
+| A check passed because it never measured the thing (shot changes, sharpness, OCR). | Test every new check with a **bad** example on a real clip and see it fail. |

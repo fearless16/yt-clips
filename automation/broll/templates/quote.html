@@ -1,0 +1,17 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><style>
+/*BASE_CSS*/
+.mark{position:absolute;left:44px;top:96px;width:96px;height:80px}
+.text{position:absolute;left:160px;top:84px;width:700px;height:230px;font:800 italic 66px/1.12 Oxanium,sans-serif;
+  white-space:normal;color:#fff;display:flex;flex-direction:column;justify-content:center;text-shadow:0 3px 0 rgba(0,0,0,.5)}
+.text div{white-space:nowrap}
+.text div:last-child{color:var(--acc)}
+.rule{position:absolute;left:46px;bottom:34px;width:300px;height:5px;background:linear-gradient(90deg,var(--acc),transparent)}
+</style></head><body data-v="{{VARIANT}}"><div class="wrap"><div class="frame"></div><div class="inner">
+<div class="stripe"></div><div class="chip"><span>QUOTE</span></div><div class="tick"></div>
+<svg class="mark" viewBox="0 0 96 80" aria-hidden="true"><defs>
+<linearGradient id="q" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--acc)"/><stop offset="1" stop-color="var(--acc2)"/></linearGradient></defs>
+<path d="M4 76V40Q4 8 34 4V20Q20 24 20 38H36V76Z" fill="url(#q)"/>
+<path d="M54 76V40Q54 8 84 4V20Q70 24 70 38H86V76Z" fill="url(#q)"/></svg>
+<div class="text" data-fit data-min="34">{{LINES_HTML}}</div>
+<div class="rule"></div>
+</div></div></body></html>

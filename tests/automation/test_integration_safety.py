@@ -275,16 +275,24 @@ def test_cli_passes_explicit_resume_directory(monkeypatch):
 
 
 
-def test_missing_cover_copy_is_held_before_extracting_source(tmp_path):
+@pytest.mark.parametrize("engine", ["legacy", "thumbs-v1"])
+def test_missing_cover_copy_is_held_before_extracting_source(tmp_path, monkeypatch, engine):
+    import thumbnail
     from thumbnail import ThumbnailGenerator
+
+    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {**thumbnail.cfg["thumbnail"], "engine": engine})
+    extract = Mock(side_effect=AssertionError("source was read before the cover text was checked"))
+    monkeypatch.setattr("subprocess.run", extract)
+    (tmp_path / "clip_metadata.json").write_text("{}")
 
     clip = tmp_path / "clip.mp4"
     source = tmp_path / "source.mp4"
     source.write_bytes(b"source")
     edit = tmp_path / "clip_edit.json"
     edit.write_text(json.dumps({"source_path": str(source), "source_start": 0, "source_end": 10}))
-    with pytest.raises(ValueError, match="Cover text"):
+    with pytest.raises(ValueError, match="(?i)cover.?text"):
         ThumbnailGenerator()._generate_source_cover(clip, {}, edit, tmp_path / "cover.jpg")
+    extract.assert_not_called()
 
 
 def test_delivery_failure_stops_remote_side_effects(runtime, tmp_path, monkeypatch):

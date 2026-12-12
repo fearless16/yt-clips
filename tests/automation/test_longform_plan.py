@@ -1,5 +1,6 @@
 import json
 
+import numpy as np
 import pytest
 
 from automation.longform import plan as lp
@@ -68,3 +69,25 @@ def test_youtube_chapters_start_at_zero_and_fold_short_ones():
     chapters = [{"title": "A", "start": 0, "end": 9}, {"title": "B", "start": 9, "end": 60},
                 {"title": "C", "start": 60, "end": 65}, {"title": "D", "start": 65, "end": 120}]
     assert youtube_chapters(chapters) == ["0:00 B", "1:05 D"]
+
+
+def test_segment_evidence_keeps_the_verified_loudness(tmp_path, monkeypatch):
+    """render.json kept only the input measurement, so nobody could see what loudness was delivered."""
+    from automation.longform import render
+    audio = {"measurement": {"input_i": -31.0}, "verified_lufs": -16.1, "verified_true_peak_dbtp": -1.6}
+    monkeypatch.setattr(render, "source_audio_filter", lambda *a: ("anull", audio))
+    monkeypatch.setattr(render.subprocess, "run", lambda *a, **k: None)
+    monkeypatch.setattr(render.pe, "_duration", lambda p: 10.0)
+    monkeypatch.setattr(render.pe, "silence_threshold", lambda p: -35)
+    monkeypatch.setattr(render.pe, "detect_silences", lambda *a: [])
+    monkeypatch.setattr(render.clean_cuts, "panel_frames", lambda *a: np.zeros((300, 180, 320), np.uint8))
+    info = render.render_segment("s.mp4", {"start": 0.0, "end": 10.0}, tmp_path / "p.mp4", tmp_path)
+    assert info["audio"]["verified_lufs"] == -16.1 and info["audio"]["measurement"]["input_i"] == -31.0
+
+
+def test_cues_keep_the_words_as_transcribed(tmp_path):
+    """A phonetic Roman copy made the model write "Poltier" for पॉल वाल्टर (plan of 2026-12-11)."""
+    path = tmp_path / "video.json"
+    path.write_text(json.dumps({"segments": [{"start": 0, "end": 2, "text": " पॉल वाल्टर का छक्का "},
+                                             {"start": 2, "end": 3, "text": " "}]}), encoding="utf-8")
+    assert lp.load_cues(path) == [{"id": 0, "start": 0.0, "end": 2.0, "text": "पॉल वाल्टर का छक्का"}]

@@ -22,14 +22,16 @@ sys.path.insert(0, str(ROOT))
 from automation import edit_plan as ep  # noqa: E402
 from automation import edit_plan_eval as ev  # noqa: E402
 from automation import effects_layer as fx  # noqa: E402
+from automation.broll.newspaper import add_cards  # noqa: E402
 
 CASES = ROOT / "evals/edit_plan/cases.json"
 
 
 def run(cases, planner, ai=None, thinking=True):
-    stock, results = fx.load_stock_index(), []
+    photos, results = fx.load_stock_index(), []
     for case in cases:
         started, evidence = time.monotonic(), {}
+        stock, _ = add_cards(photos, case["words"])  # as post_edit does
         if planner == "llm":
             events, evidence = ep.plan_with_llm(case["words"], case["duration"], stock,
                                                 ai=ai, seed=case["id"], thinking=thinking)
