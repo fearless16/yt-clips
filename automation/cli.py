@@ -121,10 +121,11 @@ def main(args=None):
 
     from automation.orchestrator import run
     from contextlib import nullcontext
+    from utils.logger import project_logs
     from automation.source_runtime import source_runtime
     try:
         scope = source_runtime(parsed.url) if parsed.source_scoped else nullcontext()
-        with scope:
+        with scope, project_logs():
             result = run(
                 url=parsed.url,
                 skip_download=parsed.skip_download,

@@ -312,6 +312,47 @@ def get_logger(name: str, log_file: Optional[str] = None, level: Optional[str] =
     return logger
 
 
+class _ProjectRecords(logging.Filter):
+    """Only records from this repository's own code, never from installed packages."""
+
+    root = Path(__file__).resolve().parent.parent
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        path = Path(record.pathname)
+        return path.is_relative_to(self.root) and "site-packages" not in path.parts
+
+
+class _ForwardHandler(logging.Handler):
+    """Hands a record to another logger's handlers."""
+
+    def __init__(self, target: logging.Logger):
+        super().__init__(logging.DEBUG)
+        self._target = target
+        self.addFilter(_ProjectRecords())
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._target.handle(record)
+
+
+@contextmanager
+def project_logs():
+    """Show and store records of modules that use plain ``logging.getLogger`` during a run.
+
+    Without this their INFO records are lost and their warnings skip the log file.
+    Loggers from :func:`get_logger` do not propagate, so nothing is written twice.
+    """
+    root = logging.getLogger()
+    level = root.level
+    handler = _ForwardHandler(get_logger("orchestrator"))
+    root.addHandler(handler)
+    root.setLevel(logging.INFO)
+    try:
+        yield
+    finally:
+        root.removeHandler(handler)
+        root.setLevel(level)
+
+
 phase_tracker = PhaseTracker()
 
 

@@ -157,3 +157,35 @@ def test_job_status_cannot_claim_work_that_was_not_completed(failures, exports, 
     result = PipelineResult(failures=failures, exported=[Path("clip.mp4")] * exports,
                             selection_status=selection, uploaded_count=uploaded)
     assert _result_status(result, upload_requested=upload_requested) == expected
+
+
+def test_log_line_names_its_module_and_drops_emoji():
+    output = render_record(msg="✨ Export complete")
+    assert "orchestrator" in output
+    assert "Export complete" in output
+    assert "✨" not in output
+
+
+def test_failed_stage_shows_the_real_error():
+    error = ValueError("caption [bold] missing")
+    output = render_record(stage="export", phase="stage 6 Export", status="failed", duration_ms=10,
+                           exc_info=(ValueError, error, None))
+    assert "ValueError: caption [bold] missing" in output
+
+
+def test_project_logs_reach_the_run_logger_only_for_our_own_code(monkeypatch):
+    import utils.logger as module
+
+    seen = []
+    target = logging.Logger("run-target", logging.DEBUG)
+    target.addHandler(type("Keep", (logging.Handler,), {"emit": lambda self, record: seen.append(record.msg)})())
+    monkeypatch.setattr(module, "get_logger", lambda name: target)
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    with module.project_logs():
+        logging.getLogger("automation.display_probe").info("ours")
+        library = logging.LogRecord("library", logging.ERROR, r"C:\py\site-packages\lib\x.py", 1, "theirs", (), None)
+        root.handle(library)
+    logging.getLogger("automation.display_probe").info("after the run")
+    assert seen == ["ours"]
+    assert root.handlers == handlers and root.level == level
