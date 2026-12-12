@@ -1,17 +1,18 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8"><title>poster</title>
-<!-- Yellow poster: one giant black word behind the head, a black torn slab with the key line in front of the chest. -->
+<!-- Yellow poster: one giant black word behind the head, a black torn slab with the key line (or both lines) in front of the chest. -->
 <script type="application/json" id="spec">{"hair_top": 300, "head": 880, "chin_max": 1185, "outline": 17, "needs_free_hair": true}</script>
 <style>{{BASE}}</style></head><body>
 <svg id="back" viewBox="0 0 1080 1920"></svg><img id="outline" src="outline.png" alt=""><img id="host" src="host.png" alt=""><svg id="front" viewBox="0 0 1080 1920"></svg>
 <script>const COVER = {{COVER}};
 {{KIT}}
 function draw(K, C) {
-  const two = C.lines.length > 1, slab = Math.max(C.chin + 60, 1210);
-  const t = K.title({top: slab + 42, bottom: 1566, maxw: 980, pad: 8, tilt: -2.5, lines: C.lines.slice(-1)});
+  // a long first line is too small to be read behind the head: then both lines go on the slab
+  const two = C.lines.length > 1 && C.lines[0].length <= 9, slab = Math.max(C.chin + 60, 1210);
+  const t = K.title({top: slab + 42, bottom: 1566, maxw: 980, pad: 8, tilt: -2.5, lines: two ? C.lines.slice(-1) : C.lines});
   // at least half of every letter stays above the hair
   const big = two ? K.fit(C.lines[0], 1010, Math.min(340, Math.max(150, C.hair + 30))) : null;
   if (!t || (two && !big)) return null;
-  const key = t.lines[0];
+  const key = t.lines[t.lines.length - 1];
   K.set('back', K.defs + `<radialGradient id="g" gradientUnits="userSpaceOnUse" cx="540" cy="760" r="1200"><stop offset="0" stop-color="#ffd83a"/><stop offset="1" stop-color="#ffbf00"/></radialGradient><rect width="1080" height="1920" fill="url(#g)"/>`);
   let all = t;
   if (big) { big.base = Math.max(50 + big.h, C.hair + 60); big.top = big.base - big.h; big.pad = 0;
@@ -25,7 +26,7 @@ function draw(K, C) {
     + [[-34, -92, -86, -176], [-62, -10, -160, -46], [-58, 74, -158, 96]].map(a => `<path d="M${K.n(ex + side * a[0])} ${K.n(ey + a[1])}L${K.n(ex + side * a[2])} ${K.n(ey + a[3])}"/>`).join('') + '</g>');
   document.getElementById('outline').style.filter = 'drop-shadow(0 6px 10px rgba(80,40,0,.45))';
   K.set('front', `<rect y="${slab + 200}" width="1080" height="900" fill="#ffc400"/>` + K.halftone('#f09a00', (x, y) => Math.max(0, y - 1640) / 20)
-    + `<g transform="${t.turn}">` + K.paper(-80, slab, 1240, Math.max(400, key.base + 96 - slab), '#0e0e0e', C.seed + 5, {amp: 13}) + K.text(key, 'fill="#ffd21a"')
+    + `<g transform="${t.turn}">` + K.paper(-80, slab, 1240, Math.max(400, key.base + 96 - slab), '#0e0e0e', C.seed + 5, {amp: 13}) + t.lines.map(l => K.text(l, `fill="${l === key ? '#ffd21a' : '#ffffff'}"`)).join('')
     + K.swoosh(540 - key.w * .4, key.base + 34, key.w * .8, 20, '#ffffff') + '</g>');
   return all;
 }

@@ -10,6 +10,8 @@ import json
 import logging
 import time
 
+from automation.language_check import banned_word
+
 log = logging.getLogger(__name__)
 
 SYSTEM = """You are the editor of a Hindi/Hinglish cricket YouTube channel. The streamer
@@ -23,6 +25,7 @@ Rules:
 - Keep: strong opinions, predictions, reactions to wickets/sixes/results, funny moments,
   tactical breakdowns, roasts, stories. Skip: greetings, "like and subscribe", reading chat
   names, donations, ads, setup/tech talk, long silences, repeated points, off-topic chatter.
+- Never put a cue marked [DO NOT USE] inside a segment, not even in the middle.
 - Each segment 20-150 seconds. Total close to the target length.
 - The transcript is automatic speech recognition, mostly in Devanagari. Write title, hook and
   chapters in Roman letters the way viewers type Hinglish; English words and player or team
@@ -56,10 +59,21 @@ def load_cues(transcript_path):
 
 
 def build_prompt(cues, target_minutes):
-    lines = [f"c{c['id']}@{int(c['start'] // 60)}:{int(c['start'] % 60):02d} {c['text']}" for c in cues]
+    lines = [f"c{c['id']}@{int(c['start'] // 60)}:{int(c['start'] % 60):02d} "
+             + ("[DO NOT USE]" if banned_word(c["text"]) else c["text"]) for c in cues]
     return (f"Target length: {target_minutes[0]}-{target_minutes[1]} minutes.\n"
             f"Stream length: {cues[-1]['end'] / 60:.0f} minutes.\nTranscript (cue id@mm:ss text):\n"
             + "\n".join(lines))
+
+
+def answer_schema(cues):
+    """JSON schema of the answer: the local server can then only write cue ids that exist."""
+    cue, text = {"type": "integer", "minimum": 0, "maximum": len(cues) - 1}, {"type": "string"}
+    segment = {"from": cue, "to": cue, "chapter": text, "why": text}
+    return {"type": "object", "required": ["title", "hook", "segments"], "additionalProperties": False,
+            "properties": {"title": text, "hook": text, "segments": {"type": "array", "items": {
+                "type": "object", "properties": segment, "required": list(segment),
+                "additionalProperties": False}}}}
 
 
 def _cue_id(value):
@@ -84,6 +98,9 @@ def check_plan(plan, cues, target_minutes, *, min_seconds=15, max_seconds=180):
         if start < last_end:
             rejected.append({"item": item, "reason": "overlaps or goes back in time"})
             continue
+        if any(banned_word(c["text"]) for c in cues[lo:hi + 1]):
+            rejected.append({"item": item, "reason": "contains a slur or strong abuse"})
+            continue
         if not min_seconds <= end - start <= max_seconds:
             rejected.append({"item": item, "reason": f"{end - start:.0f} s is outside {min_seconds}-{max_seconds} s"})
             continue
@@ -97,7 +114,9 @@ def check_plan(plan, cues, target_minutes, *, min_seconds=15, max_seconds=180):
         total -= dropped["end"] - dropped["start"]
         rejected.append({"item": dropped, "reason": "over the target length"})
     if total < target_minutes[0] * 60 * 0.6:
-        raise ValueError(f"plan totals {total / 60:.1f} min, far under the {target_minutes[0]} min target")
+        why = "; ".join(f"{json.dumps(r['item'], ensure_ascii=False)[:120]}: {r['reason']}" for r in rejected[:12])
+        raise ValueError(f"plan totals {total / 60:.1f} min, far under the {target_minutes[0]} min target"
+                         + (f"; rejected segments: {why}" if why else ""))
     return segments, rejected
 
 
@@ -110,9 +129,10 @@ def plan_longform(transcript_path, *, target_minutes=(12, 14), ai=None):
         from utils.ai_client import AIClient
         ai = AIClient()
     started, prompt, attempts = time.monotonic(), build_prompt(cues, target_minutes), []
+    schema = answer_schema(cues)
     for thinking in (True, False):  # a long transcript can exhaust the thinking budget
         try:
-            raw = ai.generate_json(prompt, system_instruction=SYSTEM, max_tokens=32768,
+            raw = ai.generate_json(prompt, system_instruction=SYSTEM, max_tokens=32768, schema=schema,
                                    timeout=3600, temperature=0.3, thinking=thinking)
             break
         except Exception as exc:
@@ -121,7 +141,17 @@ def plan_longform(transcript_path, *, target_minutes=(12, 14), ai=None):
                 raise
             log.warning("Long-form plan: %s; retrying without thinking", attempts[-1])
     plan = json.loads(raw)
-    segments, rejected = check_plan(plan, cues, target_minutes)
+    try:
+        segments, rejected = check_plan(plan, cues, target_minutes)
+    except ValueError as exc:  # one more turn with the reason, before the stream loses its long video
+        attempts.append(f"plan rejected: {exc}"[:400])
+        log.warning("Long-form plan: %s; asking once more", attempts[-1])
+        plan = json.loads(ai.generate_json(
+            f"{prompt}\n\nYour previous answer:\n{raw}\n\nCode rejected it: {exc}\n"
+            "Answer again with the full corrected JSON that follows every rule.",
+            system_instruction=SYSTEM, max_tokens=32768, schema=schema, timeout=3600,
+            temperature=0.3, thinking=False))
+        segments, rejected = check_plan(plan, cues, target_minutes)
     evidence = {"model": f"{getattr(ai, '_provider', '?')}/{getattr(ai, '_model', '?')}",
                 "seconds": round(time.monotonic() - started, 1), "cues": len(cues),
                 "proposed": len(plan.get("segments", [])), "rejected": rejected,

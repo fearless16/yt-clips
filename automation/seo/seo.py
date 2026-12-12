@@ -1,8 +1,8 @@
 """Per-clip YouTube Shorts packaging: title, cover words, description, tags.
 
 Design (cancer register C4):
-- One grounded LLM call per clip, at most one corrective retry. Each call has
-  its own timeout, so a clip's packaging time is bounded per clip, never by
+- One grounded LLM call per clip plus one that reads the title and cover like a
+  stranger, at most one corrective retry of both. Each call has its own timeout, so a clip's packaging time is bounded per clip, never by
   a batch-wide deadline.
 - Validation REPAIRS (trim, dedupe, cap) instead of blocking. The only
   rejection is a fact problem (a player/team named that nobody said), and
@@ -19,7 +19,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from automation.artifacts import atomic_json, valid_metadata, validate_clip_id
+from automation.artifacts import COVER_MAX_CHARS, COVER_MAX_WORDS, atomic_json, valid_metadata, validate_clip_id
 from automation.seo.cricket_context import correct_cricket_spelling, find_canonical_entities
 from utils.config import load_config
 from utils.devanagari import sound_key, to_display_roman, to_roman
@@ -28,7 +28,7 @@ from utils.logger import get_logger
 log = get_logger("seo")
 cfg = load_config()
 
-PACKAGING_VERSION = "grounded_v6"
+PACKAGING_VERSION = "grounded_v9"
 TITLE_LIMIT = 100           # YouTube hard limit
 DESCRIPTION_BYTES = 4800    # margin under YouTube's 5000 bytes
 TAG_CHARS = 500             # YouTube tag-field limit including quoting
@@ -36,6 +36,13 @@ _EMOJI = re.compile(r"[\U0001F000-\U0001FAFF☀-➿️]")
 _HASHTAG = re.compile(r"#[^\s#]+")
 _SLOP = ("you won't believe", "must watch", "gone wrong", "shocking", "watch till the end",
          "jaw-dropping", "mind-blowing", "insane moment")
+
+# How a report talks about a clip. The speaker never says these about himself.
+_NARRATOR = re.compile(r"\b(?:wali baat|ki baat|ki kahani|taan[ae]|reaction|commentary|debate|moment|"
+                       r"highlights|reveal\w*|expos\w*|drama|discussion|analysis|prajjwal)\b", re.I)
+TITLE_GOOD_LENGTH = 60      # a whole Hinglish sentence with its names and its verb needs about this much
+ANSWER_TOKENS = 8192        # the model thinks first; at 4096 some answers were cut in the middle of the JSON
+TITLE_OWN_WORDS = 0.5       # share of a title's words that were really spoken (matched by sound)
 
 _ai = None
 
@@ -71,16 +78,34 @@ Roman letters the way viewers type Hinglish: दीदी -> "didi", तगड�
 English words spoken in Hindi get their normal English spelling: कार्ड -> "card",
 प्रेडिक्शन -> "prediction". Player and team names get their official spelling.
 
-Return one JSON object:
-{"title": str, "cover_text": str, "description": str, "tags": [str], "hashtags": [str]}
+Return one JSON object, keys in this order:
+{"point": str, "options": [{"title": str, "cover_text": str}, 5 of them], "description": str, "tags": [str], "hashtags": [str]}
 
-title: the clip's specific premise in <= {title_max} characters, written the way
-  the speaker talks (Roman Hinglish or English, never Devanagari). Front-load the
-  player, team or moment; for banter or a live moment, front-load what happens
-  and do not force cricket into it. It must be a promise the clip keeps. No emojis, no
-  ALL CAPS sentences, no generic phrases ("cricket highlights", "must watch").
-cover_text: 1 to 3 punchy words for the thumbnail (e.g. "Pehli Ball Out"). Together they
-  must make sense on their own to someone who has not seen the clip.
+point: first work out what he really says. One full, plain sentence: WHO or WHAT it is about,
+  WHAT he says about it, and the condition or reason if there is one. No style here.
+options: 5 different ways to tell exactly that point, best first. A viewer sees the title and the
+  cover for one second and knows nothing about the clip. He must understand both at once.
+  title: at most 60 characters. One whole sentence, the way he would say it to a friend:
+  - It has the person or thing AND what is said about it. Never drop the word that carries the
+    meaning (who, the verb, "agar/toh", "nahi"). When his own sentence is already clear, use it.
+  - Use his own words and his attitude (angry, joking, sure of himself), not a report about him.
+  - One thought only. A question or a challenge is good when he really asks it.
+  - Correct everyday Hinglish grammar. Skip words the recogniser clearly got wrong.
+  cover_text: 3 to 6 short words, at most 30 characters, in big letters on the picture.
+  - A complete small sentence people really say out loud: the person or thing it is about AND what
+    is said about it. Not keywords put side by side, not only the end of the title.
+  - Same point as its title, in shorter words. It must not need the title to make sense.
+  Roman Hinglish, never Devanagari. No emojis, hashtags, "|" or ALL CAPS sentences.
+  Examples from other clips. Learn the difference, never reuse the lines:
+  said "अगर ये कप्तान रहा ना तो मैं अगला मैच देखूंगा ही नहीं"
+    wrong: title "Captain ko lekar bada bayan", cover "Match Dekhna Nahi" (who? why? words missing)
+    right: title "Ye captain raha toh agla match nahi dekhunga", cover "Pehle Ye Captain Badlo"
+  said "ये पंखा इतना आवाज करता है कि हेलीकॉप्टर लगता है"
+    wrong: title "Pankhe ki awaaz se pareshani", cover "Pankha Helicopter" (two nouns, no meaning)
+    right: title "Ye pankha hai ya helicopter?", cover "Pankha Hai Ya Helicopter"
+  said "साठ बॉल में चालीस रन बनाए और बोल रहे हो पिच खराब थी"
+    wrong: title "60 ball 40 run pitch blame", cover "Pitch Kharab"  (says the opposite of his point)
+    right: title "60 ball me 40 run, aur galti pitch ki?", cover "Galti Pitch Ki Thi?"
 description: 2-3 short sentences (~{description_target} chars): what happens or
   what is argued in the clip, then the match/stream context. Say it is independent live
   commentary/reaction. No hashtags inside the description text, no links.
@@ -181,11 +206,106 @@ def _pack_tags(values, max_tags: int) -> list[str]:
     return tags
 
 
+def _title(value: object, settings: dict) -> str:
+    return _cut(_roman_only(_HASHTAG.sub("", _clean(value))).strip(" -|:"), settings["title_max"])
+
+
+def _title_fault(title: str, transcript: str) -> str:
+    """Why this title reads like a report instead of the speaker, or ''. Only orders the options."""
+    if len(title) < 8:
+        return "too short"
+    if len(title) > TITLE_GOOD_LENGTH:
+        return f"longer than {TITLE_GOOD_LENGTH} characters"
+    found = _NARRATOR.search(title)
+    if found:
+        return f"talks about the clip ({found.group(0)})"
+    heard = {sound_key(word) for word in re.findall(r"\w[\w\u0900-\u097f]*", transcript)}
+    words = [w for w in re.findall(r"[A-Za-z]+", title) if sound_key(w)]
+    own = sum(sound_key(word) in heard for word in words)
+    return "" if not words or own >= TITLE_OWN_WORDS * len(words) else f"only {own} of {len(words)} words were spoken"
+
+
+def _cover_fault(cover: str) -> str:
+    """Why the cover would be cut or cannot be a phrase, or ''. Only orders the options."""
+    count = len(cover.split())
+    if not 2 <= count <= COVER_MAX_WORDS:
+        return f"cover has {count} words"
+    return f"cover longer than {COVER_MAX_CHARS} characters" if len(cover) > COVER_MAX_CHARS else ""
+
+
+def _options(raw: dict, transcript: str, settings: dict) -> list[dict]:
+    """The model's title + cover pairs, the ones without a fault first (its own order otherwise kept)."""
+    found, seen = [], set()
+    values = raw.get("options") if isinstance(raw.get("options"), list) else []
+    for value in [*values, raw]:
+        value = value if isinstance(value, dict) else {}
+        whole = _title(value.get("title"), {"title_max": 1000})      # judged before it is cut
+        title, cover = _cut(whole, settings["title_max"]), _roman_only(_clean(value.get("cover_text")))
+        if title and title.casefold() not in seen:
+            seen.add(title.casefold())
+            found.append({"title": title, "cover_text": cover,
+                          "title_fault": _title_fault(whole, transcript), "cover_fault": _cover_fault(cover)})
+    return sorted(found, key=_faults)
+
+
+def _faults(option: dict) -> int:
+    return bool(option["title_fault"]) + bool(option["cover_fault"])
+
+
+CHECK = """You check packaging for a YouTube Short from a Hinglish cricket streamer. You get the point he
+makes in the clip and numbered options (title + cover words). Be strict: most options fail something.
+
+For every option, read ONLY its title and cover like a viewer who has not seen the clip, then answer:
+  "cover_says": what the cover words alone tell that viewer, as one plain sentence
+  "cover_ok": true only if that is a whole thought, is natural spoken Hinglish, and agrees with the point.
+     Keywords side by side ("Captain Support Nahi") are false. A missing who or verb that leaves
+     the viewer guessing is false.
+  "title_ok": true only if the title is a correct natural sentence a real fan would type, tells who or
+     what it is about, and agrees with the point.
+Every option makes the same point, so the title and the cover are chosen separately:
+  "best_title": the number of the title that tells the main thing he says in the point most clearly, not
+     a side detail or half of it (0 if no title is ok)
+  "best_cover": the number of the cover a viewer understands fastest and that fits best_title (0 if none)
+Return JSON: {"options": [{"n": int, "cover_says": str, "cover_ok": bool, "title_ok": bool}],
+  "best_title": int, "best_cover": int}"""
+
+
+def _checked(ai, options: list[dict], point: str, settings: dict) -> tuple[list[dict], str]:
+    """The options, first the clearest title with the clearest cover, and what is wrong when one is missing.
+    A failed check costs nothing: the order stays."""
+    listed = [{"n": n, "title": o["title"], "cover_text": o["cover_text"]} for n, o in enumerate(options, 1)]
+    try:
+        answer = json.loads(ai.generate_json(json.dumps({"point": point, "options": listed}, ensure_ascii=False),
+                                             CHECK, max_tokens=ANSWER_TOKENS, timeout=settings["timeout"]))
+        votes = {int(v["n"]): v for v in answer["options"]}
+        best = [int(answer.get(key) or 0) for key in ("best_title", "best_cover")]
+    except Exception as exc:
+        log.warning("title check skipped: %s: %s", type(exc).__name__, exc)
+        return options, ""
+    for n, option in enumerate(options, 1):
+        vote = votes.get(n) or {}
+        if vote.get("title_ok") is not True:
+            option["title_fault"] = option["title_fault"] or "not a clear, natural sentence"
+        if vote.get("cover_ok") is not True:
+            option["cover_fault"] = option["cover_fault"] or (
+                f"not clear to a stranger (reads as: {str(vote.get('cover_says') or '?')[:120]})")
+
+    def first(fault: str, pick: int) -> dict:
+        return min(enumerate(options, 1), key=lambda item: (bool(item[1][fault]), item[0] != pick))[1]
+
+    title, cover = first("title_fault", best[0]), first("cover_fault", best[1])
+    chosen = {**title, "cover_text": cover["cover_text"], "cover_fault": cover["cover_fault"]}
+    return [chosen, *options], "" if not _faults(chosen) else (
+        "not clear to someone who has not seen the clip: " + "; ".join(
+            f"title '{o['title']}': {o['title_fault'] or 'ok'}, cover '{o['cover_text']}': {o['cover_fault'] or 'ok'}"
+            for o in options[:3]))
+
+
 def normalise(raw: dict, settings: dict | None = None) -> dict:
     """Coerce an LLM answer into upload-safe metadata. Never raises on style."""
     settings = settings or _settings()
-    title = _cut(_roman_only(_HASHTAG.sub("", _clean(raw.get("title")))).strip(" -|:"), settings["title_max"])
-    words = (_roman_only(_clean(raw.get("cover_text"))).split()[:3]
+    title = _title(raw.get("title"), settings)
+    words = (_cut(" ".join(_roman_only(_clean(raw.get("cover_text"))).split()[:COVER_MAX_WORDS]), COVER_MAX_CHARS).split()
              or [w for w in title.split() if re.search(r"[0-9A-Za-z]", w)][:2])
     hashtags = []
     for value in ["#Shorts", *(raw.get("hashtags") or [])]:
@@ -273,27 +393,42 @@ def build_metadata(clip_id: str, transcript: str, video_title: str = "",
     evidence = " ".join([transcript, video_title, video_description])
     system = _system_prompt(settings)
     feedback: list[str] = []
-    error = ""
+    error, kept = "", None
     for _attempt in range(2):
         try:
             ai = _get_ai()
             raw = json.loads(ai.generate_json(_prompt(transcript, video_title, video_description, feedback),
-                                              system, max_tokens=4096, timeout=settings["timeout"]))
+                                              system, max_tokens=ANSWER_TOKENS, timeout=settings["timeout"]))
             if not isinstance(raw, dict):
                 raise ValueError("response is not a JSON object")
-            meta = normalise(raw, settings)
+            options = _options(raw, transcript, settings)
+            point = _clean(raw.get("point"))
+            unclear = ""
+            if point and len(options) > 1:
+                options, unclear = _checked(ai, options, point, settings)
+            # A name nobody said costs only that option while another one is clean.
+            options.sort(key=lambda option: bool(_ungrounded(option, evidence)))
+            best = options[0] if options else {}
+            meta = normalise({**raw, "title": best.get("title"), "cover_text": best.get("cover_text")}, settings)
             feedback = _problems(meta, evidence)
             if not feedback:
-                meta.update(seo_method="llm", provider=getattr(ai, "_last_provider", None),
+                meta.update(point=point, title_options=options[1:], title_fault=best.get("title_fault", ""),
+                            cover_fault=best.get("cover_fault", ""),
+                            seo_method="llm", provider=getattr(ai, "_last_provider", None),
                             model=getattr(ai, "_last_model", None))
-                return _finish(meta, transcript, video_title, video_description)
+                kept = meta          # its facts are right, so it beats a template even when it is unclear
+                if not unclear:
+                    break
+                feedback = [unclear]
             error = "; ".join(feedback)
             log.warning("[%s] SEO answer needs correction: %s", clip_id, error)
         except Exception as exc:  # provider/parse failure: carry the real reason (A6/A13)
             error = f"{type(exc).__name__}: {str(exc) or repr(exc)}"
             log.warning("[%s] SEO provider attempt failed: %s", clip_id, error)
-            feedback = []
-            break
+            if not isinstance(exc, ValueError):     # an unreadable answer is worth one more try, an outage is not
+                break
+    if kept:
+        return _finish(kept, transcript, video_title, video_description)
     log.warning("[%s] SEO fell back to template packaging (owner review): %s", clip_id, error)
     meta = template_metadata(transcript, video_title, video_description, settings)
     meta.update(seo_method="template", seo_error=error)

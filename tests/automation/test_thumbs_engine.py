@@ -192,6 +192,28 @@ def test_cut_hair_is_never_shown_with_space_above(tmp_path):
         render.render_cover("poster", cropped, "Sach Bol Diya", out_png=tmp_path / "p.png")
 
 
+def test_whole_hair_setting_refuses_a_frame_that_cuts_it(tmp_path):
+    cropped = candidate(make_frame(tmp_path / "c.jpg", hair_top=-60))
+    with pytest.raises(CutoutFailed, match="cuts the hair"):
+        render.render_cover("glow", cropped, "Sach Bol Diya", out_png=tmp_path / "g.png", settings={"free_hair": True})
+
+
+def test_a_panel_beside_the_head_does_not_cost_the_hair():
+    size, face = (3840, 2160), [1569, 501, 702, 852]
+    mask = np.zeros((270, 480), bool)
+    mask[:400 // 8, 2500 // 8:] = True                            # a bar at the top right, clear of the head
+    clean = frames._Clean(mask)
+    plan = frames.plan_layout(size, face, clean, frames.resolve())
+    assert plan["window"][1] <= face[1] - .4 * face[3] and plan["head_span"][1] <= 2500
+    assert frames.window_coverage(clean, plan["window"], plan["head_span"]) == 0
+
+
+def test_the_host_under_a_panel_beside_the_head_is_refused(frame):
+    x, y, w, h = frame.face
+    with pytest.raises(CutoutFailed, match="beside the head"):
+        cutout.cut_host(frame.path, frame.window, frame.face, head_span=[x + w // 4, x + 3 * w // 4, y + h // 2])
+
+
 def test_cutout_without_a_person_fails_with_numbers(frame):
     with pytest.raises(CutoutFailed, match="0% of the face"):
         cutout.cut_host(frame.path, frame.window, frame.face, lambda rgb: np.zeros(rgb.shape[:2], np.float32))
@@ -216,6 +238,12 @@ def test_face_sharpness_metric_is_on_the_ranker_scale(tmp_path, frame):
     assert metrics_image.face_sharpness(tmp_path / "soft.png", d["face_box"]) < sharp
 
 
+def test_poster_never_hides_a_long_first_line_behind_the_head(tmp_path, frame):
+    design = render.render_cover("poster", frame, "Rahul Aaya Toh MI Support Band", out_png=tmp_path / "p.png")
+    assert len(design["title_boxes"]) == 2
+    assert min(box[1] for box in design["title_boxes"]) >= design["face_canvas_chin_y"]
+
+
 @pytest.mark.parametrize("name", ["glow", "burst", "neon", "newspaper"])     # poster: line 1 runs behind the head by design
 def test_title_legible_at_feed_size(tmp_path, frame, name):
     d = render.render_cover(name, frame, "Sach Bol Diya", out_png=tmp_path / "t.png")
@@ -228,7 +256,7 @@ def test_text_overflow_raises_render_overflow(tmp_path, frame):
                             out_png=tmp_path / "o.png")
     mid = render.render_cover("glow", frame, "Chhakka Chhakka Chhakka", out_png=tmp_path / "m.png")
     assert mid["title_box"][0] >= 0 and mid["title_box"][0] + mid["title_box"][2] <= 1080     # shrinks, never clips
-    for bad in ("", "one two three four", "x" * 30):
+    for bad in ("", "one two three four five six seven", "x" * 30):
         with pytest.raises(CoverTextInvalid):
             render.cover_words(bad)
 
@@ -383,7 +411,7 @@ def test_no_usable_frame_when_nothing_is_feasible(tmp_path):
 
 def test_invalid_cover_text_fails_before_decode(tmp_path):
     src = make_frame(tmp_path / "src.jpg")
-    clip = seed_clip(tmp_path, "clip1", src, text="one two three four")
+    clip = seed_clip(tmp_path, "clip1", src, text="one two three four five six seven")
     boom = mock.Mock(side_effect=AssertionError("must not decode"))
     with pytest.raises(CoverTextInvalid):
         engine.build_covers(clip, picker=boom)

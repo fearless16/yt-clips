@@ -28,7 +28,7 @@ class NoUsableFrame(CoverError):
 
 
 class CoverTextInvalid(CoverError):
-    """Cover text is not 1-3 words (rule from thumbnail.py)."""
+    """Cover text is not 1-6 words (rule from thumbnail.py)."""
 
 
 @dataclass(frozen=True)
@@ -46,13 +46,14 @@ class FrameCandidate:
     overlay_mask_coverage: float      # share of the chosen window covered by overlay text (0.0 = chat-free)
     layout: str | None = None         # "cutout" | None (no clean window for the host)
     window: list[int] | None = None   # x, y, w, h in native source pixels
+    head_span: list[int] | None = None   # x0, x1, y: above source row y only these columns are clean
     face_frac: float = 0.0
     score: float = 0.0
     source_size: tuple[int, int] = (0, 0)
     host_note: str = ""
 
     def evidence(self) -> dict:
-        return {"t": self.t, "layout": self.layout, "window": self.window, "face": self.face,
+        return {"t": self.t, "layout": self.layout, "window": self.window, "head_span": self.head_span, "face": self.face,
                 "upscale": round(self.upscale, 3), "sharpness": round(self.sharpness, 3),
                 "eyes_open": round(self.eyes_open, 3), "gaze_down": round(self.gaze_down, 3),
                 "yaw": round(self.yaw, 3), "energy": round(self.energy, 3),
@@ -91,6 +92,9 @@ def time_grid(start: float, end: float, count: int) -> list[float]:
 
 # ── clean-window solver ────────────────────────────────────────────────────
 
+HEAD_SIDE = .68               # face widths from the middle of the face to the outside of the hair (measured: 0.665)
+
+
 class _Clean:
     def __init__(self, mask: np.ndarray, grid: int = 8):
         self.grid, self.mask = grid, mask
@@ -124,7 +128,8 @@ def plan_layout(src: tuple[int, int], face: list[int] | None, clean: _Clean, set
 
     For each top/bottom pair the window grows sideways from the face until it meets an overlay. It must be wide
     enough that, at canvas scale, the jacket runs past both canvas edges: a window side inside the canvas would be
-    a straight cut through the shoulder."""
+    a straight cut through the shoulder. Beside the head there is no shoulder, so above the middle of the face only
+    the head's own columns must be clean (`head_span`): a panel up there must not cost the hair."""
     if face is None:
         return None
     sw, sh = src
@@ -134,23 +139,28 @@ def plan_layout(src: tuple[int, int], face: list[int] | None, clean: _Clean, set
     wanted = settings["head_height"] / (chin - hair)
     reach = cw / 2 - settings["max_shift"]
     g, cols = clean.grid, clean.mask.shape[1]
-    best = None
+    best, split = None, fy + fh // 2
     tops = sorted({max(0, int(v)) for v in (0, hair - .2 * fh, hair, fy - .4 * fh, fy - .2 * fh)})
     bottoms = {min(sh, int(chin + v * fh)) for v in (.05, .15, .3, .5, .8, 1.2)}
     for half in (.5, 1.0, 1.5):                               # and exactly down to the panel under the host
         under = clean.mask[chin // g + 1:, max(0, int(cx - half * fw)) // g:math.ceil((cx + half * fw) / g)].any(axis=1)
         if under.any():
             bottoms.add((chin // g + 1 + int(under.argmax())) * g)
+
+    def extent(y0, y1):
+        """Clean columns around the face between two source rows."""
+        dirty = np.flatnonzero(clean.mask[y0 // g:math.ceil(y1 / g)].any(axis=0))
+        before, after = dirty[dirty < cx / g], dirty[dirty >= cx / g]
+        return ((int(before[-1]) + 1) * g if before.size else 0,
+                min(sw, int(after[0]) * g) if after.size else min(sw, cols * g))
+
     for top in tops:
         for bottom in sorted(bottoms):
             if bottom < chin:
                 continue
-            dirty = np.flatnonzero(clean.mask[top // g:math.ceil(bottom / g)].any(axis=0))
-            before, after = dirty[dirty < (fx + fw / 2) / g], dirty[dirty >= (fx + fw / 2) / g]
-            x0 = (int(before[-1]) + 1) * g if before.size else 0
-            x1 = min(sw, int(after[0]) * g) if after.size else min(sw, cols * g)
+            (h0, h1), (x0, x1) = extent(top, split), extent(split, bottom)
             left, right = cx - x0, x1 - cx
-            if x0 > fx or x1 < fx + fw:
+            if x0 > fx or x1 < fx + fw or min(cx - h0, h1 - cx) < HEAD_SIDE * fw:
                 continue
             need = max(reach / left, reach / right, cw / (left + right))
             scale = min(max(wanted, need), settings["max_upscale"])
@@ -160,21 +170,26 @@ def plan_layout(src: tuple[int, int], face: list[int] | None, clean: _Clean, set
             cost = (2 * abs(math.log(scale / wanted)) + abs(middle - cw / 2) / (cw / 2)
                     + 1.5 * max(0.0, (top - hair) / fh) + .8 * max(0.0, .5 - (bottom - chin) / fh))
             if best is None or cost < best[0] - 1e-9:
-                best = (cost, top, bottom, x0, x1, scale, middle)
+                best = (cost, top, bottom, x0, x1, scale, middle, h0, h1)
     if best is None:
         return None
-    cost, top, bottom, x0, x1, scale, middle = best
+    cost, top, bottom, x0, x1, scale, middle, h0, h1 = best
     spare = .18 * cw / scale                                  # room for a larger or shifted host at render time
     x0, x1 = max(x0, int(cx - middle / scale - spare)), min(x1, math.ceil(cx + (cw - middle) / scale + spare))
     return {"layout": "cutout", "window": [x0, top, x1 - x0, bottom - top], "upscale": scale,
+            "head_span": [max(h0, x0), min(h1, x1), split] if h0 > x0 or h1 < x1 else None,
             "face_frac": fw * scale / cw, "cost": cost}
 
 
-def window_coverage(clean: _Clean, window: list[int]) -> float:
+def window_coverage(clean: _Clean, window: list[int], head_span: list[int] | None = None) -> float:
+    """Share of the used pixels under overlay text; what `head_span` leaves out is never used."""
     x, y, w, h = window
-    g = clean.grid
-    cells = max(1, (math.ceil((x + w) / g) - x // g) * (math.ceil((y + h) / g) - y // g))
-    return clean.covered(x, y, w, h) / cells
+    g, parts = clean.grid, [(x, y, w, h)]
+    if head_span:
+        x0, x1, split = head_span
+        parts = [(x0, y, x1 - x0, split - y), (x, split, w, y + h - split)]
+    cells = sum((math.ceil((a + c) / g) - a // g) * (math.ceil((b + d) / g) - b // g) for a, b, c, d in parts)
+    return sum(clean.covered(*part) for part in parts) / max(1, cells)
 
 
 # ── picker ─────────────────────────────────────────────────────────────────
@@ -255,7 +270,7 @@ def pick_frames(source: Path, start: float, end: float, *, count: int = 24, scra
         clean = _Clean(_widen(cf.overlay_mask(size, neighbours), s["overlay_side_margin"],
                               s["source_bottom_margin"]))
         plan = plan_layout(size, row["face"], clean, s)
-        plans.append((plan, window_coverage(clean, plan["window"]) if plan else 0.0))
+        plans.append((plan, window_coverage(clean, plan["window"], plan["head_span"]) if plan else 0.0))
 
     scored = []
     for row, (plan, coverage) in zip(rows, plans):
@@ -275,7 +290,7 @@ def pick_frames(source: Path, start: float, end: float, *, count: int = 24, scra
             gaze_down=e.get("look_down", 0.0), yaw=e.get("yaw", 0.0), energy=energy,
             host_similarity=None, overlay_mask_coverage=coverage,
             layout=plan["layout"] if plan else None, window=plan["window"] if plan else None,
-            face_frac=plan["face_frac"] if plan else 0.0,
+            head_span=plan["head_span"] if plan else None, face_frac=plan["face_frac"] if plan else 0.0,
             score=(base + s["sharp_weight"] * sharp - s["layout_weight"] * plan["cost"]) if plan else -1e9,
             source_size=size))
 

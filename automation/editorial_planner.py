@@ -14,6 +14,7 @@ from pathlib import Path
 
 from automation.artifacts import atomic_json
 from automation.clip_selection.dedupe import overlaps_any_previous, same_moment
+from automation.language_check import require_clean
 from automation.speech_alignment import (_anchor_key, _fingerprint, align_candidate,
                                          alignment_issues, alignment_plan, finish_breath, with_room,
                                          words_in_range)
@@ -234,6 +235,7 @@ def _proposal(raw, segments, allowed, config):
         raise ValueError("Proposal exceeds bounded complete-thought duration")
     selected_cues = segments[a:b+1]
     text = " ".join(str(cue.get("text", "")) for cue in selected_cues)
+    require_clean(text)
     # No per-proposal cricket check: the source gate decided once that this is a
     # cricket stream, and banter or a live moment inside it is a valid Short.
     from utils.devanagari import to_roman
@@ -365,6 +367,7 @@ def _repair_boundaries(aligned, requests, config, decision):
             if not alignment_issues(item["speech_segments"], start, finished):
                 end = finished
                 retained = words_in_range(item["speech_segments"], start, end)
+            require_clean(" ".join(str(w["word"]) for w in retained))
             start, end = with_room(item["speech_segments"], start, end, max_duration=longest)
             item.update(start=start, end=end, text=" ".join(str(w["word"]).strip() for w in retained),
                         boundary_review_required=False, boundary_method="source_words", boundary_edit=cut)
@@ -589,6 +592,7 @@ def curate_clips(segments, candidates, video_path, config, context, evidence_pat
                 item["alignment_attempted"] = True
                 try:
                     resolved = align_candidate(video_path, item, config, cache_dir, allow_boundary_review=True)
+                    require_clean(resolved.get("text"))  # the second ASR may hear what the captions missed
                     if not any(same_moment(resolved, c) for c in aligned):
                         aligned.append(resolved)
                 except (ValueError, RuntimeError, OSError) as exc:

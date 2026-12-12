@@ -17,6 +17,7 @@ import unicodedata
 import urllib.request
 from datetime import datetime, timezone
 
+from automation.caption_words import tidy
 from utils import llm_gate
 from utils.devanagari import to_display_roman
 
@@ -198,6 +199,7 @@ def romanize_words_flash(words: list[dict], *, context: str = "", timeout: int =
         if uncertain:
             uncertainties.append({**entry, "uncertain": True, "reason": reason, "source": original["source"],
                                   "start": word["start"], "end": word["end"]})
+    converted, corrections = tidy(converted)
     evidence = {"schema_version": 1, "prompt_version": PROMPT_VERSION,
         "requested_model": model, "returned_model": returned,
         "exact_original_version_satisfied": not successor,
@@ -209,7 +211,7 @@ def romanize_words_flash(words: list[dict], *, context: str = "", timeout: int =
         "input_sha256": hashlib.sha256(input_json.encode()).hexdigest(),
         "input": payload, "raw_content": content,
         "words": converted, "uncertainties": uncertainties,
-        "repaired_words": repaired, "attempts": attempts,
+        "repaired_words": repaired, "spelling_corrections": corrections, "attempts": attempts,
         "alignment_method": "unchanged source intervals per ID; lexical proposals are NOT freshly aligned",
         "listening_review": "NOT CHECKED", "release_status": "REVIEW"}
     return converted, evidence

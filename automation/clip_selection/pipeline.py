@@ -763,6 +763,7 @@ def detect_highlights(transcript_path: str | None = None, video_path: str | None
     from automation.seo.cricket_context import find_canonical_entities, is_cricket_content
     from automation.clip_selection.content_type import classify_content_type
     from automation.clip_selection.dedupe import load_previous_windows, overlaps_any_previous
+    from automation.language_check import banned_word
 
     paths = cfg["paths"]
     if video_path is None:
@@ -801,7 +802,11 @@ def detect_highlights(transcript_path: str | None = None, video_path: str | None
     windows = _build_livestream_windows(segments, low, high)
     previous = load_previous_windows(history_path) if selection.get("dedup_enabled", True) else []
     threshold = float(selection.get("dedup_overlap_threshold", 0.6))
-    fresh = [w for w in windows if not overlaps_any_previous(w["start"], w["end"], previous, threshold)]
+    # On the cues as transcribed: the Roman copy spells a slur too many ways.
+    banned = {cue for cue, segment in enumerate(raw_segments) if banned_word(segment.get("text", ""))}
+    diagnostics["banned_language_cues"] = sorted(banned)
+    fresh = [w for w in windows if not banned.intersection(w["source_cue_ids"])
+             and not overlaps_any_previous(w["start"], w["end"], previous, threshold)]
     entities = {n.casefold() for names in find_canonical_entities(f"{source_title} {source_context}").values()
                 for n in names}
     for window in fresh:
@@ -813,8 +818,8 @@ def detect_highlights(transcript_path: str | None = None, video_path: str | None
         set_completeness(candidate, "UNVERIFIED")
     _apply_policy(candidates)
     candidates.sort(key=lambda c: c.get("final_score", 0), reverse=True)
-    log.info("Discovery: %d windows, %d new after dedupe (%d previous), %d ranked candidates",
-             len(windows), len(fresh), len(previous), len(candidates))
+    log.info("Discovery: %d windows, %d usable (%d previous windows, %d cue(s) with slurs left out), "
+             "%d ranked candidates", len(windows), len(fresh), len(previous), len(banned), len(candidates))
 
     from automation.editorial_planner import curate_clips
     context = {"source_title": source_title, "previous_windows": previous,

@@ -15,6 +15,7 @@ import numpy as np
 from PIL import Image
 
 from automation import html_render
+from automation.artifacts import COVER_MAX_WORDS
 from automation.html_render import RenderOverflow  # noqa: F401  (re-exported)
 from automation.thumbs.cutout import Cutout, CutoutFailed, complete_body, cut_host
 from automation.thumbs.frames import CoverError, CoverTextInvalid, FrameCandidate, NoUsableFrame
@@ -28,10 +29,10 @@ MEASURE_JS = "() => document.fonts.load('100px Anton').then(() => K.run(draw))"
 
 
 def cover_words(text: str) -> list[str]:
-    """1-3 words (punctuation-only tokens are SEO residue); validated in code, never by the LLM."""
+    """1-6 words (punctuation-only tokens are SEO residue); validated in code, never by the LLM."""
     words = [w for w in str(text or "").split() if any(ch.isalnum() for ch in w)]
-    if not 1 <= len(words) <= 3:
-        raise CoverTextInvalid(f"cover text needs 1-3 words, got {len(words)}: {text!r}")
+    if not 1 <= len(words) <= COVER_MAX_WORDS:
+        raise CoverTextInvalid(f"cover text needs 1-{COVER_MAX_WORDS} words, got {len(words)}: {text!r}")
     if max(map(len, words)) > MAX_WORD_CHARS:
         raise CoverTextInvalid(f"cover word longer than {MAX_WORD_CHARS} characters: {text!r}")
     return words
@@ -66,8 +67,8 @@ def place_host(cut: Cutout, spec: dict, settings: dict) -> dict:
     fx, _, fw, _ = cut.face
     centre = fx + fw / 2
     top_cut = float(solid[:3].any(0).sum()) > CUT_HAIR_SHARE * fw
-    if top_cut and spec.get("needs_free_hair"):
-        raise CutoutFailed("the frame cuts the hair and this template shows the space above it")
+    if top_cut and (spec.get("needs_free_hair") or settings.get("free_hair")):
+        raise CutoutFailed("the frame cuts the hair")
     hair = 0 if top_cut else cut.hair_top
     low = solid[cut.chin:]
     touches = (bool(low[:, :3].any()), bool(low[:, -3:].any()))
@@ -145,7 +146,7 @@ def render_cover(template: str, frame: FrameCandidate, text: str, *, out_png: Pa
     out_png = Path(out_png)
     work = Path(work_dir) if work_dir else out_png.parent / ".render" / out_png.stem
     work.mkdir(parents=True, exist_ok=True)
-    cut = cut or cut_host(frame.path, frame.window, frame.face)
+    cut = cut or cut_host(frame.path, frame.window, frame.face, head_span=frame.head_span)
     place = place_host(cut, spec, s)
     compose_host(cut, place, int(spec["outline"]), work)
     z, (fx, fy, fw, fh) = place["z"], cut.face

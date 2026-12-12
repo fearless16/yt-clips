@@ -1268,9 +1268,9 @@ def _selection_rank(clip_id: str, info: Optional[dict] = None) -> tuple:
 
 
 def _seo_budget_seconds() -> float:
-    """Per-clip ceiling: two bounded provider calls plus slack (never batch-wide)."""
+    """Per-clip ceiling: four bounded provider calls (write + check, one retry) plus slack (never batch-wide)."""
     per_call = float(cfg.get("seo", {}).get("clip_timeout_seconds", 90))
-    return 2 * max(10.0, per_call) + 30.0
+    return 4 * max(10.0, per_call) + 30.0
 
 
 class ExportBatchError(RuntimeError):
@@ -1591,8 +1591,12 @@ def export_all(
             # cut itself was already checked on the ASR words.
             try:
                 words, text_evidence = transcript_words(transcript_segments, clip_transcript, start, end)
-                info["text"] = " ".join(w["word"] for w in words)
-                clip_transcript = [{"start": start, "end": end, "text": info["text"], "words": words}]
+                text = " ".join(w["word"] for w in words)
+                retimed = [{"start": start, "end": end, "text": text, "words": words}]
+                issues = alignment_issues(retimed, start, end)
+                if issues:  # the ASR words passed above: keep them, never lose the clip here
+                    raise TranscriptMismatch("Transcript words failed the timing check: " + "; ".join(issues))
+                info["text"], clip_transcript = text, retimed
                 text_evidence["text_source"] = "transcript"
             except TranscriptMismatch as exc:
                 text_evidence = {"text_source": "asr", "reason": str(exc)}

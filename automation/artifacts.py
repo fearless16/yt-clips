@@ -30,6 +30,11 @@ def atomic_json(path: Path, payload: dict) -> None:
             temporary.unlink(missing_ok=True)
 
 
+# The words on a cover: one small sentence on two lines. Three words forced the model to drop the
+# verb ("MI Support Nahi"), which nobody understands (owner, 2026-12-12).
+COVER_MAX_WORDS, COVER_MAX_CHARS = 6, 30
+
+
 def valid_metadata(payload: object) -> bool:
     """Structural validity only; grounding and editorial review are separate gates."""
     return (

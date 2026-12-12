@@ -3,7 +3,7 @@ import json
 
 import pytest
 
-from automation.artifacts import atomic_json
+from automation.artifacts import COVER_MAX_CHARS, atomic_json
 from automation.seo import seo
 
 TRANSCRIPT = "Arre Kohli ne kya six maara yaar, seedha stadium ke bahar! India ab jeet jayega."
@@ -44,7 +44,7 @@ def test_valid_answer_is_repaired_not_blocked(ai):
     meta = seo.build_metadata("clip1", TRANSCRIPT, TITLE)
     assert meta["seo_method"] == "llm" and len(fake.prompts) == 1
     assert "🏏" not in meta["title"] and len(meta["title"]) <= 60
-    assert meta["cover_text"] == "Kohli Six Gone"            # trimmed to 3 words
+    assert meta["cover_text"] == "Kohli Six Gone Big"        # a whole phrase is kept
     assert meta["hashtags"][0] == "#Shorts" and len(meta["hashtags"]) <= 3
     assert meta["tags"].count("Kohli six") == 1                # deduped
     body, _, tail = meta["description"].rpartition("\n\n")
@@ -64,7 +64,7 @@ def test_repeated_fact_problem_routes_to_template_for_owner(ai):
     meta = seo.build_metadata("clip1", TRANSCRIPT, TITLE)
     assert meta["seo_method"] == "template" and "rohit" in meta["seo_error"].lower()
     assert "rohit" not in json.dumps(meta).lower().replace(meta["seo_error"].lower(), "")
-    assert meta["title"] and 1 <= len(meta["cover_text"].split()) <= 3
+    assert meta["title"] and 1 <= len(meta["cover_text"].split()) <= 5
 
 
 def test_provider_failure_is_one_call_with_the_real_reason(ai):
@@ -147,3 +147,78 @@ def test_sound_match_does_not_ground_a_name_nobody_said(ai):
     ai(wrong, wrong)
     meta = seo.build_metadata("clip1", "क्या खेल खेला भाई, खाली मैदान में रन बनाए", "")
     assert meta["seo_method"] == "template" and "kohli" in meta["seo_error"].lower()
+
+
+FAN = "यार ये पंखा इतना आवाज करता है कि हेलीकॉप्टर लगता है"
+FAN_ABOUT = "He jokes that the ceiling fan is as loud as a helicopter, live on stream."
+
+
+def options(*pairs):
+    return {**good(description=FAN_ABOUT, hashtags=[]), "title": None, "cover_text": None, "point": "Pankha bahut awaaz karta hai.",
+            "options": [{"title": title, "cover_text": cover} for title, cover in pairs]}
+
+
+def votes(best, *clear):
+    return {"best_title": best, "best_cover": best, "options": [{"n": n, "cover_says": "x", "cover_ok": ok, "title_ok": ok}
+                                      for n, ok in enumerate(clear, 1)]}
+
+
+def test_title_in_the_speakers_words_beats_a_report_about_him(ai):
+    ai(options(("Pankhe ki awaaz wali baat", "Pankha Awaaz Karta Hai"),
+               ("Yaar ye pankha itna awaaz karta hai ki helicopter lagta hai mujhe yaar", "Pankha Hai Ya Helicopter"),
+               ("Ye pankha hai ya helicopter?", "Pankha Hai Ya Helicopter")), RuntimeError("no check"))
+    meta = seo.build_metadata("clip1", FAN, "Live")
+    assert meta["title"] == "Ye pankha hai ya helicopter?" and meta["cover_text"] == "Pankha Hai Ya Helicopter"
+    assert len(meta["title_options"]) == 2 and all(o["title_fault"] for o in meta["title_options"])
+
+
+def test_option_a_stranger_understands_wins_with_its_own_cover(ai):
+    ai(options(("Pankha awaaz karta hai", "Pankha Awaaz Nahi"), ("Ye pankha awaaz karta hai yaar", "Pankha Lagta Hai"),
+               ("Ye pankha hai ya helicopter?", "Pankha Hai Ya Helicopter")), votes(3, False, True, True))
+    meta = seo.build_metadata("clip1", FAN, "Live")
+    assert (meta["title"], meta["cover_text"]) == ("Ye pankha hai ya helicopter?", "Pankha Hai Ya Helicopter")
+    assert "not clear" in next(o["cover_fault"] for o in meta["title_options"] if o["cover_text"] == "Pankha Awaaz Nahi")
+
+
+def test_unclear_options_get_one_retry_and_never_cost_the_clip_its_title(ai):
+    bad = options(("Pankha awaaz karta hai", "Pankha Awaaz Nahi"), ("Pankha helicopter lagta hai", "Pankha Helicopter"))
+    fake = ai(bad, votes(0, False, False), TimeoutError("slow"))
+    meta = seo.build_metadata("clip1", FAN, "Live")
+    assert meta["seo_method"] == "llm" and meta["title"] == "Pankha awaaz karta hai"
+    assert "Pankha Awaaz Nahi" in json.dumps(fake.prompts[2]["fix_these_problems_from_your_last_answer"])
+
+
+def test_a_title_with_an_invented_name_gives_way_to_the_next_option(ai):
+    ai(options(("Rohit ne kya six maara", "Kya Six Maara"), ("Kohli ne kya six maara", "Kohli Ka Six Dekho")),
+       votes(1, True, True))
+    meta = seo.build_metadata("clip1", TRANSCRIPT, TITLE)
+    assert (meta["title"], meta["cover_text"]) == ("Kohli ne kya six maara", "Kohli Ka Six Dekho")
+
+
+def test_cover_is_never_wider_than_the_cover_allows():
+    words = seo.normalise({"title": "Ye pankha hai ya helicopter?", "cover_text": "Yaar Ye Pankha Hai Ya Helicopter Hai"})["cover_text"]
+    assert len(words) <= COVER_MAX_CHARS and words == "Yaar Ye Pankha Hai Ya"
+
+
+def test_a_clear_title_takes_the_clear_cover_of_another_option(ai):
+    """Real run 2026-12-12: five good titles, and the one clear cover sat on a worse title."""
+    half = votes(0, False, False)
+    half["options"][0]["title_ok"] = half["options"][1]["cover_ok"] = True
+    fake = ai(options(("Ye pankha hai ya helicopter?", "Pankha Awaaz Nahi"),
+                      ("Pankha helicopter lagta hai", "Pankha Hai Ya Helicopter")), half)
+    meta = seo.build_metadata("clip1", FAN, "Live")
+    assert (meta["title"], meta["cover_text"]) == ("Ye pankha hai ya helicopter?", "Pankha Hai Ya Helicopter")
+    assert len(fake.prompts) == 2 and not meta["title_fault"] and not meta["cover_fault"]
+
+
+def test_a_title_cut_in_the_middle_never_passes_as_a_whole_one():
+    long = "Yaar ye pankha itna awaaz karta hai ki mujhe helicopter lagta hai aur main so nahi pata hu kabhi"
+    found = seo._options({"options": [{"title": long, "cover_text": "Pankha Hai Ya Helicopter"}]}, FAN, seo._settings())
+    assert len(found[0]["title"]) <= seo._settings()["title_max"] and "longer" in found[0]["title_fault"]
+
+
+def test_an_unreadable_answer_gets_one_more_try(ai):
+    fake = ai(ValueError("cut in the middle"), options(("Ye pankha hai ya helicopter?", "Pankha Hai Ya Helicopter"),
+                                                        ("Pankha helicopter lagta hai", "Pankha Awaaz")), votes(1, True, False))
+    meta = seo.build_metadata("clip1", FAN, "Live")
+    assert meta["seo_method"] == "llm" and meta["title"] == "Ye pankha hai ya helicopter?" and len(fake.prompts) == 3

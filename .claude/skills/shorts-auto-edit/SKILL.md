@@ -45,7 +45,9 @@ run time, and you never place effects by timestamp — you cite word ids. Code o
 - **Nothing fights a cut:** an effect never starts just after a shot change (`effects_layer.clear_of_cuts`
   moves it, recorded as `moved_for_cuts`).
 - **Stock cutaway:** photo over the gameplay panel (stadium) or over the whole frame (centre), slow push, pull or drift
-  (`camera_move`), one colour grade for all photos (`GRADE`), 0.2 s dissolve in and out (never a flash), whoosh, "REPRESENTATIVE IMAGE" label always on. 2.2 s. Max 4 per Short.
+  (`camera_move`), one colour grade for all photos (`GRADE`), 0.2 s dissolve in and out (never a flash), whoosh, "REPRESENTATIVE IMAGE" label always on. 3 s. Max 2 per Short,
+  newspaper included (`MAX_STOCK`); under 3 s of room = no cutaway (`MIN_CUTAWAY`). Few, but long enough to take in: the owner rejected a scene "polluted" with it (2026-12-12).
+  The normal centre layout stays; the owner rejected the three redesigns (A, B, C).
 - Progress bar: stadium layout only.
 - Timing grammar: first 1 s clean (the hook is the streamer's face and words); last 2 s clean
   (the payoff belongs to the speaker); ≥ 2.5–3 s between effects; one effect at a time;
@@ -76,6 +78,17 @@ would pose as that player. Place photos (stadium, ground, crowd, india_fans) sta
 **News headlines** (`news_*` tags, `automation/broll/newspaper.py`): an own-drawn newspaper cutting, offered only in a
 clip whose words speak that news (`newspaper.spoken`); doubt words ("agar", "shayad") near the cue refuse it. A card
 never shows a score, date, crest or face. New topic = one `Topic` entry, then look at the drawn card.
+- In a layout that names a caption strip (`PANELS["page"]`) the card is a full-screen page (`templates/page.html`) with
+  that strip torn open; a layout that moves the captions must move the strip with them. Otherwise it is `news.html`.
+- Full 9:16 page, 1 per Short, 3.5 s (owner: "3-4 second screen pe dikhe"), only on the spoken cue (`MAX_NEWS`, `NEWS_SECONDS`). When the plan has none but the words
+  speak one, `ensure_news` adds it (after the first 3 s if it can; never instead of a reaction; evidence `news_added`).
+  A cue pattern must therefore be safe on its own: "dher ho gayi", not "dher".
+
+**Caption spelling:** `automation/caption_words.py` fixes what the model keeps getting wrong (KL, Jansen, "sau ki seedhi
+baat"). A new mistake = one table line and one test. Word times never change.
+
+The answer schema only allows word ids, styles and tags that exist. Code sends a broken pick back once with
+the reason (`evidence["retry"]`). No photo of any kind may land on a player's name itself.
 
 ## 3b. Measure before you change the prompt (eval harness)
 
@@ -85,12 +98,14 @@ Labels are drafts from transcripts — the owner may correct them.
 
 ```bash
 .venv/Scripts/python.exe tools/eval_edit_plan.py --planner rules   # baseline, instant
-.venv/Scripts/python.exe tools/eval_edit_plan.py --planner llm     # local model, ~5 min
+.venv/Scripts/python.exe tools/eval_edit_plan.py --planner llm     # local model, 3 samples, ~15 min
 ```
 Read `output/evals/edit_plan/<run>/report.md`: `bad` and `wrong` rows first. A prompt or
 rule change ships only if `score` goes up and `bad` does not. Never tune the labels to
-the model. Bar on 2026-12-07: rules 0.12, local LLM 0.92 (bad 0). The model is not
-deterministic: when a change scores near the bar, run it twice before deciding.
+the model. Bar on 2026-12-12: rules 0.12, local LLM about 0.87, the
+mean of three runs of 3 samples (1.00, 1.02, 0.59; bad 0, 0, 1). Even a pooled run moves by 0.4, so a small gain is not a gain.
+Repeating a run reuses its seed and proves nothing, so `--samples` (default 3) changes the seed;
+compare only pooled scores, old prompt and new prompt on the same samples.
 
 ## 3c. Pauses (trimming)
 

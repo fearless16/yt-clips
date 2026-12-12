@@ -243,7 +243,7 @@ def _render_effects(clip, work, scratch, words, duration, opts, evidence, target
     from automation import effects_layer as fx
     from automation.broll.newspaper import add_cards
     from automation.delivery_qc import check_delivery
-    stock, missing = add_cards(fx.load_stock_index(), words)
+    stock, missing = add_cards(fx.load_stock_index(), words, band=(panels or {}).get("page"))
     if missing:
         evidence["news_cards_missing"] = missing
     if opts["planner"] == "llm":
@@ -251,6 +251,9 @@ def _render_effects(clip, work, scratch, words, duration, opts, evidence, target
         events, evidence["edit_plan"] = plan_with_llm(words, duration, stock, ai=ai, seed=clip.stem)
     else:
         events = fx.plan_events(words, duration, stock, seed=clip.stem)
+    events, added = fx.ensure_news(events, words, duration, stock, seed=clip.stem)
+    if added:
+        evidence["news_added"] = added
     events, moved = fx.clear_of_cuts(events, sorted(cuts), duration)
     if moved:
         evidence["moved_for_cuts"] = moved

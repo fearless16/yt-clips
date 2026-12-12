@@ -229,11 +229,11 @@ quality:
 # ── SEO ────────────────────────────────────────────────────────────────────────
 # Clip-specific, source-grounded packaging; no paid keyword dependency.
 seo:
-  # One grounded LLM call per clip (+1 corrective retry), each with its own timeout.
+  # One grounded LLM call per clip + one clarity check (+1 corrective retry of both), each with its own timeout.
   # Style is repaired, never blocking; ungrounded names or a provider outage fall
   # back to template packaging that needs owner review (release_review).
-  clip_timeout_seconds: 90              # per provider call; per-clip budget = 2x + 30s
-  title_max_chars: 60                   # one honest premise, mobile-first
+  clip_timeout_seconds: 90              # per provider call; per-clip budget = 4x + 30s
+  title_max_chars: 80                   # cut here; the prompt asks for 60, and a longer title ranks last
   description_target_chars: 350         # editorial guideline, not a ranking claim
   max_tags: 12
   max_hashtags: 3                       # including #Shorts

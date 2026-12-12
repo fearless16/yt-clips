@@ -22,7 +22,7 @@ from pathlib import Path
 
 import numpy as np
 
-from automation.broll.newspaper import cue_tag
+from automation.broll.newspaper import TOPICS, cue_tag
 from automation.stadium_layout import GAMEPLAY, HOST
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -41,6 +41,13 @@ CINEMATIC_ENOUGH = 3
 GRADE = ("eq=contrast=1.12:saturation=1.12:brightness=-0.01:gamma=0.97,"
          "colorbalance=rs=-0.04:bs=0.06:rh=0.06:bh=-0.05,vignette=PI/5")
 DISSOLVE = 0.2             # s; a photo melts in and out, it never pops or flashes
+# Few cutaways, each long enough to take in (owner, 2026-12-12: "poora scene polluted nahi rakhna",
+# then "3-4 second screen pe dikhe").
+MAX_STOCK, STOCK_SECONDS = 2, 3.0   # cutaways per Short, the newspaper page included
+MAX_NEWS, NEWS_SECONDS = 1, 3.5
+MIN_CUTAWAY = 3.0          # s; with less room than this the cutaway is left out
+HOST_BACK = 1.0            # s; the host is seen again before the next effect
+PAGE_IN = 0.12             # s; a full-screen page drops onto the picture
 PROGRESS_Y = 1838
 PROGRESS_H = 8
 # Delivery QC's ceiling is -1 dBTP (true peak). A sample-peak limiter at -2 dBFS let SFX
@@ -130,8 +137,8 @@ def _cue(patterns, text):
                  if re.match(rf"(?:{pattern})\b", text)), None)
 
 
-def plan_events(words, duration, stock, *, seed="", max_stock=4, max_meme=2,
-                stock_seconds=2.2, meme_seconds=1.4, min_gap=2.5, tail_guard=1.5,
+def plan_events(words, duration, stock, *, seed="", max_stock=MAX_STOCK, max_meme=2,
+                stock_seconds=STOCK_SECONDS, meme_seconds=1.4, min_gap=2.5, tail_guard=1.5,
                 max_delay=0.6):
     """Pick cutaways and reactions from spoken cues.
 
@@ -163,8 +170,8 @@ def plan_events(words, duration, stock, *, seed="", max_stock=4, max_meme=2,
     return events
 
 
-def schedule(candidates, duration, stock, *, seed="", max_stock=4, max_meme=2,
-             stock_seconds=2.2, meme_seconds=1.4, min_gap=2.5, tail_guard=1.5,
+def schedule(candidates, duration, stock, *, seed="", max_stock=MAX_STOCK, max_meme=2,
+             stock_seconds=STOCK_SECONDS, meme_seconds=1.4, min_gap=2.5, tail_guard=1.5,
              max_delay=0.6, head_guard=0.0):
     """Place effects in time; shared by the cue rules and the LLM edit plan.
 
@@ -200,20 +207,55 @@ def schedule(candidates, duration, stock, *, seed="", max_stock=4, max_meme=2,
                 if sum(e.kind == "stock" for e in events) >= max_stock:
                     reason = f"stock limit {max_stock} reached"
                     continue
-                length = min(stock_seconds, duration - tail_guard - start)
-                if length < 1.0:
-                    reason = "less than 1 s before the closing seconds"
+                if value in TOPICS and sum(e.tag in TOPICS for e in events) >= MAX_NEWS:
+                    reason = f"headline limit {MAX_NEWS} reached"
+                    continue
+                length = min(NEWS_SECONDS if value in TOPICS else stock_seconds, duration - tail_guard - start)
+                if length < MIN_CUTAWAY - 1e-6:
+                    reason = f"less than {MIN_CUTAWAY:g} s before the closing seconds"
                     continue
                 choices = [p for p in stock[value] if p not in used_images] or stock[value]
                 image = rng.choice(choices)
                 used_images.add(image)
                 events.append(Event("stock", round(start, 3), round(length, 3), text,
                                     tag=value, image=image))
-                busy_until, placed = start + max(min_gap, length), True
+                busy_until, placed = start + max(min_gap, length + HOST_BACK), True
                 break
         if not placed:
             skipped.append({"cue": text, "reason": reason})
     return events, skipped
+
+
+def ensure_news(events, words, duration, stock, *, seed="", tail_guard=2.0, head_guard=1.0, hook=3.0, gap=0.3):
+    """A clip that speaks a headline shows one, even when the plan forgot it. Returns (events, note).
+
+    The first spoken cue with room wins; one after the hook is better than one inside it, and an
+    empty spot is better than a planned stock photo's. A reaction is never removed for it; with
+    MAX_STOCK photos planned already, the photo nearest to the page makes room."""
+    if any(e.tag in TOPICS for e in events):
+        return events, None
+    options = []
+    for index, word in enumerate(words):
+        tag = cue_tag(words, index, stock)
+        start = max(word["start"], head_guard)
+        reaction = next((e.start - gap for e in events if e.kind != "stock" and e.start > start), duration)
+        end = min(start + NEWS_SECONDS, duration - tail_guard, reaction)
+        if not tag or start - word["start"] > 1.0 or end - start < MIN_CUTAWAY - 1e-6:
+            continue
+        hit = [e for e in events if e.start < end + gap - 1e-6 and start < e.start + e.duration + gap]
+        if all(e.kind == "stock" for e in hit):
+            options.append((start < hook, bool(hit), start, end, tag, index, hit))
+    if not options:
+        return events, None
+    _, _, start, end, tag, index, hit = min(options, key=lambda o: o[:3])
+    cue = " ".join(w["text"] for w in words[index:index + 3])
+    page = Event("stock", round(start, 3), round(end - start, 3), cue, tag=tag,
+                 image=random.Random(f"{seed}{tag}").choice(stock[tag]))
+    photos = sorted((e for e in events if e.kind == "stock" and e not in hit), key=lambda e: abs(e.start - start))
+    hit = hit + photos[:max(0, len(photos) - (MAX_STOCK - 1))]
+    kept = [e for e in events if e not in hit]
+    return sorted([*kept, page], key=lambda e: e.start), {
+        "added": tag, "cue": cue, "start": page.start, "instead_of": [e.tag for e in hit]}
 
 
 def clear_of_cuts(events, cuts, duration, *, settle=0.8, after=0.5, tail_guard=1.5):
@@ -221,7 +263,7 @@ def clear_of_cuts(events, cuts, duration, *, settle=0.8, after=0.5, tail_guard=1
 
     Cut, then a photo half a second later, is two jolts: the photo waits until the new shot has
     stood for `settle`. A cut just after the photo: the photo stays up until the cut has
-    happened behind it. Returns (events, moves); a photo with under 1 s left is dropped."""
+    happened behind it. Returns (events, moves); a photo with under MIN_CUTAWAY left is dropped."""
     kept, moves = [], []
     for index, event in enumerate(events):
         if event.kind != "stock":
@@ -242,8 +284,8 @@ def clear_of_cuts(events, cuts, duration, *, settle=0.8, after=0.5, tail_guard=1
             continue
         move = {"cue": event.cue, "from": [event.start, round(event.start + event.duration, 3)],
                 "to": [round(start, 3), round(end, 3)]}
-        if end - start < 1.0:
-            moves.append({**move, "to": None, "reason": "a shot change leaves it under 1 s"})
+        if end - start < MIN_CUTAWAY - 1e-6:
+            moves.append({**move, "to": None, "reason": f"a shot change leaves it under {MIN_CUTAWAY:g} s"})
             continue
         kept.append(replace(event, start=round(start, 3), duration=round(end - start, 3)))
         moves.append(move)
@@ -370,8 +412,8 @@ def build_command(source, output, events, duration, scratch, *, start=0.0,
     which measures ~1 LU quieter and fails the -16 LUFS delivery check.
 
     `panels` is the layout's geometry: {"host": speaker rect, "cutaway": stock rect,
-    "inset": border pixels, "sticker": centre of the emoji, "progress_bar": shown or not}.
-    Default: the stadium panels."""
+    "inset": border pixels, "sticker": centre of the emoji, "progress_bar": shown or not,
+    "page": caption strip of a full-screen newspaper page}. Default: the stadium panels."""
     scratch = Path(scratch)
     scratch.mkdir(parents=True, exist_ok=True)
     sfx = synth_sfx(scratch / "sfx")
@@ -388,7 +430,23 @@ def build_command(source, output, events, duration, scratch, *, start=0.0,
     for i, event in enumerate(events):
         t0, d = event.start, event.duration
         enable = f"between(t,{t0:.3f},{t0 + d:.3f})"
-        if event.kind == "stock":
+        if event.kind == "stock" and panels.get("page") and event.tag in TOPICS:
+            # The page covers the canvas except its torn strip, where the burned-in captions are. It
+            # lands from 1.06 and then creeps in around the strip's middle, so the strip stays on them.
+            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{d:.3f}", "-i", event.image]
+            frames, land = round(d * FPS), round(PAGE_IN * FPS)
+            middle = sum(panels["page"]) / 2 / 1920
+            graph.append(
+                f"[{n}:v]format=gbrap,scale=2160:3840,"
+                f"zoompan=z='if(lt(on,{land}),1.06-0.06*on/{land},1+0.03*(on-{land})/{max(1, frames - land)})'"
+                f":x='(iw-iw/zoom)/2':y='(ih-ih/zoom)*{middle:.4f}':d=1:s=1080x1920:fps={FPS},format=rgba,"
+                f"fade=t=in:st=0:d={PAGE_IN}:alpha=1,fade=t=out:st={max(0, d - DISSOLVE):.3f}:d={DISSOLVE}:alpha=1,"
+                f"setpts=PTS-STARTPTS+{t0:.3f}/TB[s{i}]")
+            graph.append(f"[{last}][s{i}]overlay=0:0:eof_action=pass:enable='{enable}'[e{i}]")
+            n += 1
+            last = f"e{i}"
+            audio.append((sfx["whoosh"], max(0.0, t0 - 0.12), 0.8))
+        elif event.kind == "stock":
             inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{d:.3f}", "-i", event.image]
             frames = round(d * FPS)
             graph.append(

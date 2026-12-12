@@ -55,6 +55,24 @@ def test_plan_longform_uses_the_model_answer(tmp_path):
     assert evidence["model"] == "local/fake" and evidence["cues"] == 120
 
 
+def test_a_plan_that_is_too_short_gets_one_more_turn_with_the_reason(tmp_path):
+    transcript = tmp_path / "video.json"
+    transcript.write_text(json.dumps({"segments": [
+        {"start": c["start"], "end": c["end"], "text": c["text"]} for c in CUES]}))
+    prompts = []
+
+    class FakeAI:
+        def generate_json(self, prompt, **kwargs):
+            prompts.append(prompt)
+            top = kwargs["schema"]["properties"]["segments"]["items"]["properties"]["from"]["maximum"]
+            assert top == len(CUES) - 1
+            return json.dumps({"title": "T", "hook": "H", "segments": [{"from": 0, "to": 0 if len(prompts) == 1 else 11}]})
+
+    plan, evidence = lp.plan_longform(transcript, target_minutes=(2, 3), ai=FakeAI())
+    assert len(plan["segments"]) == 1 and len(prompts) == 2
+    assert "far under" in prompts[1] and "outside" in prompts[1] and "plan rejected" in evidence["failed_attempts"][0]
+
+
 def test_chapter_stamps():
     assert _stamp(0) == "0:00" and _stamp(75.9) == "1:15" and _stamp(3725) == "1:02:05"
 
@@ -91,3 +109,13 @@ def test_cues_keep_the_words_as_transcribed(tmp_path):
     path.write_text(json.dumps({"segments": [{"start": 0, "end": 2, "text": " पॉल वाल्टर का छक्का "},
                                              {"start": 2, "end": 3, "text": " "}]}), encoding="utf-8")
     assert lp.load_cues(path) == [{"id": 0, "start": 0.0, "end": 2.0, "text": "पॉल वाल्टर का छक्का"}]
+
+
+def test_a_cue_with_a_slur_is_hidden_from_the_model_and_refused_in_a_segment():
+    cues = [dict(c) for c in CUES[:20]]
+    cues[4]["text"] = "woh chandaal hai"
+    prompt = lp.build_prompt(cues, (12, 14))
+    assert "chandaal" not in prompt and "c4@0:40 [DO NOT USE]" in prompt
+    plan = {"segments": [{"from": 0, "to": 5, "chapter": "a"}, {"from": 6, "to": 15, "chapter": "b"}]}
+    segments, rejected = lp.check_plan(plan, cues, (1, 2))
+    assert len(segments) == 1 and "slur" in rejected[0]["reason"]

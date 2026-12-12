@@ -60,7 +60,7 @@ class _Cuts:
     def get(self, frame: FrameCandidate) -> Cutout:
         if frame.path not in self._done:
             try:
-                self._done[frame.path] = cut_host(frame.path, frame.window, frame.face)
+                self._done[frame.path] = cut_host(frame.path, frame.window, frame.face, head_span=frame.head_span)
             except CutoutFailed as exc:
                 self._done[frame.path] = exc
         got = self._done[frame.path]
@@ -199,9 +199,11 @@ def build_covers(clip: Path, *, variants: int = 3, fmt: str = "9:16", rank_fn: C
             png = covers_dir / f"{vid}.png"
             start_at = len(rows) % len(picked)
             frame = design = None
-            for frame in picked[start_at:] + picked[:start_at] + [c for c in feasible if c not in picked]:
+            turns = picked[start_at:] + picked[:start_at] + [c for c in feasible if c not in picked]
+            # Whole hair first (owner, 2026-12-12); a frame that cuts it is used only when no other works.
+            for frame, whole in [(c, True) for c in turns] + [(c, False) for c in turns]:
                 try:
-                    design = render_cover(template, frame, cover_text, out_png=png, settings=s,
+                    design = render_cover(template, frame, cover_text, out_png=png, settings={**s, "free_hair": whole},
                                           work_dir=work / f"{vid}-{template}", cut=cuts.get(frame))
                     break
                 except CutoutFailed as exc:              # this frame does not suit this template: take the next one
@@ -239,9 +241,10 @@ def build_covers(clip: Path, *, variants: int = 3, fmt: str = "9:16", rank_fn: C
             if overflow:
                 raise CoverTextInvalid(f"RenderOverflow: {reasons}") from overflow
             raise NoUsableFrame(f"no frame gives a usable cutout of the host: {reasons}")
+        whole = [r for r in rows if not r["design"].get("hair_cut_by_frame")] or rows
         ranking = _rank([{"variant_id": r["variant_id"], "metrics": r["metrics"], "hard": r["hard"],
                           "frame_t": r["frame_t"]} for r in rows], rank_fn, float(s["rank_tie_margin"]))
-        winner = next(r for r in rows if r["variant_id"] == ranking["order"][0])
+        winner = next(r for vid in ranking["order"] for r in whole if r["variant_id"] == vid)
 
         thumb = Path(output_jpg) if output_jpg else clip.with_name(f"{clip.stem}_thumb.jpg")
         quality = _jpeg(Path(winner["png"]), thumb, int(s["jpeg_quality"]), int(s["jpeg_max_bytes"]))

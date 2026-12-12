@@ -224,3 +224,13 @@ def test_youtube_profanity_mask_never_becomes_caption_words():
         [cue(0, 6, "कोहली ने [ __ ] मारा")],
         asr(("कोहली", 0.5, 1.5), ("ने", 1.6, 2.0), ("मारा", 3.1, 4.0)), 0, 6)
     assert [w["word"] for w in words] == ["कोहली", "ने", "मारा"]
+
+
+def test_a_name_asr_split_across_a_pause_does_not_swallow_the_pause():
+    # Run 41de83aa: "जॉर्जी" matched "जोर" and, after a silence, "जी"; the 5.4 s "word" lost the clip.
+    from automation.speech_alignment import alignment_issues
+    words, _ = transcript_words(
+        [cue(0, 8, "जॉर्जी नाम के चांडाल")],
+        asr(("जोर", 0.1, 4.0), ("जी", 5.2, 5.5), ("नाम", 5.5, 5.8), ("के", 5.8, 6.0), ("चान्डाल", 6.0, 7.5)), 0, 8)
+    assert words[0]["word"] == "जॉर्जी" and words[0]["end"] <= 4.0
+    assert alignment_issues([{"start": 0, "end": 8, "words": words}], 0, 8) == []

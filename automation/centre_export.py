@@ -36,7 +36,8 @@ BACKGROUNDS = ("blur", "black")
 X264_THREADS = 4                    # pinned: 3 export workers x 4 threads, and x264 output depends on it (D5)
 # Effects-layer geometry: stock cutaways cover the frame; the emoji sits centred on its lower
 # edge, above the caption line; the progress bar is off (one moving thing is enough).
-PANELS = {"host": FRAME, "cutaway": FRAME, "inset": 0, "sticker": (540, 1228), "progress_bar": False}
+PANELS = {"host": FRAME, "cutaway": FRAME, "inset": 0, "sticker": (540, 1228), "progress_bar": False,
+          "page": (1290, 1530)}                         # caption strip left open in a full-screen newspaper page
 SIDECAR = "_layout.json"
 
 

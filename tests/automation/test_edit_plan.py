@@ -20,9 +20,10 @@ class FakeAI:
 
     def generate_json(self, prompt, **kwargs):
         self.prompts.append(prompt)
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
+        answer = self.answer.pop(0) if isinstance(self.answer, list) else self.answer
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
 
 
 def test_prompt_lists_word_ids_and_only_tags_with_images():
@@ -81,6 +82,13 @@ def test_action_photo_on_a_line_about_a_named_player_is_rejected():
     assert ep.named_player_near(_words("aaj koli ne shot maara"), 3) == "koli"
 
 
+def test_no_photo_lands_on_the_name_itself():
+    words = _words("aaj ke is bade match mein sab log Rohit Sharma ke saath the stadium mein yaar bhai sun lo ab")
+    plan = {"events": [{"word": 8, "kind": "stock", "tag": "stadium"}, {"word": 13, "kind": "stock", "tag": "stadium"}]}
+    events, rejected = ep.check_plan(plan, words, 15.0, {"stadium": ["a.jpg"]})
+    assert [e.start for e in events] == [6.5] and rejected[0]["reason"] == "photo on the name Rohit"
+
+
 def test_a_list_where_a_name_belongs_drops_only_that_item():
     words = [{"start": i * 1.0, "end": i + 0.5, "text": "haha"} for i in range(20)]
     style = next(iter(ep.MEME_STYLES))
@@ -88,3 +96,16 @@ def test_a_list_where_a_name_belongs_drops_only_that_item():
                        {"word": 9, "kind": "meme", "style": style}]}
     events, rejected = ep.check_plan(plan, words, 20.0, {})
     assert [e.start for e in events] == [9.0] and len(rejected) == 2
+
+
+def test_an_unreadable_answer_is_asked_once_more():
+    good = json.dumps({"events": [{"word": 5, "kind": "meme", "style": "cooked", "why": "roast"}]})
+    ai = FakeAI([ValueError("cut in the middle"), good])
+    events, evidence = ep.plan_with_llm(WORDS, 15.0, STOCK, ai=ai)
+    assert len(events) == 1 and len(ai.prompts) == 2 and "cut" in evidence["retry"]
+
+
+def test_a_dead_server_is_not_asked_twice():
+    ai = FakeAI(RuntimeError("Connection error."))
+    _, evidence = ep.plan_with_llm(WORDS, 15.0, STOCK, ai=ai)
+    assert len(ai.prompts) == 1 and evidence["planner"].startswith("cue rules")

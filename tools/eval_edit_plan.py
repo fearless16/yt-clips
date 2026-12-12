@@ -1,7 +1,7 @@
 r"""Edit-plan eval: run a planner over the golden set and score it (no rendering).
 
     .venv\Scripts\python.exe tools/eval_edit_plan.py --planner rules
-    .venv\Scripts\python.exe tools/eval_edit_plan.py --planner llm            # local model, ~30 s/case
+    .venv\Scripts\python.exe tools/eval_edit_plan.py --planner llm            # local model, 3 samples, ~15 min
     .venv\Scripts\python.exe tools/eval_edit_plan.py --planner llm --provider deepseek --model deepseek-v4-flash
     .venv\Scripts\python.exe tools/eval_edit_plan.py --planner llm --only bumrah-hammered,kohli-wicket
 
@@ -27,14 +27,15 @@ from automation.broll.newspaper import add_cards  # noqa: E402
 CASES = ROOT / "evals/edit_plan/cases.json"
 
 
-def run(cases, planner, ai=None, thinking=True):
+def run(cases, planner, ai=None, thinking=True, sample=0):
     photos, results = fx.load_stock_index(), []
     for case in cases:
         started, evidence = time.monotonic(), {}
         stock, _ = add_cards(photos, case["words"])  # as post_edit does
         if planner == "llm":
             events, evidence = ep.plan_with_llm(case["words"], case["duration"], stock,
-                                                ai=ai, seed=case["id"], thinking=thinking)
+                                                ai=ai, thinking=thinking,
+                                                seed=f"{case['id']}#{sample}" if sample else case["id"])
         else:
             events = fx.plan_events(case["words"], case["duration"], stock, seed=case["id"])
         result = ev.score_case(case, events, stock)
@@ -72,6 +73,8 @@ def main():
     parser.add_argument("--model", help="override ai.model for this run")
     parser.add_argument("--only", help="comma-separated case ids")
     parser.add_argument("--no-thinking", action="store_true")
+    parser.add_argument("--samples", type=int, default=3,
+                        help="LLM only: answers per case, each with its own seed (the same seed repeats itself)")
     parser.add_argument("--out", default=str(ROOT / "output/evals/edit_plan"))
     args = parser.parse_args()
     cases = json.loads(CASES.read_text(encoding="utf-8"))["cases"]
@@ -87,7 +90,11 @@ def main():
         if args.model:
             ai._model = args.model
         label = f"llm {ai._provider}/{ai._model}{' no-thinking' if args.no_thinking else ''}"
-    results = run(cases, args.planner, ai=ai, thinking=not args.no_thinking)
+    results = []
+    for sample in range(max(1, args.samples) if args.planner == "llm" else 1):
+        part = run(cases, args.planner, ai=ai, thinking=not args.no_thinking, sample=sample)
+        results += part
+        print(f"sample {sample + 1}: score {ev.summarize(part)['score']}", flush=True)
     summary = ev.summarize(results)
     out = Path(args.out) / f"{time.strftime('%Y%m%d-%H%M%S')}-{args.planner}"
     out.mkdir(parents=True, exist_ok=True)

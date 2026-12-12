@@ -24,6 +24,9 @@ DEFAULT_BASE_URL = "http://127.0.0.1:8081/v1"
 # True once this process launched llama-swap; release() then owns stopping it.
 _started_here = False
 
+# The server ensure_ready() checked. None outside a pipeline run, so free_gpu() does nothing there.
+_base: str | None = None
+
 
 def served_models(base_url: str, timeout: float = 3.0) -> set[str]:
     """Model ids llama-swap is configured to serve (listing does not load one)."""
@@ -58,6 +61,8 @@ def ensure_ready(cfg: dict) -> str | None:
     with the command that fixes it when llama-swap stays unreachable or does not
     list the model.
     """
+    global _base
+    _base = None
     ai = cfg.get("ai", {}) or {}
     if ai.get("provider") != "local":
         return None
@@ -94,7 +99,43 @@ def ensure_ready(cfg: dict) -> str | None:
             "fix ai.local_model or ~/llama.cpp/llama-swap.yaml"
         )
     log.info("Local LLM ready: %s serves %s", base, model)
+    _base = base
     return base
+
+
+def _http(url: str, method: str = "GET", timeout: float = 5.0) -> bytes:
+    with urllib.request.urlopen(urllib.request.Request(url, method=method), timeout=timeout) as response:
+        return response.read()
+
+
+def free_gpu() -> bool:
+    """Unload the idle LLM so that Whisper gets the whole GPU. Returns True when it was unloaded.
+
+    Qwen4 holds ~29 of 32 GB, and Whisper beside it spills into shared memory: 45 s of audio took
+    25.7 s with the model loaded and 10.9 s without (2026-12-12, same words). llama-swap loads the
+    model again on the next LLM call (~12 s). A model that is answering someone (a SEO thread,
+    OpenCode) is left alone. Never raises: the worst case is the slow transcription we had before.
+    """
+    if _base is None:
+        return False
+    root = _base.rstrip("/").removesuffix("/v1")
+    try:
+        running = json.loads(_http(f"{root}/running")).get("running") or []
+        if not running:
+            return False
+        for entry in running:
+            if entry.get("state") != "ready":
+                return False  # loading for a request that is waiting
+            slots = json.loads(_http(f"{root}/upstream/{entry['model']}/slots"))
+            if any(slot.get("is_processing") for slot in slots):
+                log.info("GPU not freed for Whisper: %s is answering a request", entry["model"])
+                return False
+        _http(f"{root}/api/models/unload", "POST", timeout=30)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        log.warning("Could not unload the local LLM before Whisper: %r", exc)
+        return False
+    log.info("Local LLM unloaded so that Whisper gets the GPU (the next LLM call loads it again)")
+    return True
 
 
 def release(cfg: dict) -> bool:
@@ -106,7 +147,8 @@ def release(cfg: dict) -> bool:
     failed stop must not turn a finished run into a failure. Returns True when
     the stop script ran.
     """
-    global _started_here
+    global _started_here, _base
+    _base = None
     ai = cfg.get("ai", {}) or {}
     if ai.get("provider") != "local":
         return False

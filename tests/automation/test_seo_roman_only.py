@@ -13,7 +13,7 @@ def test_bad_real_transcript_gives_ascii_title_and_cover():
     assert meta["title"].isascii() and meta["cover_text"].isascii()
     lowered = meta["title"].casefold()
     assert "trade" in lowered and "news" in lowered and "BCCI" in meta["title"]
-    assert 1 <= len(meta["cover_text"].split()) <= 3
+    assert 1 <= len(meta["cover_text"].split()) <= 5
     assert meta["description"].isascii()
 
 

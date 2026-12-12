@@ -1,12 +1,16 @@
 ---
 name: qwen4-structured-output
-description: Exact rules for getting reliable, parseable output from the local Qwen4-35B-A3B (llama-swap, text-only, thinking model, ONE request slot) in yt-clips — JSON schema mode, thinking on/off, validating counts in code, timeouts, concurrency. Use whenever you write or change a prompt, a generate_json call, or any code that consumes LLM output. Load local-model-operating-manual first.
+description: Exact rules for getting reliable, parseable output from the local Qwen4-35B-A3B (llama-swap, thinking model, reads images, ONE request slot) in yt-clips — JSON schema mode, thinking on/off, validating counts in code, timeouts, concurrency. Use whenever you write or change a prompt, a generate_json call, or any code that consumes LLM output. Load local-model-operating-manual first.
 ---
 
 # Qwen4 structured output (verified 2026-12-12 on this machine)
 
 ## Facts (each was measured, not assumed)
-- Endpoint `http://127.0.0.1:8081/v1`, model id `qwen4-35b-a3b`, TEXT-ONLY (no images, no mmproj).
+- Endpoint `http://127.0.0.1:8081/v1`, model id `qwen4-35b-a3b`. It reads images
+  (`--mmproj`, since 2026-12-12): send `image_url` with a `data:image/jpeg;base64,` URL; a 1080x1920 frame is ~2100
+  tokens and 2-6 s. On 3 test frames it read large text well and told a cut-off face from a whole one, but it called a
+  clear phone case "glasses". Use it as a second look at a frame, never as the only check. `utils/ai_client.py` has
+  no image call yet.
 - It is a THINKING model. With default thinking and a small `max_tokens` all tokens go to
   `reasoning_content`, `content` is empty and `finish_reason` is `length`.
 - Non-thinking + `response_format: {"type":"json_schema", ...strict}` returned valid JSON in ~1.2 s / 29 tokens.
@@ -14,17 +18,27 @@ description: Exact rules for getting reliable, parseable output from the local Q
 - Concurrency is SERIAL: 4 simultaneous requests finished at 0.9/2.0/2.9/4.0 s. One slot (`--parallel 1`).
   Parallel threads only queue; they do not speed anything up and a queued request's wall time includes the wait.
 - The model's own counts are WRONG sometimes ("Teen balls, teen wickets!" reported as 3 words, it is 4).
-- GPU: the model holds ~28.7 of 32 GB. Never start a second GPU-heavy job without measuring first.
+- GPU: the model holds ~29.8 of 32 GB. Whisper beside it is 2.3x slower (25.7 s instead of 10.9 s for 45 s of
+  audio), so `utils/local_llm.free_gpu()` unloads an idle model before each whisper.cpp call; the next LLM call loads
+  it again (~12 s). Never start another GPU-heavy job beside it without measuring first.
+- Server flags were measured on a 30k-token transcript: the live ones (`ubatch 512`, MTP depth 2) are the fastest.
+  `ubatch 2048` read the prompt 40 % slower, MTP depth 3 wrote 7 % slower. Do not change them without a new test.
 
 ## Rules
 1. Route through `utils/ai_client.py` (`generate_json`). Do not hand-roll `requests` to port 8081.
 2. Structured, short answers (hooks, labels, picks, ranks): `enable_thinking=false` via
    `extra_body={"chat_template_kwargs":{"enable_thinking": False}}` + `response_format` json_schema (strict).
    Reasoning-heavy planning (editorial discovery, long-form plan): thinking ON, `max_tokens` >= 16384.
-3. Every prompt contains: the task in one sentence, the exact JSON schema, ONE valid example, and the
+3. Pass `generate_json(..., schema=...)`: the local server enforces it while writing, so ids, styles and
+   tags outside the menu are impossible. Examples: `edit_plan.answer_schema`, `longform/plan.answer_schema`.
+   Every prompt contains: the task in one sentence, the exact JSON schema, ONE valid example, and the
    rule "output only that JSON". One task per call.
 4. Never trust a number the model returns. Recompute word counts, durations, indices, and "is this
-   number in the transcript" in code. A mismatch triggers ONE retry with the error text appended, then a
+   number in the transcript" in code.
+   Put new strictness in code first. A longer prompt, a JSON schema and a retry with the reasons were each tried on
+   the edit plan (2026-12-12) and none beat the plain prompt: pooled 1.01 plain, 0.92 longer, 0.88 schema, 0.86
+   schema + retry on two seeds. The same plain prompt scored 0.59 on a third seed, so these gaps are within noise.
+   An unreadable answer gets ONE retry. Thinking counts against `max_tokens`: 4096 cut title answers, use 8192. Then a
    recorded `Held(reason)` — never a silent default (guardrails A13).
 5. Temperature: 0 for extraction/ranking/SEO; the repo default for creative hooks. If a `seed` is sent,
    record it in the evidence JSON.

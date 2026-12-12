@@ -137,11 +137,11 @@ def _cost(group):
 
 
 def group_words(words):
-    """Phrases for (start, end, text) words: new ones at pauses, the rest split into even,
-    readable lines that do not start with a leaning word."""
+    """Phrases for (start, end, text) words: new ones at pauses and after a full stop or question
+    mark, the rest split into even, readable lines that do not start with a leaning word."""
     sentences = []
     for word in words:
-        if sentences and word[0] - sentences[-1][-1][1] <= PAUSE:
+        if sentences and word[0] - sentences[-1][-1][1] <= PAUSE and sentences[-1][-1][2].strip()[-1:] not in (*".?!",):
             sentences[-1].append(word)
         else:
             sentences.append([word])

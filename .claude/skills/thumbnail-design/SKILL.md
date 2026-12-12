@@ -8,11 +8,13 @@ description: How yt-clips Shorts covers/thumbnails must look and what files they
 ## Owner's brief (decided 2026-12-12, do not re-ask)
 - Five permanent styles, made from the owner's reference sheet. They stay; the owner will ask for upgrades over time.
 - The host is CUT OUT of one stream frame: full hair and face in frame, natural face, jacket running to both canvas edges
-  and on behind the title. Never a visible chest cut or a straight body edge.
+  and on behind the title. Never a visible chest cut or a straight body edge. A frame that cuts the hair is used only when
+  no other frame works; a panel beside the head costs only its own columns (`frames.plan_layout` → `head_span`).
 - No pink or purple. Big condensed italic title, slightly tilted, readable at phone-feed size.
 - No real cricketer faces. The owner's photos (`photos/`, `C:\Users\user\Pictures\my photos`) are identity REFERENCE only.
 - Everything is our own HTML/CSS/SVG; copy nothing from other channels. No CDN.
-- Title: Roman Hinglish, 1-3 words (validate `len(text.split())` in code; the LLM miscounts).
+- Cover words: Roman Hinglish, one whole phrase of 3-6 words and at most 30 characters (`COVER_MAX_WORDS`, `COVER_MAX_CHARS` in
+  `automation/artifacts.py`; code counts, the LLM miscounts). How to write them: `content-quality-playbook` section 3b.
 
 ## The five templates (`automation/thumbs/templates/<name>.html`)
 | Name | Look | First choice for |

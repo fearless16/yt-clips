@@ -11,6 +11,7 @@ CFG = {"ai": {"provider": "local", "local_base_url": "http://127.0.0.1:9/v1",
 @pytest.fixture(autouse=True)
 def _no_env(monkeypatch):
     monkeypatch.delenv("LOCAL_LLM_BASE_URL", raising=False)
+    monkeypatch.setattr(local_llm, "_base", None)  # ensure_ready() sets it; put it back after the test
 
 
 def _down(*_a, **_k):
@@ -148,3 +149,48 @@ def test_orchestrator_skips_llm_preflight_when_no_llm_stage_runs(monkeypatch):
     except Exception:
         pass  # later stages may fail on the stub config; only the preflight matters here
     assert not checked
+
+
+@pytest.fixture
+def swap(monkeypatch):
+    """A fake llama-swap: `state` and `busy` describe the loaded model, `calls` what was asked."""
+    import json
+    fake = {"state": "ready", "busy": False, "calls": []}
+
+    def http(url, method="GET", timeout=5.0):
+        fake["calls"].append((method, url))
+        if url.endswith("/running"):
+            return json.dumps({"running": [{"model": "qwen4-35b-a3b", "state": fake["state"]}]
+                               if fake["state"] else []}).encode()
+        return json.dumps([{"is_processing": fake["busy"]}]).encode()
+
+    monkeypatch.setattr(local_llm, "_http", http)
+    monkeypatch.setattr(local_llm, "_base", "http://x:1/v1")
+    return fake
+
+
+def test_an_idle_model_leaves_the_gpu_to_whisper(swap):
+    assert local_llm.free_gpu() is True
+    assert swap["calls"][-1] == ("POST", "http://x:1/api/models/unload")
+
+
+@pytest.mark.parametrize("change", [{"busy": True}, {"state": "starting"}, {"state": None}])
+def test_a_busy_loading_or_absent_model_is_not_unloaded(swap, change):
+    swap.update(change)
+    assert local_llm.free_gpu() is False
+    assert all(method == "GET" for method, _ in swap["calls"])
+
+
+def test_free_gpu_needs_a_run_and_never_raises(monkeypatch, swap):
+    monkeypatch.setattr(local_llm, "_http", _down)
+    assert local_llm.free_gpu() is False
+    monkeypatch.setattr(local_llm, "_http", lambda *a, **k: pytest.fail("no run: the server is not touched"))
+    monkeypatch.setattr(local_llm, "_base", None)
+    assert local_llm.free_gpu() is False
+
+
+def test_only_a_run_on_the_local_model_enables_it(monkeypatch):
+    monkeypatch.setattr(local_llm, "served_models", lambda base: {"qwen4-35b-a3b"})
+    assert local_llm.ensure_ready(CFG) == local_llm._base
+    local_llm.release({"ai": {**CFG["ai"], "local_autostop": "never"}})
+    assert local_llm._base is None

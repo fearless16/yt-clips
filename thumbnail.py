@@ -119,7 +119,7 @@ class ThumbnailGenerator:
             build_covers(clip, output_jpg=output, evidence_path=self._cover_evidence_path,
                          variants=int(self.config.get("variants", 3)))
             return True
-        from automation.artifacts import atomic_json
+        from automation.artifacts import COVER_MAX_WORDS, atomic_json
         from automation.cover_design import compose_cover
         from automation.cover_frames import analyse_candidates
 
@@ -129,8 +129,8 @@ class ThumbnailGenerator:
         if not source.is_file() or start < 0 or end <= start:
             raise ValueError("Invalid source/range for cover")
         cover_text = str(metadata.get("cover_text") or "").strip()
-        if not 1 <= len(cover_text.split()) <= 3:
-            raise ValueError("Cover text needs one to three deliberate words; review instead of guessing/truncating")
+        if not 1 <= len(cover_text.split()) <= COVER_MAX_WORDS:
+            raise ValueError("Cover text needs one to five deliberate words; review instead of guessing/truncating")
         # Full source frames, not the portrait crop: the crop often contains a
         # chat callout, and the analysis needs the whole frame to avoid it.
         count = int(self.config.get("candidate_frames", 16))

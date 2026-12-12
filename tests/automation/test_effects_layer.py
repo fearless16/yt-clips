@@ -136,24 +136,24 @@ def test_reaction_sits_where_the_layout_says_and_the_bar_can_be_off(tmp_path):
     assert f"overlay={540 - half}:{1228 - half}" in graph and "[bar]" not in graph
 
 
-def _photo(start, seconds=2.2):
+def _photo(start, seconds=3.0):
     return fx.Event("stock", start, seconds, "world cup", tag="stadium", image="s.jpg")
 
 
 def test_photo_waits_after_a_shot_change_and_covers_one_at_its_end():
     events, moves = fx.clear_of_cuts([_photo(5.0)], [4.7], 20.0)
-    assert (events[0].start, events[0].duration) == (5.5, 2.2) and moves[0]["to"] == [5.5, 7.7]
-    events, _ = fx.clear_of_cuts([_photo(5.0)], [7.4], 20.0)      # 0.2 s after the photo ends
-    assert events[0].start == 5.0 and events[0].start + events[0].duration == pytest.approx(7.7)
-    events, moves = fx.clear_of_cuts([_photo(5.0)], [2.0, 6.0, 9.0], 20.0)
+    assert (events[0].start, events[0].duration) == (5.5, 3.0) and moves[0]["to"] == [5.5, 8.5]
+    events, _ = fx.clear_of_cuts([_photo(5.0)], [8.2], 20.0)      # 0.2 s after the photo ends
+    assert events[0].start == 5.0 and events[0].start + events[0].duration == pytest.approx(8.5)
+    events, moves = fx.clear_of_cuts([_photo(5.0)], [2.0, 6.0, 9.5], 20.0)
     assert events == [_photo(5.0)] and moves == []                # far away, or hidden behind the photo
     events, _ = fx.clear_of_cuts([_photo(5.0)], [5.1], 20.0)      # shows through the half-faded photo
     assert events[0].start == pytest.approx(5.9)
 
 
 def test_moved_photo_never_touches_the_next_effect_or_the_close():
-    meme = fx.Event("meme", 7.6, 1.4, "haha", emoji="x", text="LMAO")
+    meme = fx.Event("meme", 9.0, 1.4, "haha", emoji="x", text="LMAO")
     events, _ = fx.clear_of_cuts([_photo(5.0), meme], [4.9], 20.0)
-    assert events[0].start == 5.7 and events[0].start + events[0].duration <= 7.3 + 1e-6 and events[1] is meme
-    events, moves = fx.clear_of_cuts([_photo(5.0, 1.2)], [4.9], 7.0)  # the close starts at 5.5
-    assert events == [] and "under 1 s" in moves[0]["reason"]
+    assert events[0].start == 5.7 and events[0].start + events[0].duration <= 8.7 + 1e-6 and events[1] is meme
+    events, moves = fx.clear_of_cuts([_photo(5.0)], [4.9], 9.5)  # the close starts at 8.0
+    assert events == [] and "under 3 s" in moves[0]["reason"]

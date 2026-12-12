@@ -24,6 +24,8 @@ import wave
 from pathlib import Path
 from typing import Optional
 
+from utils import local_llm
+
 ROOT = Path(__file__).resolve().parent.parent
 MODELS_DIR = ROOT / "models"
 
@@ -186,6 +188,7 @@ def run_whisper_cli(wav: Path, *, model_name: str, language: str, scratch: Path,
     cmd = build_command(cli, model, Path(wav), out_base, language=language, beam_size=beam_size,
                         max_context=max_context, threads=threads, processors=processors,
                         dtw=DTW_PRESETS.get(model_name) if dtw else None)
+    local_llm.free_gpu()
     try:
         proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=timeout)

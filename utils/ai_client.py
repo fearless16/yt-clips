@@ -438,8 +438,13 @@ class AIClient:
                       timeout: float = 120, thinking: Optional[bool] = None,
                       temperature: Optional[float] = None,
                       thinking_budget: Optional[int] = None,
-                      seed: Optional[int] = None) -> str:
+                      seed: Optional[int] = None,
+                      schema: Optional[dict] = None) -> str:
         """Strict JSON on the configured route; no silent model/provider fallback.
+
+        ``schema`` (a JSON schema) is enforced by the local server while it writes, so
+        the answer cannot hold a key or a menu value the schema does not allow. Other
+        providers get plain JSON mode; the caller validates either way.
 
         ``seed`` is sent only to the local route (llama.cpp accepts it; verified
         2026-12-12). Inside a ``utils.llm_gate.scope`` the call also waits its turn
@@ -500,6 +505,9 @@ class AIClient:
             # thinking flag, then ai.local_thinking, decides.
             think = bool(reasoning_effort) or (self.local_thinking if thinking is None else thinking)
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": think}}
+            if schema is not None:
+                kwargs["response_format"] = {"type": "json_schema", "json_schema": {
+                    "name": "answer", "strict": True, "schema": schema}}
             if think and thinking_budget is not None and int(thinking_budget) > 0:
                 kwargs["extra_body"]["thinking_budget_tokens"] = int(thinking_budget)
             caller_timeout = timeout

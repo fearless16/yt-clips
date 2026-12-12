@@ -1,0 +1,112 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><title>newspaper page</title>
+<!-- Full-screen newspaper page (owner's reference of 2026-12-12, drawn by our own code).
+     NEWS.band = [top, bottom] is torn out of the page, so the burned-in captions stay readable.
+     No date, no crest, no score, no player's face: those would be claims the clip does not make. -->
+<style>
+@font-face { font-family: Anton; src: url("{{FONT}}"); }
+* { box-sizing: border-box; margin: 0; }
+html, body { background: transparent; }
+body { width: 1080px; height: 1920px; overflow: hidden; position: relative; }
+#world { position: absolute; inset: 0; overflow: hidden; background: #1d110a; }
+#world > * { position: absolute; }
+#wood { inset: 0; width: 100%; height: 100%; }
+.sheet, .photo, .card { filter: drop-shadow(0 14px 18px rgba(0,0,0,.62)); }
+.paper { position: absolute; inset: 0; overflow: hidden; background: linear-gradient(105deg, #d6c39b, #f1e6cb 24%, #ebdcba 62%, #c9b285); }
+.paper::before { content: ""; position: absolute; inset: 0; background:
+  radial-gradient(ellipse at 6% 96%, rgba(110,68,20,.42), transparent 30%),
+  radial-gradient(ellipse at 97% 4%, rgba(110,68,20,.40), transparent 28%); }
+.grain { position: absolute; inset: 0; width: 100%; height: 100%; mix-blend-mode: multiply; opacity: .5; }
+.mast { text-align: center; color: #1d1712; font-family: Georgia, serif; }
+.mast b { display: block; font-size: 78px; line-height: .98; letter-spacing: -2px; white-space: nowrap; }
+.mast i { display: flex; justify-content: space-between; font: 700 23px Georgia, serif; letter-spacing: 3px;
+  border-top: 5px double #2a2119; border-bottom: 5px double #2a2119; padding: 6px 4px 7px; margin-top: 12px; }
+.line { white-space: nowrap; font: 700 200px/1 Georgia, serif; transform-origin: 0 0; }
+.rim, .pic { position: absolute; inset: 0; }
+.rim { background: #f8f2e4; }
+.pic { overflow: hidden; }
+.pic > div { position: absolute; inset: 0; background-size: cover; background-position: center; }
+.pic svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.cols { font: 19px/1.34 Georgia, serif; text-align: justify; color: #3a2e22; column-gap: 24px; overflow: hidden; }
+.card { color: #1d1712; }
+.in { position: absolute; inset: 0; padding: 30px 30px 20px; }
+.sub { font: 700 41px/1.04 Georgia, serif; }
+.item { display: flex; align-items: center; gap: 16px; font: 700 34px/1 Georgia, serif; white-space: nowrap; margin-top: 17px; }
+.sticker { font: 64px/1 Anton; color: #fff; white-space: nowrap; }
+.note { font: 700 20px/1 Arial, sans-serif; letter-spacing: 1px; color: #fff; background: rgba(12,8,5,.74); padding: 8px 14px; border-radius: 9px; }
+#rim { inset: 0; pointer-events: none; }
+</style></head><body><div id="world"></div><svg id="rim" style="position:absolute" width="1080" height="1920"></svg>
+<script>
+const NEWS = {{NEWS}};
+{{PARTS}}
+const W = 1080, H = 1920, [B0, B1] = NEWS.band, seed = NEWS.seed, turn = NEWS.flip ? -1 : 1;
+const at = (x, y, w, h, deg) => `left:${x}px;top:${y}px;width:${w}px;height:${h}px;transform:rotate(${deg}deg);`;
+const sheet = (x, y, w, h, deg, s, dim) => `<div class="sheet" style="${at(x, y, w, h, deg)}"><div class="paper" style="clip-path:${torn(w, h, 8, s)};filter:brightness(${dim})">${grain(s)}</div></div>`;
+const picture = (x, y, w, h, deg, s, layers, art = '') => `<div class="photo" style="${at(x, y, w, h, deg)}"><div class="rim" style="clip-path:${torn(w, h, 8, s)}"></div>` +
+  `<div class="pic" style="clip-path:${torn(w, h, 17, s + 1)}">${layers}${art}</div></div>`;
+const shot = (src, look, extra = '') => `<div style="background-image:url('${src}');filter:${look};${extra}"></div>`;
+// One dry brush stroke from x to x+w, centred on y: bristles of uneven length around a solid core.
+const brush = (x, y, w, h, fill, s) => { const r = rng(s), n = Math.round(h / 5); let out = '';
+  for (let i = 0; i < n; i++) { const yy = y - h / 2 + (i + .5) * h / n, edge = Math.abs(i - n / 2) / (n / 2);
+    const a = x - 4 - r() * 26 * (1 - edge * .4) + edge * 14, b = x + w + r() * 44 * (1 - edge * .4) - edge * 18;
+    out += `<path d="M${a.toFixed(1)} ${yy.toFixed(1)}Q${((a + b) / 2).toFixed(1)} ${(yy - 5 + r() * 4).toFixed(1)} ${b.toFixed(1)} ${(yy - 3 + r() * 5).toFixed(1)}" stroke="${fill}" stroke-width="${(h / n * (1.5 + r() * .7)).toFixed(1)}" stroke-linecap="round" fill="none" opacity="${(edge > .7 ? .55 + r() * .45 : 1).toFixed(2)}"/>`; }
+  return out; };
+// A torn edge right across the page; `dir` is the side the paper is on (-1 above, 1 below).
+const tear = (y, s) => { const r = rng(s); let slow = 0, pts = [];
+  for (let x = -20; x <= W + 20; x += 14) { slow = Math.max(-15, Math.min(15, slow + (r() - .5) * 13)); pts.push([x, y + slow + (r() - .5) * 7]); }
+  return pts; };
+const path = pts => pts.map(p => p[0] + ' ' + p[1].toFixed(1)).join('L');
+
+const measure = document.createElement('canvas').getContext('2d');
+function draw() {
+  measure.font = '64px Anton';
+  if (!document.fonts.check('64px Anton')) return null;
+  const stickerW = measure.measureText(NEWS.sticker).width;
+  const world = document.getElementById('world');
+  // Upper page: masthead, headline, photo, then the two cards pinned over the photo's lower edge.
+  const headY = 214, cap = 138, lineGap = 36, x0 = 74, x1 = 1006, room = x1 - x0;
+  const photoY = headY + 2 * cap + lineGap + 50, cardsY = B0 - 322, seen = cardsY - photoY, photoH = seen + 92;
+  if (seen < 220 || H - B1 < 250) return null;
+  measure.font = '700 200px Georgia';
+  const lines = NEWS.lines.map((t, i) => { const m = measure.measureText(t), high = m.actualBoundingBoxAscent;
+    const sy = cap / high, sx = Math.min(sy * .86, room / m.width);      // condensed, never wider than the page
+    return {t, sx, sy, w: m.width * sx, base: headY + cap + i * (cap + lineGap), high}; });
+  if (lines.some(l => l.sx < l.sy * .42)) return null;                    // squeezed past reading
+  const word = (l, fill) => `<div class="line" style="left:${x0 + (room - l.w) / 2}px;top:${l.base - measure.measureText(l.t).fontBoundingBoxAscent * l.sy}px;` +
+    `line-height:normal;transform:scale(${l.sx},${l.sy});color:${fill}">${l.t}</div>`;
+  const two = NEWS.photos.length > 1 ? shot(NEWS.photos[1], 'sepia(.28) contrast(1.14)', 'clip-path:polygon(56% 0,100% 0,100% 100%,44% 100%)') : '';
+  const PW = 1000, tone = '<div style="background:radial-gradient(ellipse at 50% 42%,transparent 42%,rgba(20,8,0,.6))"></div>';
+  const art = `<svg viewBox="0 0 ${PW} ${photoH}"><g transform="scale(${seen / 620})">${ART[NEWS.art](PW * 620 / seen, 620)}</g></svg>`;
+  const left = [44, 440], right = [520, 452], cards = turn > 0 ? [left[0], right[0]] : [596, 44];
+  const points = NEWS.points.map(p => `<div class="item"><svg width="40" height="40" viewBox="-40 -40 80 80" style="flex:none">${tick(0, 0)}</svg>${p}</div>`).join('');
+  const stickerH = 108, sx = turn > 0 ? 40 : W - 150 - stickerW, sy = B1 + 92;
+  world.innerHTML =
+    `<svg id="wood"><filter id="w" x="0" y="0" width="100%" height="100%"><feTurbulence type="fractalNoise" baseFrequency=".0035 .11" numOctaves="4" seed="${seed % 97}"/><feColorMatrix values=".5 0 0 0 .02  .31 0 0 0 .01  .18 0 0 0 0  0 0 0 0 1"/></filter><rect width="100%" height="100%" filter="url(#w)"/></svg>` +
+    sheet(-40, 10, 1120, 1890, 2.6 * turn, seed + 1, .62) + sheet(-10, 40, 1110, 1860, -2.2 * turn, seed + 2, .78) +
+    sheet(14, 34, 1052, 1852, -.7 * turn, seed + 3, 1) +
+    `<div class="mast" style="left:${x0}px;top:66px;width:${room}px"><b>The Cricket Page</b><i><span>${NEWS.mast}</span><span>SPECIAL EDITION</span></i></div>` +
+    `<svg style="left:0;top:0" width="1080" height="${photoY}">${brush(x0 + (room - lines[0].w) / 2 - 14, headY + cap / 2, lines[0].w + 24, cap + 34, '#f7c81c', seed + 4)}` +
+      `${brush(x0 + (room - lines[1].w) / 2, lines[1].base + 24, lines[1].w, 15, '#c1150f', seed + 5)}</svg>` +
+    word(lines[0], '#14100c') + word(lines[1], '#b5130e') +
+    picture(40, photoY, PW, photoH, 1.1 * turn, seed + 6, shot(NEWS.photos[0], 'sepia(.22) contrast(1.16) saturate(1.12)') + two + tone, art) +
+    `<div class="card" style="${at(cards[0], cardsY, left[1], 314, -2.6 * turn)}"><div class="paper" style="clip-path:${torn(left[1], 314, 8, seed + 8)}">${grain(seed + 8)}</div>` +
+      `<div class="in"><div class="sub">${NEWS.sub}</div><svg width="300" height="16" style="display:block;margin:8px 0 12px">${brush(10, 8, 250, 8, '#c1150f', seed + 9)}</svg>` +
+      `<div style="height:124px;background:url('${NEWS.small}') center/cover;filter:grayscale(1) contrast(1.15)"></div></div></div>` +
+    `<div class="card" style="${at(cards[1], cardsY - 8, right[1], 314, 2.2 * turn)}"><div class="paper" style="clip-path:${torn(right[1], 314, 8, seed + 10)}">${grain(seed + 10)}</div>` +
+      `<div class="in" style="padding-top:30px">${points}</div>` +
+      `<svg style="position:absolute;left:${right[1] / 2 - 30}px;top:-26px;overflow:visible" width="60" height="60"><path d="M34 40L46 62" stroke="#777" stroke-width="5"/><circle cx="30" cy="26" r="21" fill="#c1150f"/><circle cx="24" cy="19" r="7" fill="#ff8d80"/></svg></div>` +
+    // Lower page: the phone's own buttons cover most of it, so it only carries the mood.
+    `<div class="cols" style="left:74px;top:${sy + 130}px;width:932px;height:${H - sy - 170}px;column-count:4;column-fill:auto">${COPY.slice(60)}</div>` +
+    picture(turn > 0 ? 470 : -30, B1 + 40, 640, H - B1 - 70, 1.6 * turn, seed + 12, shot(NEWS.mood, 'contrast(1.1) saturate(1.1)')) +
+    `<svg style="left:0;top:0" width="1080" height="1920"><g transform="rotate(${-3 * turn} ${sx} ${sy})">${brush(sx + 14, sy, stickerW + 46, stickerH, '#b5130e', seed + 13)}</g></svg>` +
+    `<div class="sticker" style="left:${sx + 36}px;top:${sy - 33}px;transform:rotate(${-3 * turn}deg);transform-origin:-36px 33px">${NEWS.sticker}</div>` +
+    `<div class="note" style="left:62px;top:${photoY + 22}px">REPRESENTATIVE IMAGE</div>`;
+  // The torn-out strip, with the paper's white fibre on both edges.
+  const up = tear(B0, seed + 20), down = tear(B1, seed + 21);
+  const hole = `M${path(up)}L${path([...down].reverse())}Z`;
+  world.style.clipPath = `path(evenodd, "M-30 -30H${W + 30}V${H + 30}H-30Z${hole}")`;
+  document.getElementById('rim').innerHTML = `<path d="M${path(up)}" stroke="#fbf6ea" stroke-width="15" fill="none" stroke-linejoin="round"/>` +
+    `<path d="M${path(down)}" stroke="#fbf6ea" stroke-width="15" fill="none" stroke-linejoin="round"/>`;
+  return {photoH, stickerW, points: [...document.querySelectorAll('.item')].every(e => e.scrollWidth <= e.clientWidth + 1),
+          sub: document.querySelector('.sub').scrollHeight};
+}
+</script></body></html>

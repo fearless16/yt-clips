@@ -425,3 +425,20 @@ Evidence: one read-only agent over the pipeline and the Phase 1 diff; every find
 - **face_os:** the root `conftest.py` never collects it; `RUN_FACE_OS_TESTS=1` turns it on for work on face_os itself.
 - **Still open:** real clip a2 starts in the middle of a sound (the cut does not repair it); captions print misheard words.
 - **North star:** not moved. No upload, no new receipt.
+
+## Fix log 2026-12-12: one lost clip and 13 minutes of Whisper (real run 41de83aa, OKbKAHzigC4)
+- **Clip 1 lost** ("Centred layout requires intact source-word alignment"): the transcript word "जॉर्जी" matched the ASR
+  pieces "जोर" and "जी" on both sides of a silence and became one word of 5.4 s. A word now keeps only the ASR piece that
+  matched most of it (`transcript_words._spoken_span`), and a retimed transcript that still has alignment issues falls back
+  to the ASR words instead of failing the clip (`export.py`). Checked on that run's saved data; the clip was not exported again.
+- **Whisper starved by the loaded LLM:** 13 alignment calls took 13 min 14 s of a 33 min run. Same audio: 25.7 s with Qwen4
+  on the GPU, 10.9 s without. `local_llm.free_gpu()` unloads an idle model first and leaves a busy one alone
+  (checked on the live server: loading, answering and idle). The time of a whole run is not measured yet.
+- **Edit-plan prompt:** a longer prompt, an answer schema and a retry with the reasons did not beat the plain prompt on the
+  eval (two seeds), so all three were taken out. A third seed of the plain prompt fell to 0.59: the eval is too noisy to
+  rank small changes. Kept in code: no photo on a player's name, one retry when the answer cannot be read.
+- **"MI Support Nahi":** the cover cap of three words made the model drop who and why. The cover may now have 6 words and 30
+  characters, the title 60; a second LLM call reads both like a stranger and picks the clearest of each
+  (`automation/seo/seo.py`). The title was also cut before its length was judged, so half a title could pass. Owner taste,
+  not a measured view gain.
+- **North star:** not moved by this change itself.

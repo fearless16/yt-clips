@@ -36,6 +36,8 @@ MIN_WORD_SECONDS = 0.04
 # 12,897 cached whisper.cpp words (<=5 s): median 0.052 s per romanised letter.
 SECONDS_PER_LETTER = 0.052
 MIN_INTERPOLATED_SECONDS = 0.2
+# A pause this long inside one word means its letters matched two separate ASR words.
+MAX_PAUSE_IN_WORD = 0.5
 
 
 class TranscriptMismatch(ValueError):
@@ -105,6 +107,25 @@ def _letter_times(asr):
     return starts, ends
 
 
+def _spoken_span(letters, asr_word, letter_start, letter_end):
+    """Time of one transcript word from the ASR letters it matched.
+
+    ASR can split a name in two ("जॉर्जी" -> "जोर" ... "जी") with silence between the
+    parts. One word never holds that silence: it keeps the ASR word that matched most
+    of its letters (run 41de83aa lost a good clip to a "word" of 5.4 s).
+    """
+    letters = sorted(letters)
+    pause = max((letter_start[b] - letter_end[a] for a, b in zip(letters, letters[1:])), default=0.0)
+    first, last = letters[0], letters[-1]
+    if pause > MAX_PAUSE_IN_WORD or letter_end[last] - letter_start[first] > MAX_WORD_SECONDS:
+        parts = {}
+        for letter in letters:
+            parts.setdefault(asr_word[letter], []).append(letter)
+        best = max(parts.values(), key=len)
+        first, last = best[0], best[-1]
+    return letter_start[first], letter_end[last]
+
+
 def transcript_words(cues, asr_segments, start, end):
     """Transcript words retained in [start, end], timed from ASR.
 
@@ -123,6 +144,7 @@ def transcript_words(cues, asr_segments, start, end):
     owner = [i for i, key in enumerate(keys) for _ in key]
     asr_text = "".join(w["key"] for w in asr)
     letter_start, letter_end = _letter_times(asr)
+    asr_word = [i for i, w in enumerate(asr) for _ in w["key"]]
     matched = [[] for _ in tokens]
     blocks = SequenceMatcher(None, "".join(keys), asr_text, autojunk=False).get_matching_blocks()
     for block in blocks:
@@ -130,7 +152,7 @@ def transcript_words(cues, asr_segments, start, end):
             matched[owner[block.a + offset]].append(block.b + offset)
     for token, key, letters in zip(tokens, keys, matched):
         if key and len(letters) / len(key) >= MIN_WORD_MATCH:
-            token["time"] = (letter_start[min(letters)], letter_end[max(letters)])
+            token["time"] = _spoken_span(letters, asr_word, letter_start, letter_end)
             token["timing"] = "asr_letters"
     anchored = [i for i, t in enumerate(tokens) if "time" in t]
     if not anchored:

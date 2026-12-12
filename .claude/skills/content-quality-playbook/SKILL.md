@@ -34,9 +34,17 @@ Default format: **A, match reaction recap**, in chronological order. Use **C, we
 6. **Rights check per segment:** match footage is a minority of the runtime, ≤6 s contiguous, with broadcast audio ducked. Use the face-cam dominant. Use own graphics, never broadcaster logos or clean broadcast stills. For IPL, prefer face-cam only. If a beat needs more footage than this allows, drop the beat and record a Hold. Never use tricks such as mirroring or pitch-shifting.
 7. **Chapters:** one per beat, titled from that beat's own words, first at 00:00, each ≥10 s.
 
+## 3b. Title and cover words: a stranger must get the point in one second
+Owner rule (2026-12-12, taste and clarity; NOT a measured gain, see section 1). "MI Support Nahi" was rejected: nobody knows who or why.
+1. Write the point first as one plain sentence: who or what, what he says about it, the condition.
+2. **Title:** one whole sentence, up to 60 characters, the way he would say it. Keep the person, the verb and "agar/toh/nahi". No report words ("wali baat", "pe taane").
+3. **Cover:** 3-6 short words, up to 30 characters, a small complete sentence that names who or what it is about. Never keywords side by side. It makes the same point as the title.
+4. Read only the title and cover. If you cannot say what the clip claims, rewrite them.
+Code: `automation/seo/seo.py` (`SYSTEM` writes 5 pairs, `CHECK` reads them like a stranger and picks the clearest title and the clearest cover separately, code limits the length). Do not copy old channel titles: 213 Shorts are too few to show which wording works.
+
 ## 4. Thumbnail templates (one family, many archetypes)
 **Shorts covers (owner, 2026-12-12): the `thumbnail-design` skill wins over this section** - one host frame, its own blur at
-the bottom, wrapped Roman title of 1-3 words, no second picture. The table below is for choosing the mood, and for long-form ideas.
+the bottom, wrapped Roman cover phrase of 3-6 words, no second picture. The table below is for choosing the mood, and for long-form ideas.
 
 These are long-form ideas. Shorts covers use the five built templates in skill `thumbnail-design`.
 

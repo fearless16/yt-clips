@@ -82,8 +82,8 @@ def _spread(rgb: np.ndarray, weight: np.ndarray, sigmas=(3, 9, 30, 90)) -> np.nd
     return out / np.maximum(got, 1e-3)[..., None]
 
 
-def cut_host(path: Path | str, window: list[int], face: list[int], segment_fn=None) -> Cutout:
-    """`window` and `face` are native source pixels. Raises CutoutFailed with the numbers when the mask is unusable."""
+def cut_host(path: Path | str, window: list[int], face: list[int], segment_fn=None, head_span=None) -> Cutout:
+    """`window`, `face` and `head_span` (frames.plan_layout) are native source pixels. Raises CutoutFailed with the numbers when the mask is unusable."""
     import cv2
     from PIL import Image
     segment = segment_fn or person_probability
@@ -123,6 +123,14 @@ def cut_host(path: Path | str, window: list[int], face: list[int], segment_fn=No
     grow = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (25, 25))
     fill = cv2.GaussianBlur(cv2.dilate(fill[:H], grow).astype(np.float32), (0, 0), 2)
     alpha = np.maximum(alpha * cv2.dilate(host, np.ones((15, 15), np.uint8)), fill)
+
+    if head_span:                                                     # beside the head: another panel, not the host
+        left, right, split = (round((v - o) * k) for v, o in zip(head_span, (x, x, y)))
+        left, right = max(0, left), min(W, right)
+        crossing = sum(int((alpha[:split, at] > .5).sum()) for at, cut in ((left, left > 0), (right - 1, right < W)) if cut)
+        if crossing > .04 * fh:
+            raise CutoutFailed("a panel beside the head covers a part of the host")
+        alpha[:split, :left] = alpha[:split, right:] = 0
 
     rows = np.flatnonzero((alpha[:, max(0, fx):fx + fw] > .5).mean(1) > .08)
     hair_top = int(rows[0])

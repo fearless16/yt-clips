@@ -158,6 +158,10 @@ def check_plan(plan, words, duration, stock, *, seed="", **limits):
             if name:
                 rejected.append({"item": item, "reason": f"action photo on a line about {name}"})
                 continue
+            name = None if item["tag"] in newspaper.TOPICS else named_player_near(words, index, 0.0, 0.0)
+            if name:  # any photo that lands on the name itself reads as that player
+                rejected.append({"item": item, "reason": f"photo on the name {name}"})
+                continue
             option = ("stock", item["tag"])
         else:
             rejected.append({"item": item, "reason": "kind/style/tag not on the menu"})
@@ -171,7 +175,9 @@ def check_plan(plan, words, duration, stock, *, seed="", **limits):
 
 
 def plan_with_llm(words, duration, stock, *, ai=None, seed="", thinking=True):
-    """(events, evidence). The LLM picks moments; code checks and places them."""
+    """(events, evidence). The LLM picks moments; code checks and places them.
+
+    An answer nobody can read is asked for once more; a pick that breaks a rule is only dropped."""
     evidence = {"planner": "local LLM edit plan", "rejected": []}
     started = time.monotonic()
     try:
@@ -181,15 +187,23 @@ def plan_with_llm(words, duration, stock, *, ai=None, seed="", thinking=True):
         evidence["model"] = f"{getattr(ai, '_provider', '?')}/{getattr(ai, '_model', '?')}"
         # SEO threads use the same single LLM slot; ungated, this call's timeout would count their queue time.
         from utils import llm_gate
-        with llm_gate.stage_scope(getattr(ai, "_provider", ""), priority=llm_gate.PRIORITY_EDIT_PLAN,
-                                  label=f"edit_plan:{seed}", budget_s=300) as gate:
-            raw = ai.generate_json(build_prompt(words, duration, stock), system_instruction=SYSTEM,
-                                   max_tokens=8192, timeout=300, thinking=thinking, temperature=0.3)
-        if gate is not None:
-            evidence["llm_gate"] = gate.evidence()
-        plan = json.loads(raw)
-        events, evidence["rejected"] = check_plan(plan, words, duration, stock, seed=seed)
-        evidence["proposed"] = len(plan.get("events", []))
+        for last in (False, True):
+            try:
+                with llm_gate.stage_scope(getattr(ai, "_provider", ""), priority=llm_gate.PRIORITY_EDIT_PLAN,
+                                          label=f"edit_plan:{seed}", budget_s=300) as gate:
+                    raw = ai.generate_json(build_prompt(words, duration, stock), system_instruction=SYSTEM,
+                                           max_tokens=8192, timeout=300, thinking=thinking and not last,
+                                           temperature=0.3)
+                if gate is not None:
+                    evidence["llm_gate"] = gate.evidence()
+                plan = json.loads(raw)
+                events, evidence["rejected"] = check_plan(plan, words, duration, stock, seed=seed)
+                break
+            except ValueError as exc:  # unreadable; a dead server is no ValueError and goes to the cue rules
+                if last:
+                    raise
+                evidence["retry"] = f"{type(exc).__name__}: {exc}"[:300]
+        evidence["proposed"] = len(plan["events"])
         evidence["why"] = [str(item.get("why", ""))[:160] for item in plan["events"]
                            if isinstance(item, dict)]
     except Exception as exc:  # the cue rules still give the Short its effects
