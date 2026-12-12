@@ -9,8 +9,8 @@ Plan and open TODOs: `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`, `docs/ROADMAP-2026
 # Full run, local only (no upload)
 .venv\Scripts\python.exe -m automation.cli <youtube-url> --source-scoped --skip-instagram
 
-# Full run + Drive sync + scheduled YouTube upload
-.venv\Scripts\python.exe -m automation.cli <youtube-url> --source-scoped --sync --upload --schedule --skip-instagram
+# Full run + scheduled YouTube upload
+.venv\Scripts\python.exe -m automation.cli <youtube-url> --source-scoped --upload --schedule --skip-instagram
 
 # Re-run later stages on an existing batch
 .venv\Scripts\python.exe -m automation.cli <url> --skip-download --skip-transcribe --skip-highlight --skip-export --export-dir shorts/<batch>

@@ -22,8 +22,8 @@ Double-click se ye hota hai:
 [1/3] Mode menu:
         1) NEW RUN  — URL poochega → download, transcribe, select,
                       export, SEO. Upload? alag se y/N poochhta hai.
-        2) QUICK    — existing input\video.mp4 + transcript reuse,
-                      local export only
+        2) QUICK    — Enter: pehle se downloaded stream (input\<video-id>\),
+                      no download, no upload
         3) DRY RUN  — saare external APIs stubbed, sirf plumbing check
 [2/3] OAuth check only if upload requested
 [3/3] Truthful outcome + artifact paths + pause
@@ -32,8 +32,8 @@ Double-click se ye hota hai:
 | Mode | Command jo chalta hai | Upload? |
 |---|---|---|
 | NEW RUN | `automation.cli "<URL>" --source-scoped --skip-instagram` | ❌ local drafts |
-| NEW RUN + upload | `automation.cli "<URL>" --source-scoped --sync --upload --schedule --skip-instagram` | scheduled slots, only after rights/release checks |
-| QUICK | `automation.cli "https://youtu.be/local" --skip-download --skip-transcribe` | ❌ |
+| NEW RUN + upload | `automation.cli "<URL>" --source-scoped --upload --schedule --skip-instagram` | scheduled slots, only after rights/release checks |
+| QUICK (Enter) | `-X utf8 -m automation.cli "<URL>" --skip-download --source-scoped --skip-instagram` | ❌ |
 | DRY RUN | `dry_run.py "https://youtu.be/test" --skip-download --skip-transcribe` | ❌ |
 
 **Ek hi dwaar:** `.venv/Scripts/python.exe -m automation.cli` — Windows entry
@@ -79,7 +79,7 @@ for verified checks and remaining production limitations.
 
 **NEW RUN outputs:** clips + `<clip>_metadata.json` → `shorts/<source-id>/<batch>/`;
 input, transcript and selection YAML also live under their source ID. The earlier
-canonical `input/video.mp4` is not overwritten. Legacy QUICK/direct CLI without
+canonical `input/video.mp4` is not overwritten. Direct CLI without
 `--source-scoped` retains its configured paths. Logs → `logs/pipeline.log`.
 
 Stock ranges are decoded frame-by-frame for dark transitions before selection;

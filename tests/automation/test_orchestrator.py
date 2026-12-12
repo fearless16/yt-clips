@@ -106,7 +106,7 @@ def test_one_click_windows_script_uses_canonical_safe_cli():
     assert 'set /p "UPLOAD=' in script
     assert '/i "%UPLOAD%"=="y"' in script
     assert (
-        '"%PY%" -m automation.cli "%URL%" --source-scoped --sync --upload --schedule --skip-instagram'
+        '"%PY%" -m automation.cli "%URL%" --source-scoped --upload --schedule --skip-instagram'
         in script
     )
     assert (
@@ -114,8 +114,8 @@ def test_one_click_windows_script_uses_canonical_safe_cli():
         in script
     )
     assert (
-        '"%PY%" -m automation.cli "https://youtu.be/local" '
-        '--skip-download --skip-transcribe --skip-instagram'
+        '"%PY%" -X utf8 -m automation.cli "%URL%" '
+        '--skip-download --source-scoped --skip-instagram'
         in script
     )
 
@@ -142,7 +142,7 @@ def test_windows_launcher_checks_oauth_only_for_explicit_upload():
     assert "setup_auth.py" not in script
     assert script.index(":upload") < script.index("ensure_fresh_tokens(True)")
     assert script.index("ensure_fresh_tokens(True)") < script.index(
-        '"%PY%" -m automation.cli "%URL%" --source-scoped --sync --upload --schedule --skip-instagram'
+        '"%PY%" -m automation.cli "%URL%" --source-scoped --upload --schedule --skip-instagram'
     )
 
 
@@ -151,10 +151,10 @@ def test_windows_launcher_propagates_pipeline_failures():
         encoding="utf-8"
     )
     commands = [
-        '"%PY%" -m automation.cli "%URL%" --source-scoped --sync --upload --schedule --skip-instagram',
+        '"%PY%" -m automation.cli "%URL%" --source-scoped --upload --schedule --skip-instagram',
         '"%PY%" -m automation.cli "%URL%" --source-scoped --skip-instagram',
-        ('"%PY%" -m automation.cli "https://youtu.be/local" '
-         '--skip-download --skip-transcribe --skip-instagram'),
+        ('"%PY%" -X utf8 -m automation.cli "%URL%" '
+         '--skip-download --source-scoped --skip-instagram'),
         ('"%PY%" dry_run.py "https://youtu.be/test" '
          '--skip-download --skip-transcribe'),
     ]
