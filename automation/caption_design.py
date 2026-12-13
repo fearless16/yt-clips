@@ -7,6 +7,7 @@ The 1080x320 PNG is a transport canvas, not a visible 320px caption slab.
 import html
 import re
 from pathlib import Path
+from utils.fonts import OXANIUM
 
 DESIGN_VERSION = "neon-reference-v2"
 CANVAS = (1080, 320)
@@ -53,10 +54,9 @@ MEASURE_CAPTION_JS = """() => {
 
 
 def caption_font() -> Path:
-    font = Path(__file__).resolve().parents[1] / "assets/fonts/oxanium/Oxanium-Variable.ttf"
-    if not font.is_file():
+    if not OXANIUM.is_file():
         raise FileNotFoundError("Bundled OFL Oxanium font missing")
-    return font
+    return OXANIUM
 
 
 def caption_lines(text: str) -> list[str]:

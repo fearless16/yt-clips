@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -10,6 +11,9 @@ from shorts_intelligence.config import RuntimeConfig
 from shorts_intelligence.completeness import completeness_status, completeness_value
 from shorts_intelligence.policy import SelectionPolicy
 from shorts_intelligence.store import ShortsStore
+
+
+MODEL_MAX_AGE_DAYS = 7
 
 
 def record_exported(
@@ -126,32 +130,23 @@ def shadow_status(root_config: dict[str, Any]) -> dict[str, Any]:
         }
 
 
-def recommendation_context(root_config: dict[str, Any]) -> str:
-    """Return evidence-only prompt context; empty means no proven channel signal."""
+def stale_model_warning(root_config: dict[str, Any], now: datetime | None = None) -> str | None:
+    """Return a message when the model that adjusts selection is too old, else None."""
     config = RuntimeConfig.from_mapping(root_config)
     if not config.enabled:
-        return ""
+        return None
     with ShortsStore(config.db_path, channel_id=config.channel_id) as store:
         model = store.latest_model()
-        recommendations = store.active_recommendations(config.max_recommendations)
-    if not model or not recommendations:
-        return ""
-    lines = [
-        f"Evidence base: {int(model['observations'])} cricket Shorts from this channel."
-    ]
-    for item in recommendations:
-        lines.append(
-            "- {name}={value}: supported positive effect {effect:.3f} "
-            "(lower bound {lower:.3f}, n={n}).".format(
-                name=item["feature_name"],
-                value=item["feature_value"],
-                effect=float(item["effect"]),
-                lower=float(item["effect_lower_bound"]),
-                n=int(item["sample_count"]),
-            )
-        )
-    lines.append("Treat these as soft channel priors; transcript and verified match facts remain authoritative.")
-    return "\n".join(lines)
+    if model is None:
+        return None
+    fitted_at = datetime.fromisoformat(model["fitted_at"])
+    age_days = ((now or datetime.now(timezone.utc)) - fitted_at).days
+    if age_days <= MODEL_MAX_AGE_DAYS:
+        return None
+    return (
+        f"Shorts Intelligence model is {age_days} days old (fitted {fitted_at.date()}); "
+        "newer Shorts are not learned yet. Run: python -m shorts_intelligence sync"
+    )
 
 
 def apply_selection_policy(

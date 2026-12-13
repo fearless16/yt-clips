@@ -9,7 +9,6 @@ separate from the Drive auth in utils/drive_auth.py.
 """
 import _fix_encoding  # noqa: F401 — force UTF-8 on Windows cp1252
 
-import os
 import json
 import sys
 import time
@@ -28,13 +27,11 @@ from automation.youtube_delivery import (
     require_private_staging, require_future_schedule, wait_for_processing,
 )
 
-cfg = load_config()
-log = get_logger("upload", cfg["logging"]["log_file"], cfg["logging"]["level"])
+log = get_logger("upload")
 
 try:
     from googleapiclient.discovery import build
     from googleapiclient.http import MediaFileUpload
-    from google_auth_oauthlib.flow import InstalledAppFlow
     from google.auth.transport.requests import Request
     from google.oauth2.credentials import Credentials
 except ImportError:
@@ -77,6 +74,7 @@ def _validate_shorts_video(video_path: Path) -> bool:
     YouTube Data API uploads Shorts through the normal videos.insert endpoint.
     YouTube classifies them as Shorts when the file is square/vertical and short.
     """
+    cfg = load_config()
     if not cfg["youtube"].get("enforce_shorts_eligibility", True):
         return True
 
@@ -366,6 +364,7 @@ def upload_video(
 
 
 def _complete_delivery(youtube, video, metadata, cover, artifacts, receipt):
+    cfg = load_config()
     video_id = receipt["video_id"]
     try:
         if receipt["status"] == "THUMBNAIL_PENDING":
@@ -399,49 +398,136 @@ def _complete_delivery(youtube, video, metadata, cover, artifacts, receipt):
         raise DeliveryIncompleteError(video_id, f"{phase} incomplete: {exc}") from exc
 
 
+def _usable_cover(video: Path) -> Optional[Path]:
+    """The clip's cover, or None: it is best-effort and never blocks the video (C8)."""
+    if not load_config().get("thumbnail", {}).get("enabled", True):
+        return None
+    cover = thumbnail_path(video)
+    try:
+        validate_thumbnail(cover)
+    except (OSError, ValueError) as exc:
+        log.warning("Custom cover unusable for %s, uploading without it: %s", video.name, exc)
+        return None
+    return cover
+
+
+def _read_metadata(video: Path, metadata: Path) -> Tuple[Dict, Tuple[str, str, List[str]]]:
+    """(metadata file, outgoing title/description/tags)."""
+    try:
+        with metadata.open("r", encoding="utf-8") as handle:
+            meta = json.load(handle)
+        if not isinstance(meta, dict):
+            raise ValueError("Metadata must be a JSON object")
+        return meta, _prepare_upload_metadata(meta, video)
+    except (OSError, ValueError) as exc:
+        raise UploadRejected(f"Delivery preflight failed: {exc}") from exc
+
+
+def _require_release(video: Path, metadata: Path) -> None:
+    """Hold the upload unless the reviewed package is approved, when reviews are required."""
+    if not load_config().get("release_review", {}).get("required", False):
+        return
+    from automation.release_review import require_ready
+    # Approval binds the canonical metadata file, not an arbitrary override.
+    if metadata.resolve() != video.with_name(f"{video.stem}_metadata.json").resolve():
+        raise UploadRejected("Release held: metadata path differs from reviewed package")
+    try:
+        require_ready(video)
+    except ValueError as exc:
+        raise UploadRejected(str(exc)) from exc
+
+
+def _resolve_intent(receipt: Optional[Dict], privacy: str, publish_at: Optional[str]) -> Dict:
+    """Delivery intent for this call; an existing receipt must still match it."""
+    youtube_cfg = load_config().get("youtube", {})
+    try:
+        intent = delivery_intent(
+            privacy, publish_at, notify_subscribers=youtube_cfg.get("notify_subscribers", True),
+            previous=receipt["intent"] if receipt is not None else None)
+        if receipt is None:
+            require_future_schedule(intent)
+        elif intent != receipt["intent"]:
+            raise ValueError("Delivery intent/settings changed (privacy, schedule or notifications); explicit reconciliation required")
+        return intent
+    except (ValueError, TypeError) as exc:
+        if receipt is not None:
+            raise DeliveryIncompleteError(receipt["video_id"], str(exc)) from exc
+        raise UploadRejected(f"Delivery intent preflight failed: {exc}") from exc
+
+
+def _request_body(youtube, meta: Dict, title: str, description: str, tags: List[str]) -> Dict:
+    cfg = load_config()
+    youtube_cfg = cfg.get("youtube", {})
+    # Validate category against assignable categories (avoids invalidCategoryId).
+    category_id = _assignable_category_id(
+        youtube, cfg["youtube"]["category_id"], region=youtube_cfg.get("region_code", "IN"))
+    return {
+        "snippet": {
+            "title": title[:100] if title else "Shorts",
+            "description": _truncate_bytes(description, 5000),
+            "tags": tags,
+            "categoryId": category_id,
+        },
+        "status": {
+            # Never expose or schedule a video before thumbnail/release checks.
+            "privacyStatus": "private",
+            "selfDeclaredMadeForKids": youtube_cfg.get("self_declared_made_for_kids", False),
+            # Synthetic-media disclosure: per-clip metadata wins over the config default.
+            "containsSyntheticMedia": bool(
+                meta.get("contains_synthetic_media", youtube_cfg.get("contains_synthetic_media", False))),
+        },
+    }
+
+
+def _insert_video(youtube, video: Path, body: Dict, media_body, receipt: Dict) -> None:
+    """Send the video and record its ID in the receipt."""
+    # Persist intent BEFORE insert: an ambiguous timeout must never cause a
+    # second insert on the next invocation. Do not mutate reviewed metadata.
+    save_receipt(video, receipt)
+    response = youtube.videos().insert(
+        part=",".join(body.keys()),
+        body=body,
+        media_body=media_body,
+        notifySubscribers=receipt["intent"]["notify_subscribers"],
+    ).execute()
+    video_id = response.get("id") if isinstance(response, dict) else None
+    if not isinstance(video_id, str) or not video_id.strip():
+        raise ValueError("Insert returned no valid video ID; outcome unknown, reconcile before retry")
+    receipt.update(video_id=video_id, status="THUMBNAIL_PENDING")
+    save_receipt(video, receipt)
+    log.info("Video received by YouTube: %s; thumbnail delivery still pending", video_id)
+
+
+def _insert_failure(exc: Exception, video: Path, receipt: Dict) -> UploadRejected:
+    """Explain a failed insert, and clear the receipt only when no video can exist."""
+    status, reason = _http_error(exc)
+    detail = f"{type(exc).__name__}: {str(exc) or repr(exc)}"
+    if status is None or not 400 <= status < 500 or receipt.get("video_id") is not None:
+        # Timeouts/5xx are ambiguous: keep VIDEO_UPLOAD_UNKNOWN, never re-insert blindly.
+        return UploadRejected(f"Insert outcome unknown, receipt kept for reconciliation: {detail}")
+    # A 4xx on insert is a definitive refusal: no video exists, so the
+    # pre-insert receipt must not hold this clip forever.
+    try:
+        receipt_path(video).unlink(missing_ok=True)
+    except OSError as unlink_error:
+        log.error("Could not clear refused-insert receipt: %s", unlink_error)
+    stop = reason in _STOP_BATCH_REASONS or status in (401, 403, 429)
+    return UploadRejected(f"YouTube refused insert ({status} {reason}): {detail}", stop_batch=stop)
+
+
 def _upload_video(video_path, metadata_path, privacy, publish_at):
-    """
-    Upload a single video to YouTube.
+    """Check the package, then insert the video or resume its recorded delivery.
 
-    Args:
-        video_path: Path to the MP4 file
-        metadata_path: Path to the SEO metadata JSON
-        privacy: YouTube privacy status (private/unlisted/public)
-        publish_at: ISO 8601 datetime for scheduled publishing
-
-    Returns:
-        YouTube video ID on success, None on failure
+    Returns the YouTube video ID; every failure raises with its real reason.
     """
-    # ─── Pre-flight Checks ───────────────────────────────────────────────────
+    cfg = load_config()
     v_path = Path(video_path)
     m_path = Path(metadata_path)
     if not m_path.exists():
         raise UploadRejected(f"Metadata file not found: {metadata_path}")
-    cover = thumbnail_path(v_path) if cfg.get("thumbnail", {}).get("enabled", True) else None
-    if cover is not None:
-        try:
-            validate_thumbnail(cover)
-        except (OSError, ValueError) as exc:
-            # The cover is best-effort; it never blocks the video (C8).
-            log.warning("Custom cover unusable for %s, uploading without it: %s", v_path.name, exc)
-            cover = None
-    try:
-        with m_path.open("r", encoding="utf-8") as handle:
-            meta = json.load(handle)
-        if not isinstance(meta, dict):
-            raise ValueError("Metadata must be a JSON object")
-        title, clean_desc, all_tags = _prepare_upload_metadata(meta, v_path)
-    except (OSError, ValueError) as exc:
-        raise UploadRejected(f"Delivery preflight failed: {exc}") from exc
-    if cfg.get("release_review", {}).get("required", False):
-        from automation.release_review import require_ready
-        # Approval binds the canonical metadata file, not an arbitrary override.
-        if m_path.resolve() != v_path.with_name(f"{v_path.stem}_metadata.json").resolve():
-            raise UploadRejected("Release held: metadata path differs from reviewed package")
-        try:
-            require_ready(v_path)
-        except ValueError as exc:
-            raise UploadRejected(str(exc)) from exc
+    cover = _usable_cover(v_path)
+    meta, (title, description, tags) = _read_metadata(v_path, m_path)
+    _require_release(v_path, m_path)
     if not _validate_shorts_video(v_path):
         raise UploadRejected("Not Shorts-eligible (orientation/duration/probe); see log")
 
@@ -451,18 +537,7 @@ def _upload_video(video_path, metadata_path, privacy, publish_at):
     if receipt is None and meta.get("youtube_video_id"):
         raise DeliveryIncompleteError(meta["youtube_video_id"],
                                       "Legacy upload ID exists without a bound receipt; reconcile, do not re-upload")
-    try:
-        intent = delivery_intent(
-            privacy, publish_at, notify_subscribers=cfg.get("youtube", {}).get("notify_subscribers", True),
-            previous=receipt["intent"] if receipt is not None else None)
-        if receipt is not None and intent != receipt["intent"]:
-            raise ValueError("Delivery intent/settings changed (privacy, schedule or notifications); explicit reconciliation required")
-        if receipt is None:
-            require_future_schedule(intent)
-    except (ValueError, TypeError) as exc:
-        if receipt is not None:
-            raise DeliveryIncompleteError(receipt["video_id"], str(exc)) from exc
-        raise UploadRejected(f"Delivery intent preflight failed: {exc}") from exc
+    intent = _resolve_intent(receipt, privacy, publish_at)
     if receipt is not None and receipt.get("status") == "COMPLETE":
         return receipt["video_id"]
 
@@ -474,76 +549,22 @@ def _upload_video(video_path, metadata_path, privacy, publish_at):
         log.info("Resuming %s for existing video %s; no video insert", receipt["status"], receipt["video_id"])
         return _complete_delivery(youtube, v_path, m_path, cover, artifacts, receipt)
 
-    # Validate category against assignable categories (avoids invalidCategoryId).
-    category_id = _assignable_category_id(
-        youtube, cfg["youtube"]["category_id"],
-        region=cfg.get("youtube", {}).get("region_code", "IN"),
-    )
-    # Synthetic-media disclosure: default false, but allow per-clip metadata or
-    # config override (e.g. AI-generated thumbnails/voiceover/clips).
-    contains_synthetic = bool(
-        meta.get("contains_synthetic_media",
-                 cfg.get("youtube", {}).get("contains_synthetic_media", False))
-    )
-
-    body = {
-        "snippet": {
-            "title": title[:100] if title else "Shorts",
-            "description": _truncate_bytes(clean_desc, 5000),
-            "tags": all_tags,
-            "categoryId": category_id,
-        },
-        "status": {
-            # Never expose or schedule a video before thumbnail/release checks.
-            "privacyStatus": "private",
-            "selfDeclaredMadeForKids": cfg.get("youtube", {}).get("self_declared_made_for_kids", False),
-            "containsSyntheticMedia": contains_synthetic,
-        },
-    }
-
+    body = _request_body(youtube, meta, title, description, tags)
     log.info(f"🚀 Uploading to YouTube: {title[:80]}...")
 
     chunk_mb = int(cfg.get("youtube", {}).get("upload_chunk_size_mb", 8))
     media_body = MediaFileUpload(video_path, chunksize=chunk_mb * 1024 * 1024, resumable=False)
+    receipt = {"schema_version": RECEIPT_VERSION, "channel_id": channel_id, "artifacts": artifacts,
+               "intent": intent,
+               "status": "VIDEO_UPLOAD_UNKNOWN", "video_id": None,
+               "thumbnail": {"status": "PENDING" if cover is not None else "DISABLED"}}
     try:
-        # Persist intent BEFORE insert: an ambiguous timeout must never cause a
-        # second insert on the next invocation. Do not mutate reviewed metadata.
-        receipt = {"schema_version": RECEIPT_VERSION, "channel_id": channel_id, "artifacts": artifacts,
-                   "intent": intent,
-                   "status": "VIDEO_UPLOAD_UNKNOWN", "video_id": None,
-                   "thumbnail": {"status": "PENDING" if cover is not None else "DISABLED"}}
-        save_receipt(v_path, receipt)
-        insert_request = youtube.videos().insert(
-            part=",".join(body.keys()),
-            body=body,
-            media_body=media_body,
-            notifySubscribers=intent["notify_subscribers"],
-        )
-        response = insert_request.execute()
-        video_id = response.get("id") if isinstance(response, dict) else None
-        if not isinstance(video_id, str) or not video_id.strip():
-            raise ValueError("Insert returned no valid video ID; outcome unknown, reconcile before retry")
-        receipt.update(video_id=video_id, status="THUMBNAIL_PENDING")
-        save_receipt(v_path, receipt)
-        log.info("Video received by YouTube: %s; thumbnail delivery still pending", video_id)
+        _insert_video(youtube, v_path, body, media_body, receipt)
         return _complete_delivery(youtube, v_path, m_path, cover, artifacts, receipt)
     except DeliveryIncompleteError:
         raise
-    except Exception as e:
-        status, reason = _http_error(e)
-        detail = f"{type(e).__name__}: {str(e) or repr(e)}"
-        if status is not None and 400 <= status < 500 and receipt and receipt.get("video_id") is None:
-            # A 4xx on insert is a definitive refusal: no video exists, so the
-            # pre-insert receipt must not hold this clip forever.
-            try:
-                receipt_path(v_path).unlink(missing_ok=True)
-            except OSError as unlink_error:
-                log.error("Could not clear refused-insert receipt: %s", unlink_error)
-            stop = reason in _STOP_BATCH_REASONS or status in (401, 403, 429)
-            raise UploadRejected(f"YouTube refused insert ({status} {reason}): {detail}",
-                                 stop_batch=stop) from e
-        # Timeouts/5xx are ambiguous: keep VIDEO_UPLOAD_UNKNOWN, never re-insert blindly.
-        raise UploadRejected(f"Insert outcome unknown, receipt kept for reconciliation: {detail}") from e
+    except Exception as exc:
+        raise _insert_failure(exc, v_path, receipt) from exc
     finally:
         media_body.stream().close()
 

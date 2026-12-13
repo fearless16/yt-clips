@@ -7,11 +7,9 @@ If a token cannot be refreshed silently, tells the user to run setup_auth.py.
 
 from pathlib import Path
 
-from utils.config import load_config
 from utils.logger import get_logger
 
-cfg = load_config()
-log = get_logger("token_refresh", cfg["logging"]["log_file"], cfg["logging"]["level"])
+log = get_logger("token_refresh")
 
 TOKEN_FILES = {
     "drive_token.json": ["https://www.googleapis.com/auth/drive.file"],

@@ -3,6 +3,7 @@ import time
 from unittest.mock import patch, MagicMock
 import utils.ai_client as ai_module
 from utils.ai_client import AIClient, classify_error, ErrorCategory
+from utils.config import load_config
 
 
 @pytest.fixture(autouse=True)
@@ -11,7 +12,7 @@ def _isolated_providers(monkeypatch):
     for key in ("DEEPSEEK_API_KEY", "NVIDIA_API_KEY", "GROQ_API_KEY",
                 "OPENCODE_ZEN_API_KEY", "OPENCODE_API_KEY"):
         monkeypatch.setenv(key, "")
-    monkeypatch.setitem(ai_module._cfg, "ai", {
+    monkeypatch.setitem(load_config(), "ai", {
         "provider": "opencode", "model": "mimo-v2.5-pro",
         "retry_base_delay_seconds": 0, "retry_max_delay_seconds": 0,
     })
@@ -109,7 +110,6 @@ class FakeRateLimitError(Exception):
 def test_classify_rate_limit_and_retry_after():
     e = FakeRateLimitError(retry_after=12)
     assert classify_error(e) == ErrorCategory.RATE_LIMIT
-    assert AIClient._is_rate_limited(e) is True
 
 def test_429_sets_cooldown_from_retry_after():
     reset_shared_state()
@@ -241,7 +241,7 @@ def test_token_bucket_cooldown_is_per_provider():
 def test_token_bucket_capacity_is_config_driven():
     reset_shared_state()
     fake_cfg = {"ai": {"rate_limit": {"capacity": 3, "refill_per_sec": 0.0}}, "logging": {}}
-    with patch("utils.ai_client._cfg", fake_cfg):
+    with patch("utils.ai_client.load_config", return_value=fake_cfg):
         # Use a provider NOT in PROVIDER_RATE_LIMITS to test config-driven path
         prov, model = "test_prov", "m"
         ok = sum(1 for _ in range(10) if AIClient._check_and_consume_token(prov, model))

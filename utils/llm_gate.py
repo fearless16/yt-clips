@@ -32,13 +32,9 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-PRIORITY_EDITORIAL = 0
 PRIORITY_CAPTIONS = 0
 PRIORITY_SEO = 1
 PRIORITY_EDIT_PLAN = 2
-PRIORITY_RANKER = 3
-PRIORITY_LONGFORM = 4
-
 DEFAULTS = {"enabled": True, "seed": "derived", "temperature": 0.0,
             "cache": True, "cache_dir": ".llm-cache"}
 
@@ -208,9 +204,6 @@ class Scope:
                               "service_s": round(time.monotonic() - started, 3)})
         self._cache_put(digest, model, content)
         return content
-
-    def cache_hits(self) -> int:
-        return sum(1 for r in self.requests if r["cache"] == "hit")
 
     def evidence(self) -> dict:
         """Stable fields only (no timings, no cache state): safe inside artifacts."""

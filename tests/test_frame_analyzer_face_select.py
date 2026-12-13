@@ -10,6 +10,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 from frame_analyzer import _apply_top_padding, select_face_crop, analyze_clip
+from utils.config import load_config
 
 
 def _face(x=10, y=20, w=80, h=90, conf=0.9, dynamic=False):
@@ -128,7 +129,6 @@ class TestAnalyzeClipEmptyFacesRegression:
             "guest_cam_off": False,
             "has_black_panel": False,
             "black_panel_side": None,
-            "chat_overlay": None,
         }
 
         with patch.object(fa, "_sample_brightness_series", return_value=np.array([100.0] * 10)), \
@@ -138,7 +138,7 @@ class TestAnalyzeClipEmptyFacesRegression:
              patch.object(fa, "detect_dead_air", return_value={"has_dead_air": False}), \
              patch.object(fa, "_get_video_dimensions", return_value={"width": 1920, "height": 1080}), \
              patch.object(fa, "_detect_face_at_timestamp", return_value=None), \
-             patch.dict(fa.cfg, {"layout": {"has_facecam": True, "facecam": {"x": 0, "y": 800, "width": 320, "height": 180}}}, clear=False):
+             patch.dict(load_config(), {"layout": {"has_facecam": True, "facecam": {"x": 0, "y": 800, "width": 320, "height": 180}}}, clear=False):
             result = analyze_clip(str(video), 0.0, 10.0, clip_id="reg")
 
         strategy = result["export_strategy"]
@@ -152,8 +152,8 @@ def test_obstructive_source_lower_third_is_detected():
 
     # Detector unit test: force the guard on regardless of runtime config
     # (production config may intentionally disable it).
-    original_guard = fa.cfg.get("layout", {}).get("source_overlay_guard", {})
-    fa.cfg.setdefault("layout", {})["source_overlay_guard"] = {
+    original_guard = load_config().get("layout", {}).get("source_overlay_guard", {})
+    load_config().setdefault("layout", {})["source_overlay_guard"] = {
         **original_guard, "enabled": True,
     }
     try:
@@ -165,4 +165,4 @@ def test_obstructive_source_lower_third_is_detected():
         assert fa._is_obstructive_lower_third(frame) is True
         assert fa._is_obstructive_lower_third(np.full((180, 320), 100, dtype=np.uint8)) is False
     finally:
-        fa.cfg["layout"]["source_overlay_guard"] = original_guard
+        load_config()["layout"]["source_overlay_guard"] = original_guard

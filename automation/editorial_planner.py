@@ -437,6 +437,7 @@ def _recover_speech_rejections(answer, aligned, proposals, video_path, config, c
         try:
             item = align_candidate(video_path, original, config, cache_dir, allow_boundary_review=True,
                                    plan=remaining)
+            require_clean(item.get("text"))  # fresh ASR again: it may hear what the earlier pass garbled
             if overlaps_any_previous(item["start"], item["end"], decision.get("previous_windows", []),
                                      config.get("clip_selection", {}).get("dedup_overlap_threshold", .6)):
                 raise ValueError("Recovered speech overlaps previous export")
@@ -482,6 +483,20 @@ def _review_text(item, segments):
     # Recomputed every review: a boundary repair moves start/end.
     item.update(review_text=text, review_text_evidence=evidence)
     return text, evidence["text_source"]
+
+
+def _drop_banned_text(aligned, segments, decision):
+    """Leave out a cut whose transcript text holds a slur. Captions are written from this text, and the
+    earlier checks can miss it: transcript cues overlap in time, so the cut may hold words of a cue
+    that was not chosen, and Whisper may have misheard the word (2026-12-13, a real run)."""
+    kept = []
+    for item in aligned:
+        try:
+            require_clean(_review_text(item, segments)[0])
+            kept.append(item)
+        except ValueError as exc:
+            decision["alignment_holds"].append({"cue_range": [item["start"], item["end"]], "reason": str(exc)})
+    return kept
 
 
 def _retained_scripts(aligned):
@@ -597,7 +612,7 @@ def curate_clips(segments, candidates, video_path, config, context, evidence_pat
                         aligned.append(resolved)
                 except (ValueError, RuntimeError, OSError) as exc:
                     decision["alignment_holds"].append({"cue_range": list(pair), "reason": str(exc)})
-            aligned = _repair_boundaries(aligned, requests, config, decision)
+            aligned = _drop_banned_text(_repair_boundaries(aligned, requests, config, decision), segments, decision)
             if not aligned:
                 # Malformed/invented evidence needs review, not more speculative calls.
                 if decision["proposal_holds"] and not proposals:
@@ -615,7 +630,8 @@ def curate_clips(segments, candidates, video_path, config, context, evidence_pat
             if round_number == 0 and len(result) < target:
                 recovered = _recover_speech_rejections(answer, aligned, proposals, video_path,
                                                        config, cache_dir, decision)
-                recovered = _repair_boundaries(recovered, requests, config, decision)
+                recovered = _drop_banned_text(_repair_boundaries(recovered, requests, config, decision),
+                                              segments, decision)
                 if recovered:
                     replacements = {tuple(item["source_cue_ids"]): item for item in recovered}
                     aligned = [replacements.get(tuple(item["source_cue_ids"]), item) for item in aligned]
@@ -640,7 +656,8 @@ def curate_clips(segments, candidates, video_path, config, context, evidence_pat
     # owner (never auto-approved) instead of returning nothing (A6, C13).
     lost = proposals and "response" not in decision
     if not result and (decision.get("error") or lost) and settings.get("heuristic_fallback", True):
-        result = _heuristic_fallback(candidates, video_path, config, cache_dir, context, target, decision)
+        result = _drop_banned_text(
+            _heuristic_fallback(candidates, video_path, config, cache_dir, context, target, decision), segments, decision)
         decision["fallback"]["trigger"] = "provider_error" if decision.get("error") else "proposals_lost_in_alignment"
     decision["target_shortfall"] = max(0, target-len(result))
     decision["status"] = "TEXT_REVIEWED" if result and not decision.get("fallback") and not decision.get("held_selections") and not decision.get("unexplained_candidate_ids") else "REVIEW"

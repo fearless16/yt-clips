@@ -19,6 +19,7 @@ import logging
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from utils.fonts import ANTON as FONT
 
 log = logging.getLogger(__name__)
 
@@ -26,7 +27,6 @@ ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = Path(__file__).resolve().parent / "templates/news.html"
 PAGE_TEMPLATE = TEMPLATE.with_name("page.html")
 PARTS = TEMPLATE.with_name("news_parts.js")
-FONT = ROOT / "assets/fonts/anton/Anton-Regular.ttf"
 CACHE = ROOT / "temp/newspaper"
 SIZE, PAGE_SIZE = (1920, 1080), (1080, 1920)
 SMALL_PHOTO, MOOD_PHOTOS = "568a62", ("f76b4d", "f90464")   # the page's side picture; sunset or floodlights
@@ -48,6 +48,8 @@ class Topic:
     mast: str = "CRICKET NEWS"
 
 
+_SRI = r"sri|shri|shree|siri"
+_MAKE = r"ban(?:[aentw](?!rj)\w*|ke|kar)?"      # banao, banega, ban gaya; not Bangladesh, banda, Banerjee
 _NOT_SURE = r"nahi|nahin|nhi|not|never|agar|if|shayad|maybe|kaash"
 TOPICS = {
     "news_big_update": Topic(
@@ -58,7 +60,7 @@ TOPICS = {
         ("INDIA", "WINS!"), "newspaper INDIA WINS!: the words say India has won",
         r"jeet (?:gaya|gayi|gaye|liya|li)|jeeta|jeeti|jeete|won|wins", (("f2cbec",), ("5d893a",)),
         "Jashn ka mahaul", ("Batting", "Bowling", "Fielding", "Team spirit"), "JEET GAYE!", "star",
-        needs=r"india|bharat", never=_NOT_SURE + r"|haar\w*|lost"),
+        needs=r"india|bharat", never=_NOT_SURE + r"|haar\w*|lost|toss"),    # winning the toss is not winning
     "news_squad": Topic(
         ("SQUAD", "ANNOUNCED"), "newspaper SQUAD ANNOUNCED: the words say a team or squad was announced",
         r"announce|announced|ailaan|elaan|ghoshna|ghoshit|declared?", (("33a0bf",), ("568a62",)),
@@ -79,7 +81,7 @@ TOPICS = {
         ("KAUN HAI", "CAPTAIN?"), "newspaper KAUN HAI CAPTAIN?: the words ask or argue who should be captain",
         r"captain|captaincy|kaptaan|kaptan|kaptaani|kaptani", (("33a0bf",), ("568a62",)),
         "Captaincy par behes", ("Leadership", "Experience", "Form", "Team ka bharosa"), "KAUN BANEGA?", "squad",
-        needs=r"ban\w*|hat\w*|kaun|next|naya|nahi|nahin|chhod\w*|chahiye|change|captaincy|kaptaani|kaptani", mast="TEAM NEWS"),
+        needs=_MAKE + r"|hat(?! ?tri)|hat(?:a\w*|o|na|ne|eg\w*|wa\w*)|kaun|next|naya|nahi|nahin|chhod\w*|chahiye|change|captaincy|kaptaani|kaptani", mast="TEAM NEWS"),
     "news_statement": Topic(
         ("BADA", "BAYAAN!"), "newspaper BADA BAYAAN!: the speaker makes a firm personal vow or a big statement",
         r"seedhi baat|pakki baat|kasam se|likh (?:ke|kar|lo)|guarantee|bayaan|bayan|statement|"
@@ -87,7 +89,7 @@ TOPICS = {
         "Seedhi baat, no bakwaas", ("Dil ki baat", "Koi filter nahi", "Fans sochenge", "Tum batao"), "SEEDHI BAAT!", "quote"),
     "news_lanka": Topic(
         ("LANKA", "LAGA DI!"), "newspaper LANKA LAGA DI!: the speaker says one side or player was wrecked (lanka laga di)",
-        r"lanka (?:lag\w*|laga)|dhajjiya\w*|dhulai|dho (?:diya|daala)", (("f76b4d",), ("41e8e1",)),
+        r"lanka (?:lag (?:ga|ja|chuk)\w*|lag(?!a+t|bhag|t)\w+(?! (?:tha|ki|jaise)\b))|dhajjiya\w*|dhulai|dho (?:diya|daala)", (("f76b4d",), ("41e8e1",)),
         "Ek spell, sab khatam", ("Wickets", "Pressure", "Momentum", "Scoreboard"), "LANKA LAG GAYI!", "none"),
     "news_collapse": Topic(
         ("BATTING", "COLLAPSE!"), "newspaper BATTING COLLAPSE!: the words say a batting side fell apart",
@@ -97,7 +99,7 @@ TOPICS = {
         ("NAYA", "RECORD?"), "newspaper NAYA RECORD?: the words are about breaking or making a record",
         r"records?", (("5ff205",), ("f76b4d",)),
         "Record book khuli", ("Runs", "Wickets", "Average", "Legacy"), "RECORD KHATRE ME!", "star",
-        needs=r"tod\w*|toot\w*|bana\w*|naya|break|broke|broken"),
+        needs=r"tod(?!ay)\w*|toot\w*|bana\w*|naya|break|broke|broken"),
     "news_debate": Topic(
         ("BADI", "BEHES!"), "newspaper BADI BEHES!: the words compare two players or teams",
         r"compare|comparison|behtar|better (?:hai|kaun|than|player|batsman|batter|bowler|captain)|kaun better|goat",
@@ -116,9 +118,19 @@ TOPICS = {
 }
 
 
+def _plain(words, start, end):
+    """The words as plain text. Sri Lanka becomes one word: the country is not "lanka laga di"."""
+    said = []
+    for index in range(max(0, start), min(len(words), end)):
+        text = re.sub(r"[^\w\s]", " ", words[index]["text"]).strip().lower()
+        if text.startswith("lanka") and index and _says(_SRI, words[index - 1]["text"].lower()):
+            text = "sri" + text
+        said.append(re.sub(rf"\b(?:{_SRI}) lanka\b", "srilanka", text))
+    return " ".join(said)
+
+
 def _near(words, index, wider=0):
-    around = words[max(0, index - WORDS_BEFORE - wider):index + WORDS_AFTER + wider + 1]
-    return " ".join(re.sub(r"[^\w\s]", " ", w["text"]).strip() for w in around).lower()
+    return _plain(words, index - WORDS_BEFORE - wider, index + WORDS_AFTER + wider + 1)
 
 
 def _says(pattern, text):
@@ -140,7 +152,7 @@ def spoken(tag, words, index):
 
 def cue_tag(words, index, stock):
     """For the cue rules: the topic whose cue begins at this word, or None."""
-    ahead = " ".join(w["text"] for w in words[index:index + 3]).lower()
+    ahead = _plain(words, index, index + 3)
     return next((tag for tag, topic in TOPICS.items() if stock.get(tag)
                  and re.match(rf"(?:{topic.cue})\b", ahead) and spoken(tag, words, index) is None), None)
 

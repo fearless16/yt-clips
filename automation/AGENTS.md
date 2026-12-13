@@ -7,10 +7,10 @@
 > `references/cancer-register.md` (known blockers with file:line evidence).
 > Cutting work → `.claude/skills/shorts-cut-quality/SKILL.md`.
 > Publishing work → `.claude/skills/shorts-publish-path/SKILL.md`.
-> Never edit `face_os/` from automation work.
+> Face OS is a separate project (`../face-os`): never edit it from automation work.
 
-`automation/orchestrator.py` runs ingest, transcript, cricket-only selection,
-export, SEO, upload, telemetry, and canonical DB persistence.
+`automation/orchestrator.py` runs the stages in `automation/stages/`: ingest (with the transcript), preflight,
+select, export, finish (the edit), package (SEO and covers) and publish. `state.py` holds what they share.
 
 Learning ownership belongs exclusively to `shorts_intelligence/`:
 

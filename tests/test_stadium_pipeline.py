@@ -4,15 +4,16 @@ import copy
 import json
 import shutil
 import subprocess
-from pathlib import Path
 from unittest.mock import Mock
 
 import numpy as np
 import pytest
 from PIL import Image
 
-from automation.cricket_gameplay import (STADIUM_COMPOSITION, load_library, select_gameplay,
+from automation.compositions import STADIUM_COMPOSITION
+from automation.cricket_gameplay import (load_library, select_gameplay,
     sha256, credit_text, append_gameplay_credit)
+from utils.config import load_config
 
 
 def fixture_library(tmp_path, media=None, crop=None):
@@ -36,9 +37,8 @@ def fixture_library(tmp_path, media=None, crop=None):
 
 
 def test_default_and_cli_select_approved_profile():
-    from automation.config import load
     from automation.cli import setup_argparse
-    config = load()
+    config = load_config()
     # Owner decision 2026-12-09: the centred 16:9 layout is the default; stadium stays selectable.
     assert config["export"]["composition"] == "cricket-centre-16x9-v1"
     assert config["export"]["gameplay_manifest"] == "input/gameplay/library-clean-v2.json"
@@ -117,21 +117,21 @@ def test_ea_preference_is_deterministic_and_does_not_override_rights_or_duration
 
 def test_stadium_forces_its_caption_style_without_mutating_config(monkeypatch):
     import export
-    before = copy.deepcopy(export.cfg)
-    options,enabled,required = export._caption_options({"composition":STADIUM_COMPOSITION})
+    before = copy.deepcopy(load_config())
+    options,enabled,required = export.caption_options({"composition":STADIUM_COMPOSITION})
     assert enabled and required and options["style"] == "stadium-reference-v1"
-    assert before == export.cfg
+    assert before == load_config()
 
 
 def test_explicit_portrait_filter_uses_analysis_profile_not_default(monkeypatch):
     import export
-    monkeypatch.setitem(export.cfg["export"],"composition",STADIUM_COMPOSITION)
+    monkeypatch.setitem(load_config()["export"],"composition",STADIUM_COMPOSITION)
     analysis = {"source_dimensions":{"width":2560,"height":1440},"export_strategy":{
         "is_screen_share":True,"use_solo_frame":False,"active_crop":{
             "x":852,"y":0,"width":810,"height":1440,
             "face_x":967,"face_y":454,"face_w":580,"face_h":829}}}
     analysis["composition"] = "portrait-caption-v1"
-    assert "[portrait_sharp]scale=1080:" in export._build_enhance_stack(analysis,use_logo=False)
+    assert "[portrait_sharp]scale=1080:" in export.build_enhance_stack(analysis,use_logo=False)
 
 
 def test_real_caption_font_bounds_and_timing_grouping(tmp_path):
@@ -162,7 +162,7 @@ def test_oversized_word_is_held_not_dropped_or_shrunk(tmp_path):
 
 def test_missing_production_manifest_fails_before_any_download(monkeypatch,tmp_path):
     from automation import orchestrator
-    monkeypatch.setattr(orchestrator,"_CONFIG",{"export":{"composition":STADIUM_COMPOSITION,
+    monkeypatch.setattr(orchestrator,"load_config",lambda: {"export":{"composition":STADIUM_COMPOSITION,
                          "gameplay_manifest":str(tmp_path/"missing.json")}})
     download = Mock(side_effect=AssertionError("No paid/network work allowed"))
     monkeypatch.setattr("download.download",download)
@@ -173,7 +173,7 @@ def test_missing_production_manifest_fails_before_any_download(monkeypatch,tmp_p
 
 def test_unknown_profile_cannot_silently_fall_back(monkeypatch):
     from automation import orchestrator
-    monkeypatch.setattr(orchestrator,"_CONFIG",{"export":{"composition":"typo-layout"}})
+    monkeypatch.setattr(orchestrator,"load_config",lambda: {"export":{"composition":"typo-layout"}})
     result = orchestrator.run("https://youtu.be/test")
     assert result.failures == ["Unknown composition: typo-layout"]
 
@@ -187,7 +187,7 @@ def test_missing_edit_cannot_hide_gameplay_release_checks(tmp_path):
 
 def test_explicit_portrait_override_is_forwarded(monkeypatch,tmp_path):
     from automation import orchestrator
-    monkeypatch.setattr(orchestrator,"_CONFIG",{"export":{"composition":STADIUM_COMPOSITION},
+    monkeypatch.setattr(orchestrator,"load_config",lambda: {"export":{"composition":STADIUM_COMPOSITION},
         "paths":{"shorts":str(tmp_path)},"thumbnail":{"enabled":False}})
     render = Mock(return_value=[])
     monkeypatch.setattr("export.export_all",render)
@@ -199,14 +199,14 @@ def test_explicit_portrait_override_is_forwarded(monkeypatch,tmp_path):
 
 
 def test_private_finalization_package_is_not_a_resumable_production_batch(tmp_path):
-    from automation.orchestrator import _existing_exports
+    from automation.stages.export import existing_exports
     batch = tmp_path/"final"
     batch.mkdir()
     (batch/"clip.mp4").write_bytes(b"private final layout")
     (batch/"finalization.json").write_text('{"publication_authorized":false}')
-    assert _existing_exports(str(tmp_path)) == []
+    assert existing_exports(str(tmp_path)) == []
     with pytest.raises(ValueError,match="not a production"):
-        _existing_exports(str(tmp_path),str(batch))
+        existing_exports(str(tmp_path),str(batch))
 
 
 def test_attribution_is_idempotent_and_overflow_is_not_truncated(tmp_path):
@@ -232,6 +232,7 @@ def test_seo_retry_retains_gameplay_attribution(tmp_path,monkeypatch):
     assert json.loads((tmp_path/"clip_metadata.json").read_text())["description"].endswith(credit_text(selected))
 
 
+@pytest.mark.slow
 def test_default_dry_run_really_exercises_stadium_evidence():
     import dry_run
     result = dry_run.dry_run("https://youtu.be/test",skip_download=True,skip_transcribe=True,
@@ -242,6 +243,7 @@ def test_default_dry_run_really_exercises_stadium_evidence():
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"),reason="Real media integration requires FFmpeg")
+@pytest.mark.slow
 def test_real_two_moment_production_batch_crops_panels_audio_qc_and_release(tmp_path,monkeypatch):
     import export
     from automation.cricket_gameplay import count_distinct_exports
@@ -255,11 +257,11 @@ def test_real_two_moment_production_batch_crops_panels_audio_qc_and_release(tmp_
             "-f","lavfi","-i",f"sine=frequency={freq}:duration=8","-c:v","libx264","-c:a","aac",
             "-shortest",str(path)],check=True,capture_output=True,timeout=60)
     manifest,_ = fixture_library(tmp_path,game)
-    monkeypatch.setitem(export.cfg,"paths",{**export.cfg["paths"],"shorts":str(tmp_path/"shorts"),"temp":str(tmp_path/"scratch")})
-    monkeypatch.setitem(export.cfg,"export",{**export.cfg["export"],"composition":STADIUM_COMPOSITION,
+    monkeypatch.setitem(load_config(),"paths",{**load_config()["paths"],"shorts":str(tmp_path/"shorts"),"temp":str(tmp_path/"scratch")})
+    monkeypatch.setitem(load_config(),"export",{**load_config()["export"],"composition":STADIUM_COMPOSITION,
         "max_workers":1,"encoder_preset":"ultrafast","captions":{"enabled":True,"require_word_timing":True}})
     monkeypatch.setattr(export,"analyze_clip",lambda *a,**k:{"export_strategy":{},"layout":{}})
-    monkeypatch.setattr(export,"_get_best_encoder",lambda:"libx264")
+    monkeypatch.setattr(export,"get_best_encoder",lambda:"libx264")
     highlights = {}
     for i,start in enumerate((0,4),1):
         words = [{"word":w,"roman":w,"start":start+j*.5+.05,"end":start+j*.5+.45,"probability":.99}
@@ -267,10 +269,10 @@ def test_real_two_moment_production_batch_crops_panels_audio_qc_and_release(tmp_
         highlights[f"clip{i}"] = {"start":start,"end":start+2,"text":"India cricket batting wins",
             "complete_thought":True,"semantic_review":"text_only","speech_segments":[
                 {"start":start,"end":start+2,"text":"India cricket batting wins","words":words}]}
-    before = copy.deepcopy(export.cfg)
+    before = copy.deepcopy(load_config())
     clips = export.export_all(highlights,str(source),generate_seo=False,composition=STADIUM_COMPOSITION,
                               gameplay_manifest=str(manifest))
-    assert len(clips) == count_distinct_exports(clips) == 2 and export.cfg == before
+    assert len(clips) == count_distinct_exports(clips) == 2 and load_config() == before
     for clip in clips:
         evidence = json.loads(clip.with_name(clip.stem+"_gameplay.json").read_text())
         assert evidence["media_sha256"] == sha256(clip) and evidence["composition"] == STADIUM_COMPOSITION

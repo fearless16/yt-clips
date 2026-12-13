@@ -5,6 +5,7 @@ import json
 import pytest
 
 import thumbnail
+from utils.config import load_config
 
 
 def seed_clip(directory, stem):
@@ -18,7 +19,7 @@ def seed_clip(directory, stem):
 
 @pytest.mark.parametrize("outcome", ["exception", "false", "missing", "empty", "partial"])
 def test_batch_reports_generation_failures_and_continues(tmp_path, monkeypatch, outcome):
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
     seed_clip(tmp_path, "bad")
     seed_clip(tmp_path, "good")
 
@@ -45,7 +46,7 @@ def test_batch_reports_generation_failures_and_continues(tmp_path, monkeypatch, 
 
 
 def test_existing_cover_and_failed_seo_are_preserved_as_distinct_outcomes(tmp_path, monkeypatch):
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
     clip = seed_clip(tmp_path, "existing")
     invalid = seed_clip(tmp_path, "failed")
     invalid.with_name("failed_seo_failed.json").write_text("{}")
@@ -61,7 +62,7 @@ def test_existing_cover_and_failed_seo_are_preserved_as_distinct_outcomes(tmp_pa
 
 
 def test_disabled_thumbnails_report_no_attempts(tmp_path, monkeypatch):
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"enabled": False})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": False})
     seed_clip(tmp_path, "clip")
     monkeypatch.setattr(thumbnail, "ThumbnailGenerator", lambda: pytest.fail("disabled"))
     result = thumbnail.process_all_thumbnails(str(tmp_path))
@@ -69,7 +70,7 @@ def test_disabled_thumbnails_report_no_attempts(tmp_path, monkeypatch):
 
 
 def test_empty_existing_cover_is_reported_without_overwriting_owner_file(tmp_path, monkeypatch):
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
     seed_clip(tmp_path, "empty")
     cover = tmp_path / "empty_thumb.jpg"
     cover.touch()
@@ -85,7 +86,7 @@ def test_empty_existing_cover_is_reported_without_overwriting_owner_file(tmp_pat
 def test_generation_cannot_overwrite_cover_staged_while_it_was_rendering(tmp_path, monkeypatch):
     from PIL import Image
     from automation.youtube_delivery import stage_thumbnail, sha256
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
     clip = seed_clip(tmp_path, "portrait")
     approved = tmp_path / "approved.jpg"
     Image.new("RGB", (360, 640), "navy").save(approved)
@@ -108,7 +109,7 @@ def test_generation_cannot_overwrite_cover_staged_while_it_was_rendering(tmp_pat
 def test_generator_cannot_install_cover_while_upload_holds_delivery_lock(tmp_path, monkeypatch):
     from automation.youtube_delivery import delivery_lock
     from pathlib import Path
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
     clip = seed_clip(tmp_path, "portrait")
     def generate(self, video, metadata, output):
         Path(output).write_bytes(b"fixture generated cover")
@@ -120,11 +121,12 @@ def test_generator_cannot_install_cover_while_upload_holds_delivery_lock(tmp_pat
     assert result.failures and "locked" in result.failures[0]
 
 
+@pytest.mark.slow
 def test_discarded_source_cover_cannot_replace_approved_cover_evidence(tmp_path, monkeypatch):
     from pathlib import Path
     from PIL import Image, ImageDraw
     from automation.youtube_delivery import stage_thumbnail, sha256
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
     clip = seed_clip(tmp_path, "portrait")
     source = tmp_path / "source.raw"
     source.write_bytes(b"fixture source; decoder is stubbed")

@@ -13,6 +13,7 @@ import pytest
 
 from automation.speech_alignment import alignment_issues
 from shorts_intelligence.completeness import completeness_value, set_completeness
+from utils.config import load_config
 
 
 def words(start=10, count=20):
@@ -160,6 +161,41 @@ def test_word_review_may_trim_bad_edge_but_cannot_keep_or_skip_it(tmp_path, keep
         assert completeness_value(result[0]) is None
 
 
+@pytest.mark.parametrize("said, kept", [("kaisa player hai", 1), ("kaisa चांडाल player hai", 0)])
+def test_a_slur_heard_only_by_the_recovery_pass_holds_the_clip(monkeypatch, said, kept):
+    from automation import editorial_planner as planner
+    cues = ["a", "b"]
+    monkeypatch.setattr(planner, "alignment_plan", lambda config: [("medium", 2.0), ("large", 2.0)])
+    monkeypatch.setattr(planner, "align_candidate", lambda *a, **k: {
+        "start": 10.0, "end": 30.0, "text": said, "source_cue_ids": cues, "alignment_attempts": []})
+    prior = {"source_cue_ids": cues, "alignment_attempts": [{"model": "medium", "context": 2.0}]}
+    decision = {}
+    recovered = planner._recover_speech_rejections({"rejected": [{"candidate_id": 1, "reason": "garbled asr"}]},
+                                                   [prior], [{"source_cue_ids": cues}], "v.mp4", {}, "cache", decision)
+    record = decision["speech_recoveries"][0]
+    assert len(recovered) == kept and record["status"] == ("PENDING_TEXT_REVIEW" if kept else "HOLD")
+    assert kept or "slur" in record["error"]
+
+
+def test_a_slur_from_an_overlapping_cue_holds_only_that_clip():
+    """Real run 2026-12-13: the slur sat in the cue before the chosen ones and Whisper misheard it."""
+    from automation.editorial_planner import _drop_banned_text
+    segments = [{"start": 8.0, "end": 14.0, "text": "आपको चांडाल नुमा एक"},
+                {"start": 11.0, "end": 16.0, "text": "खिलाड़ी के बारे में"},
+                {"start": 40.0, "end": 45.0, "text": "बुमराह बहुत अच्छा गेंदबाज है"}]
+
+    def clip(start, words):
+        spoken = [{"start": start + i, "end": start + i + .8, "word": w, "probability": .9} for i, w in enumerate(words)]
+        return {"start": start, "end": start + len(words), "text": " ".join(words),
+                "speech_segments": [{"start": start, "end": start + len(words), "words": spoken}]}
+
+    bad = clip(9.0, ["चान्टाल", "नुमा", "एक", "खिलाड़ी", "के", "बारे", "में"])
+    good = clip(40.0, ["बुमराह", "बहुत", "अच्छा", "गेंदबाज", "है"])
+    decision = {"alignment_holds": []}
+    assert _drop_banned_text([bad, good], segments, decision) == [good]
+    assert "चांडाल" in bad["review_text"] and len(decision["alignment_holds"]) == 1
+
+
 @pytest.mark.parametrize("case_index", [0, 1])
 def test_recorded_failed_run_remains_held_after_retry_not_silently_sanitized(tmp_path, monkeypatch, case_index):
     from automation.speech_alignment import align_candidate
@@ -186,7 +222,7 @@ def test_dry_run_exercises_required_word_timing_instead_of_disabling_it(monkeypa
     original = export.export_all
 
     def checked(*args, **kwargs):
-        observed.append(export.cfg["export"]["captions"]["require_word_timing"])
+        observed.append(load_config()["export"]["captions"]["require_word_timing"])
         return original(*args, **kwargs)
 
     monkeypatch.setattr(export, "export_all", checked)
@@ -200,13 +236,13 @@ def test_dry_run_exercises_required_word_timing_instead_of_disabling_it(monkeypa
 
 def test_successful_exports_survive_a_sibling_failure(tmp_path, monkeypatch):
     import export
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"],
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"],
         "composition": "portrait-caption-v1",
         "captions": {"enabled": False, "require_word_timing": False}, "max_workers": 1})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {"export_strategy": {}})
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *a: True)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "validate_av_sync", lambda *a: True)
 
     def render(source, start, end, output, *args, **kwargs):
         if start == 30:
@@ -231,7 +267,7 @@ def test_dry_run_detects_unrecoverable_asr_instead_of_passing_zero_exports(monke
     result = dry_run.dry_run("https://youtu.be/test", skip_download=True, skip_transcribe=True)
     assert not result["exported"]
     assert result["failures"]
-    assert not dry_run._print_validation_report(result)
+    assert not dry_run.print_report(result)
 
 
 def test_dry_run_catches_missing_speech_artifacts_even_if_renderer_claims_success(monkeypatch):
@@ -250,18 +286,18 @@ def test_dry_run_catches_missing_speech_artifacts_even_if_renderer_claims_succes
     assert len(result["exported"]) == 3
     assert result["validation"]["word_aligned_exports"] == 0
     assert any("acceptance: word alignment" in error for error in result["failures"])
-    assert not dry_run._print_validation_report(result)
+    assert not dry_run.print_report(result)
 
 
 @pytest.mark.parametrize("reviewed", [True, False])
 def test_reviewed_reserve_fills_failed_export_without_rerendering_success(tmp_path, monkeypatch, reviewed):
     import export
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"],
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"],
         "composition": "portrait-caption-v1", "captions": {"enabled": False, "require_word_timing": False}})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {"export_strategy": {}})
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *a: True)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "validate_av_sync", lambda *a: True)
     calls = []
 
     def render(source, start, end, output, clip_id, **kwargs):

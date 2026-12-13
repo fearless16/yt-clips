@@ -96,7 +96,7 @@ Note: no primary-source editing standard for Shorts B-roll was found. The items 
 | Retention falls steeply past 45 s | Opus length page | Unspecified | UNVERIFIED |
 | Trimming the first 5 s doubled one creator's retention | Opus length page | One creator's anecdote | ANECDOTAL |
 | Length by type: quick tips 15-20 s; comedy 18-25 or 18-28 s (figures differ within one page); educational 35-45 s | Opus length page | Author observation; no sample | ANECDOTAL |
-| Maximum Short length 60 s | YouTube-sourced in 2023 Q&A | 2023 article; current limit not verified | SECONDARY (dated) |
+| Maximum Short length 180 s (the 60 s limit of 2023 is gone) | YouTube Help | https://support.google.com/youtube/answer/15424877, read 2026-12-13 | OFFICIAL |
 | Typical speech 120-240 words per minute (2-4 words/s) | Accessibility research paper | Peer-reviewed-style paper, not Shorts-specific (snippet) | SECONDARY |
 | Median lecture caption rate 151 WPM; 35% above 160 WPM | Advisor Perspectives (studio founder's own data) | Lecture captions, not Shorts | ANECDOTAL |
 | Caption lines 5-7 words / 32-42 characters | Opus caption-practices page | None | ANECDOTAL |
@@ -127,7 +127,7 @@ Opus length-page date: 2025-11-11, modified 2026-12-10 (fetched).
 - **[ANECDOTAL]** Standalone test: can a newcomer follow the clip without stream context? Source: vendor guides (snippet).
 - **[ANECDOTAL]** Trim the lead-in so the payoff comes early; cut into the action, not the set-up. Source: vendor guides (snippet).
 - **[ANECDOTAL]** Some streamers keep chat visible on screen so fan reactions appear inside the clip. Source: vendor guides (snippet), one source only.
-- **[ANECDOTAL]** Keep clips under 60 seconds and vertical. Source: vendor guides (snippet). The 60-second cap is also SECONDARY (2023), see Official facts.
+- **[ANECDOTAL]** Keep clips under 60 seconds and vertical. Source: vendor guides (snippet). The 60-second cap is out of date: the limit is 180 s, see Official facts.
 - **[OFFICIAL]** YouTube Analytics has a "How viewers find your Shorts" report. Use it to check whether Shorts from streams send viewers to long-form videos. Source: https://support.google.com/youtube/answer/12220281?hl=en (fetched)
 - **[OFFICIAL]** Reused-content rules (commentary, transformation, reaction and clip rules) apply as set out in Official facts. Source: https://support.google.com/youtube/answer/1311392?hl=en (fetched)
 - **[UNVERIFIED]** Whether repurposing a creator's own public stream, with no third-party footage, falls under the reused-content policy. The policy text speaks of content "already online" without a distinction for ownership, and no YouTube page addressing own-stream clips was found. Source: https://support.google.com/youtube/answer/1311392?hl=en (fetched; not specific)
@@ -181,6 +181,6 @@ Each rule carries its evidence label. Rules tagged ANECDOTAL or UNVERIFIED shoul
 19. **[SECONDARY]** Audio counts as part of the hook: a sound or line that creates curiosity qualifies. Source: https://www.socialmediaexaminer.com/youtube-shorts-hooks-and-curiosity-loops-that-explode-your-views/ (snippet)
 20. **[ANECDOTAL]** Pick candidate moments from stream timestamps and chat spikes, then confirm with a standalone test (can a newcomer follow it without the stream?). Source: vendor guides (snippet).
 21. **[ANECDOTAL]** Trim the lead-in so the action or payoff appears early. Source: vendor guides (snippet).
-22. **[SECONDARY]** Keep Shorts at 60 seconds or less. The 60-second cap comes from a 2023 source; re-check current limits before relying on it. Source: https://techcrunch.com/2023/08/25/youtube-demystifies-the-shorts-algorithm-views-and-answers-other-creator-questions/
+22. **[OFFICIAL]** A Short may be up to 180 s. Keep it at 60 s or less only when it may get a copyright claim: over 60 s with an active claim it is blocked worldwide. Source: https://support.google.com/youtube/answer/15424877 (read 2026-12-13; replaces the 2023 rule of 60 s).
 23. **[OFFICIAL]** After publishing, check whether Shorts send viewers to long-form using the "How viewers find your Shorts" report. Source: https://support.google.com/youtube/answer/12220281?hl=en
 24. **[UNVERIFIED]** Do not assume any October 2026 originality rule. Check the inauthentic-content Help page before shipping any originality-based rule. Source: https://support.google.com/youtube/answer/1311392?hl=en

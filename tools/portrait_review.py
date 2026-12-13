@@ -11,6 +11,8 @@ import json
 import math
 import subprocess
 from pathlib import Path
+from automation.compositions import PORTRAIT_COMPOSITION
+from utils.config import load_config
 
 
 def cached_cues(payload, duration):
@@ -50,7 +52,7 @@ def render(edit_path, camera_bounds=None, delogo=None):
         raise ValueError("Review supports unchanged single-range 1x drafts only")
     caption_path = edit_path.with_name(edit_path.name.replace("_edit.json", "_caption_design.json"))
     cues = cached_cues(json.loads(caption_path.read_text(encoding="utf-8")), duration)
-    info = export._get_video_info(str(source))
+    info = export.get_video_info(str(source))
     active = edit["active_crop"]
     anchor = (active["face_x"]+active["face_w"]/2, active["face_y"]+active["face_h"]/2)
     capture = cv2.VideoCapture(str(source))
@@ -74,10 +76,10 @@ def render(edit_path, camera_bounds=None, delogo=None):
     if camera_bounds:
         analysis["portrait_source_bounds"] = dict(zip(("x", "y", "width", "height"), camera_bounds))
     # Explicit visual mode; unrelated global config is not mutated.
-    if (export.cfg["export"].get("composition") != "portrait-caption-v1"
-            or export.cfg["export"]["captions"]["style"] != "portrait-glass-v1"):
+    if (load_config()["export"].get("composition") != PORTRAIT_COMPOSITION
+            or load_config()["export"]["captions"]["style"] != "portrait-glass-v1"):
         raise ValueError("Enable reference portrait and caption styles before review")
-    graph = export._build_enhance_stack(analysis, source_fps=info["fps"], use_logo=False)
+    graph = export.build_enhance_stack(analysis, source_fps=info["fps"], use_logo=False)
     if not analysis.get("portrait_layout"):
         raise ValueError("No dominant host portrait; not a supported review source")
     out = edit_path.parent.parent / ("portrait_review_"+export._new_export_batch_id())
@@ -99,11 +101,11 @@ def render(edit_path, camera_bounds=None, delogo=None):
     for i, card in enumerate(cards, 1):
         cmd += ["-i", card.path]
         label = f"[caption_{i}]"
-        graph += (f";{last}[{i}:v]overlay=0:{export._caption_card_y()}:"
+        graph += (f";{last}[{i}:v]overlay=0:{export.caption_card_y()}:"
                   f"enable='gte(t,{card.start:.6f})*lt(t,{card.end:.6f})'{label}")
         last = label
     cmd += ["-filter_complex", graph, "-map", last, "-map", "0:a:0?", "-af",
-            export._build_audio_filter(1, trim_start=start-seek, trim_duration=duration, output_duration=duration),
+            export.build_audio_filter(1, trim_start=start-seek, trim_duration=duration, output_duration=duration),
             "-c:v", "libx264", "-crf", "18", "-preset", "fast", "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-t", str(duration), "-movflags", "+faststart", str(media)]
     atomic_json(out/"review.json", {"status": "VISUAL_REVIEW_ONLY", "approval": None,
@@ -115,7 +117,7 @@ def render(edit_path, camera_bounds=None, delogo=None):
     subprocess.run(cmd, check=True, capture_output=True, timeout=600)
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(media), "-f", "null", "-"],
                    check=True, capture_output=True, timeout=120)
-    if not export._validate_av_sync(str(media), "portrait_review"):
+    if not export.validate_av_sync(str(media), "portrait_review"):
         raise ValueError("Encoded A/V check failed")
     sheet = Image.new("RGB", (1440, 660))
     for i, timestamp in enumerate((.25, duration/3, duration*2/3, duration-.25)):

@@ -102,36 +102,6 @@ class TestDetectFace:
         assert low >= high
 
 
-class TestCropFace:
-    def test_crop_returns_smaller_region(self):
-        from utils.face_detect import crop_face_with_padding
-        frame = np.random.randint(0, 256, (480, 640, 3), dtype=np.uint8)
-        bbox = (200, 100, 100, 150)
-        crop, (x1, y1, x2, y2) = crop_face_with_padding(frame, bbox)
-        assert crop.shape[0] <= frame.shape[0]
-        assert crop.shape[1] <= frame.shape[1]
-        assert x2 > x1 and y2 > y1
-        assert x1 >= 0 and y1 >= 0
-        assert x2 <= frame.shape[1] and y2 <= frame.shape[0]
-
-    def test_crop_does_not_exceed_frame_bounds(self):
-        from utils.face_detect import crop_face_with_padding
-        frame = np.random.randint(0, 256, (480, 640, 3), dtype=np.uint8)
-        bbox = (0, 0, 50, 50)
-        crop, (x1, y1, x2, y2) = crop_face_with_padding(frame, bbox, padding=0.5)
-        assert x1 >= 0 and y1 >= 0
-
-    def test_crop_on_detected_bbox(self):
-        from utils.face_detect import detect_face, crop_face_with_padding
-        for _, frame in _sample_frames():
-            bbox = detect_face(frame)
-            if bbox is None:
-                continue
-            crop, _ = crop_face_with_padding(frame, bbox)
-            assert crop.size > 0
-            break
-
-
 class TestEdgeCases:
     def test_detect_face_handles_non_contiguous_array(self):
         from utils.face_detect import detect_face

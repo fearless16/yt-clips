@@ -3,7 +3,6 @@ resilience.py — Circuit breaker and retry utilities for API resilience.
 """
 import time
 import logging
-from functools import wraps
 from typing import Callable, Any, Optional
 
 logger = logging.getLogger(__name__)
@@ -56,7 +55,7 @@ class CircuitBreaker:
                 self._state = "CLOSED"
             return result
 
-        except self.expected_exception as e:
+        except self.expected_exception:
             self._record_failure()
             raise
 
@@ -83,69 +82,3 @@ class CircuitBreaker:
                 f"CircuitBreaker: OPEN — {self.failure_threshold} failures detected, "
                 f"pausing for {self.recovery_timeout}s"
             )
-
-
-def circuit_breaker(
-    failure_threshold: int = 3,
-    recovery_timeout: float = 60.0,
-    default_return: Any = None,
-):
-    """
-    Decorator to add circuit breaker behavior to a function.
-    
-    Usage:
-        @circuit_breaker(failure_threshold=3, recovery_timeout=60)
-        def fetch_trends():
-            ...
-    """
-    breaker = CircuitBreaker(failure_threshold, recovery_timeout)
-
-    def decorator(func: Callable) -> Callable:
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            try:
-                return breaker.call(func, *args, **kwargs)
-            except Exception as e:
-                logger.error(f"Circuit breaker open for {func.__name__}: {e}")
-                return default_return
-        return wrapper
-    return decorator
-
-
-def retry_with_backoff(
-    max_attempts: int = 3,
-    base_delay: float = 1.0,
-    exponential: bool = True,
-    exceptions: tuple = (Exception,),
-):
-    """
-    Decorator for retry with exponential backoff.
-    
-    Usage:
-        @retry_with_backoff(max_attempts=3, base_delay=2.0)
-        def unstable_api_call():
-            ...
-    """
-    def decorator(func: Callable) -> Callable:
-        @wraps(func)
-        def wrapper(*args, **kwargs):
-            last_exception = None
-            for attempt in range(1, max_attempts + 1):
-                try:
-                    return func(*args, **kwargs)
-                except exceptions as e:
-                    last_exception = e
-                    if attempt == max_attempts:
-                        logger.error(f"All {max_attempts} attempts failed for {func.__name__}")
-                        raise
-
-                    delay = base_delay * (2 ** (attempt - 1)) if exponential else base_delay
-                    logger.warning(
-                        f"Attempt {attempt}/{max_attempts} failed for {func.__name__}: {e}. "
-                        f"Retrying in {delay:.1f}s..."
-                    )
-                    time.sleep(delay)
-
-            raise last_exception
-        return wrapper
-    return decorator

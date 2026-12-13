@@ -6,12 +6,8 @@ Tests verify:
 - SEO quality validation catches low-effort output
 - Removed generic SEOGenerator cannot return
 """
-import json
-import time
-from pathlib import Path
-from unittest.mock import MagicMock, patch, PropertyMock
+from unittest.mock import patch
 
-import pytest
 
 
 

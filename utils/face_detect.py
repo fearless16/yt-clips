@@ -5,11 +5,9 @@ from typing import List, Optional, Tuple
 import cv2
 import numpy as np
 
-from utils.config import load_config
 from utils.logger import get_logger
 
-cfg = load_config()
-log = get_logger("face_detect", cfg.get("logging", {}).get("log_file", "logs/pipeline.log"), cfg.get("logging", {}).get("level", "INFO"))
+log = get_logger("face_detect")
 
 SCRFD_MODEL_PATH = Path(__file__).resolve().parent.parent / "scrfd_10g_bnkps.onnx"
 
@@ -92,18 +90,6 @@ def get_session() -> object:
                 )
                 log.info("SCRFD face detector initialized (%s)", _GPU_PROVIDER)
     return _SESSION
-
-
-def get_backend_info() -> dict:
-    """Expose the real active provider for diagnostics and run manifests."""
-    providers = list(get_session().get_providers())
-    active = providers[0] if providers else ""
-    return {
-        "active_provider": active,
-        "providers": providers,
-        "gpu_enabled": active != "CPUExecutionProvider" and bool(active),
-        "model": str(SCRFD_MODEL_PATH),
-    }
 
 
 def detect_faces_yunet(
@@ -247,20 +233,3 @@ def detect_faces(frame: np.ndarray, score_threshold: float = 0.5, min_area: int 
     if min_area > 0:
         faces = [(x, y, w, h) for (x, y, w, h) in faces if w * h >= min_area]
     return faces
-
-
-def crop_face_with_padding(
-    frame: np.ndarray,
-    bbox: Tuple[int, int, int, int],
-    padding: float = 0.3,
-) -> Tuple[np.ndarray, Tuple[int, int, int, int]]:
-    x, y, w, h = bbox
-    pad = int(max(w, h) * padding)
-    h_frame, w_frame = frame.shape[:2]
-    x1 = max(0, x - pad)
-    y1 = max(0, y - pad)
-    x2 = min(w_frame, x + w + pad)
-    y2 = min(h_frame, y + h + pad)
-    if y2 <= y1 or x2 <= x1:
-        return frame, (0, 0, w_frame, h_frame)
-    return frame[y1:y2, x1:x2], (x1, y1, x2, y2)

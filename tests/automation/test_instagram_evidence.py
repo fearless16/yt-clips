@@ -4,8 +4,6 @@ Covers:
 - Full pack shape per PLAN.md schema
 - Graceful degradation: every live source raising -> empty field, never raises
 - seed_phrases ONLY from YT-suggest strings + approved_search_queries ("seed": True)
-- validate_hashtag_pool: mega-tags always rejected; unvalidated tags rejected;
-  seeds survive pre-App-Review mode
 - Velocity/engagement wiring when validate_hashtags=True with a fake client
 """
 import pytest
@@ -13,7 +11,6 @@ import pytest
 import automation.instagram.evidence as evidence
 from automation.instagram.evidence import (
     build_insta_evidence_pack,
-    validate_hashtag_pool,
 )
 
 PACK_KEYS = {
@@ -186,53 +183,6 @@ class TestValidateHashtagPool:
         return build_insta_evidence_pack("t", "", "",
                                          approved_search_queries=[
                                              "bumrah yorker"], **kw)
-
-    @pytest.mark.parametrize("mega", [
-        "#reels", "#viral", "#explore", "#shorts", "#fyp", "#trending",
-        "Reels", "VIRAL",
-    ])
-    def test_mega_tags_always_rejected_even_if_seeded(self, mega,
-                                                      monkeypatch):
-        monkeypatch.setattr(
-            evidence, "fetch_youtube_suggestions", lambda q="cricket": [mega])
-        pack = self._pack()
-        clean, rejected = validate_hashtag_pool([mega], pack)
-        assert clean == []
-        assert rejected == [mega]
-
-    def test_unvalidated_unknown_tag_rejected(self):
-        pack = self._pack()
-        clean, rejected = validate_hashtag_pool(["#madeupthing"], pack)
-        assert clean == []
-        assert rejected == ["#madeupthing"]
-
-    def test_seed_traceable_tag_survives_pre_review_mode(self):
-        pack = self._pack()
-        clean, rejected = validate_hashtag_pool(
-            ["#bumrahyorker", "#bumrah"], pack)
-        assert set(t.casefold() for t in clean) == {"#bumrahyorker",
-                                                    "#bumrah"}
-        assert rejected == []
-
-    def test_tag_outside_validated_and_seeds_rejected_when_client_used(
-            self):
-        client = FakeHashtagClient()
-        pack = build_insta_evidence_pack(
-            "t", "", "", approved_search_queries=["bumrah yorker"],
-            client=client, validate_hashtags=True)
-        validated_norms = {v["tag"].lstrip("#").casefold()
-                           for v in pack["validated_hashtags"]}
-        pool = ["#" + n for n in validated_norms] + ["#randomnonsense"]
-        clean, rejected = validate_hashtag_pool(pool, pack)
-        assert "#randomnonsense" not in [c.casefold() for c in clean]
-        assert "#randomnonsense" in rejected
-        assert len(clean) >= 1
-
-    def test_returns_tuple_of_two_lists_on_empty_input(self):
-        pack = self._pack()
-        result = validate_hashtag_pool([], pack)
-        assert result == ([], [])
-
 
 class TestHashtagValidationWiring:
 

@@ -12,9 +12,8 @@ never fails the clip. The words, their order and their times all come from the a
 
 import html
 import json
-from pathlib import Path
+from utils.fonts import ANTON as FONT
 
-FONT = Path(__file__).resolve().parents[1] / "assets/fonts/anton/Anton-Regular.ttf"
 FONT_PX, MIN_PX, LINE_PX = 98, 44, 860
 FRAME = 1 / 30
 FADE, SLIDE = 5, 3            # frames: the line fades in, the marker slides to the next word

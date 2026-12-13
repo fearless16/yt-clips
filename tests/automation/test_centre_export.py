@@ -12,6 +12,7 @@ from automation import centre_export as ce
 from automation import effects_layer as fx
 from automation import pop_caption
 from automation.caption_engine import CaptionCard, CaptionCue
+from utils.config import load_config
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -135,11 +136,11 @@ def test_centre_clip_carries_no_gameplay_obligations(tmp_path):
 
 def test_centre_captions_default_to_the_marker_and_can_go_back(monkeypatch):
     import export
-    options, enabled, required = export._caption_options({"composition": ce.COMPOSITION})
+    options, enabled, required = export.caption_options({"composition": ce.COMPOSITION})
     assert (options["style"], enabled, required) == ("marker-royal-v1", True, True)
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"],
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"],
                         "centre": {"caption_style": "stadium-reference-v1"}})
-    assert export._caption_options({"composition": ce.COMPOSITION})[0]["style"] == "stadium-reference-v1"
+    assert export.caption_options({"composition": ce.COMPOSITION})[0]["style"] == "stadium-reference-v1"
     with pytest.raises(ValueError, match="caption_style"):
         ce.caption_style({"centre": {"caption_style": "comic-sans"}})
 
@@ -260,7 +261,7 @@ def test_caption_track_shows_each_card_only_in_its_window(tmp_path, monkeypatch)
 
 
 def test_config_defaults_to_centre_and_keeps_gameplay_selectable():
-    from automation.cricket_gameplay import GAMEPLAY_COMPOSITIONS, KNOWN_COMPOSITIONS
+    from automation.compositions import GAMEPLAY_COMPOSITIONS, KNOWN_COMPOSITIONS
     config = yaml.safe_load((ROOT / "config.yaml").read_text(encoding="utf-8"))
     assert config["export"]["composition"] == ce.COMPOSITION
     assert config["export"]["centre"]["background"] in ce.BACKGROUNDS

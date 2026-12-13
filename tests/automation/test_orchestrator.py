@@ -1,9 +1,6 @@
 """Tests for the orchestrator and CLI modules."""
 
-import pytest
-import json
 from pathlib import Path
-from unittest.mock import MagicMock
 
 
 
@@ -55,42 +52,46 @@ class TestUrlMatchKey:
     sync) — the round-2 Critical fix."""
 
     def test_watch_url_extracts_video_id(self):
-        from automation.orchestrator import _url_match_key
-        assert _url_match_key("https://youtube.com/watch?v=AbC123xyz98") == "AbC123xyz98"
+        from automation.stages.state import url_match_key
+        assert url_match_key("https://youtube.com/watch?v=AbC123xyz98") == "AbC123xyz98"
 
     def test_short_url_extracts_video_id(self):
-        from automation.orchestrator import _url_match_key
-        assert _url_match_key("https://youtu.be/AbC123xyz98") == "AbC123xyz98"
+        from automation.stages.state import url_match_key
+        assert url_match_key("https://youtu.be/AbC123xyz98") == "AbC123xyz98"
 
     def test_shorts_url_extracts_video_id(self):
-        from automation.orchestrator import _url_match_key
-        assert _url_match_key("https://youtube.com/shorts/AbC123xyz98") == "AbC123xyz98"
+        from automation.stages.state import url_match_key
+        assert url_match_key("https://youtube.com/shorts/AbC123xyz98") == "AbC123xyz98"
 
     def test_no_id_falls_back_to_host_path_slug(self):
-        from automation.orchestrator import _url_match_key
-        assert _url_match_key("https://example.com/match/42") == "example-com-match-42"
+        from automation.stages.state import url_match_key
+        assert url_match_key("https://example.com/match/42") == "example-com-match-42"
 
     def test_empty_url_returns_none(self):
-        from automation.orchestrator import _url_match_key
-        assert _url_match_key(None) is None
-        assert _url_match_key("") is None
+        from automation.stages.state import url_match_key
+        assert url_match_key(None) is None
+        assert url_match_key("") is None
+
+    def test_url_without_host_or_path_returns_none(self):
+        from automation.stages.state import url_match_key
+        assert url_match_key("https://") is None
 
     def test_trailing_params_do_not_bleed_into_key(self):
-        from automation.orchestrator import _url_match_key
-        assert _url_match_key("https://youtu.be/AbC123xyz98?si=extra&t=30") == "AbC123xyz98"
+        from automation.stages.state import url_match_key
+        assert url_match_key("https://youtu.be/AbC123xyz98?si=extra&t=30") == "AbC123xyz98"
 
 
 class TestUploadGate:
     def test_auth_alone_never_enables_upload(self):
-        from automation.orchestrator import _should_upload
+        from automation.stages.publish import should_upload
 
-        assert _should_upload(auto_upload=False, has_auth=True) is False
+        assert should_upload(auto_upload=False, has_auth=True) is False
 
     def test_explicit_upload_requires_auth(self):
-        from automation.orchestrator import _should_upload
+        from automation.stages.publish import should_upload
 
-        assert _should_upload(auto_upload=True, has_auth=False) is False
-        assert _should_upload(auto_upload=True, has_auth=True) is True
+        assert should_upload(auto_upload=True, has_auth=False) is False
+        assert should_upload(auto_upload=True, has_auth=True) is True
 
 
 def test_one_click_windows_script_uses_canonical_safe_cli():

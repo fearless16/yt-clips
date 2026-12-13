@@ -18,6 +18,18 @@ def test_slurs_are_found_as_whole_words(text, found):
         require_clean(text)
 
 
+@pytest.mark.parametrize("text, found", [
+    ("wo \u091a\u0942\u0939\u0921\u093c\u093e hai", True), ("wo \u091a\u0942\u0939\u095c\u093e hai", True),   # ड़ as two codepoints, as one
+    ("wo \u091a\u0942\u0939\u0921\u093e hai", True), ("\u0939\u093f\u091c\u095c\u093e", True),                  # and without its dot
+    ("चाण्डाल कहीं का", True), ("भङ्गी बोला", True), ("\u201cchutiya\u201d bola", True),
+    ("अबे बहन चोद क्या है", True), ("behen chod kya hai", True), ("chootiya hai", True),
+    ("मेरी बहन चोट खा गई", False), ("Ben chod diya catch", False), ("मेरी बहन छोड़ गई", False), ("चूड़ा पहना", False),
+    ("चमारी अट्टापट्टू ने रन बनाए", False), ("Chamari Athapaththu ka sau", False), ("वो चमारी आती है", True),
+])
+def test_every_spelling_of_a_slur_is_one_word_and_a_players_name_is_not_one(text, found):
+    assert bool(banned_word(text)) is found
+
+
 def _word(source, roman, start, end):
     return {"word": source, "roman": roman, "start": start, "end": end}
 

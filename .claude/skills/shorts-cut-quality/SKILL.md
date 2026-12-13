@@ -22,7 +22,8 @@ Load `shorts-automation-guardrails` first. Known defects live in its `references
 - Dedupe across runs by source video ID plus window overlap. Exported windows are recorded by `record_exported_windows`. Before 2026-11-27 nothing wrote the history.
 
 - Slurs (caste, community, race, gender) and the strongest abuse never reach a Short or the long-form edit:
-  `automation/language_check.py`, on the cues as transcribed and again on the aligned words. The streamer's everyday
+  `automation/language_check.py`, on the cues as transcribed and again on the aligned words. YouTube drops some
+  abuse without a mark, so the long-form sound is heard again (`longform/audio_check.py`). The streamer's everyday
   roughness stays. A new word goes into its list with a test; check it on saved streams first for harmless matches.
 
 ## Boundary rules (word level)
@@ -47,6 +48,13 @@ Load `shorts-automation-guardrails` first. Known defects live in its `references
 - Captions: one line, up to 5 short words, word-timed (`marker_caption.py`). Keep them out of the bottom ~25% and the right ~12% (ANECDOTAL safe zones; check on a phone).
 - No fade-in. The first frame is content.
 - Composition: default to the creator's own stream or webcam in portrait. Stock-gameplay split-screen is an experiment arm, not the default (C6, reused/inauthentic policy risk).
+
+## Anti-patterns seen here
+- Tuning the LLM prompt for "bad clips" when its input was bad: the review read whisper text that was much worse than the
+  YouTube transcript. Read what the model read before you blame the model (C14).
+- Choosing the ASR engine on overlap and zero-length words only. It lost whole sentences and nobody had measured that (C13).
+- Losing a candidate without a reason. Every dropped item records a hold (A13).
+- Running the whole pipeline to look at one join. Use the saved run data and `tools/cut_report.py`.
 
 ## Before you claim a cut change works
 1. Run it on one or more **real** sources (not fixtures).

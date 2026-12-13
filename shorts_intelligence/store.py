@@ -182,29 +182,6 @@ class ShortsStore:
         with self._lock, self._conn:
             return self._insert_snapshot(snapshot)
 
-    def add_snapshots_atomic(self, snapshots: list[PerformanceSnapshot]) -> dict[str, int]:
-        """Append snapshots in one transaction; all video IDs must exist."""
-        added = 0
-        with self._lock:
-            try:
-                self._conn.execute("BEGIN IMMEDIATE")
-                for snapshot in snapshots:
-                    exists = self._conn.execute(
-                        "SELECT 1 FROM shorts WHERE video_id=?", (snapshot.video_id,)
-                    ).fetchone()
-                    if exists is None:
-                        raise ValueError(f"snapshot video is not in catalog: {snapshot.video_id}")
-                    added += int(self._insert_snapshot(snapshot))
-                self._conn.commit()
-            except Exception:
-                self._conn.rollback()
-                raise
-        return {"added": added, "duplicates": len(snapshots) - added}
-
-    def catalog_ids(self) -> set[str]:
-        """Return exact shelf-proven video IDs."""
-        return {str(row[0]) for row in self._conn.execute("SELECT video_id FROM shorts")}
-
     def ingest_batch(
         self,
         records: list[ShortRecord],

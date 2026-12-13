@@ -30,6 +30,21 @@ def words(text, step=0.4):
     ("dher saare log aaye the", "news_collapse", False),
     ("Kohli ne record tod diya", "news_record", True),
     ("Gill behtar hai usse", "news_debate", True),
+    ("India ne toss jeeta hai aur pehle batting", "news_india_wins", False),
+    ("Sri Lanka lag raha hai ki jeetegi", "news_lanka", False),
+    ("Sri Lanka lagegi ki yeh match nikaal legi", "news_lanka", False),
+    ("Lanka lagataar teesra match jeet rahi", "news_lanka", False),
+    ("Lanka laga tha ki haar jayegi", "news_lanka", False),
+    ("Sri Lanka ki to lanka laga di", "news_lanka", True),
+    ("main CSK ki lanka lagwa doonga", "news_lanka", True),
+    ("unki lanka lag gayi!", "news_lanka", True),
+    ("captain ne Bangladesh ke against accha khela", "news_captain", False),
+    ("captain Harmanpreet ne hat-trick dekhi", "news_captain", False),
+    ("captain ka hath dard kar raha", "news_captain", False),
+    ("Mamata Banerjee captain ke saath", "news_captain", False),
+    ("Rohit ko captain banao yaar", "news_captain", True),
+    ("captain ko hata do ab", "news_captain", True),
+    ("record today dekho", "news_record", False),
 ])
 def test_a_headline_needs_its_own_spoken_words(text, tag, said):
     clip = words(text)
@@ -115,6 +130,13 @@ def test_a_spoken_headline_is_shown_even_when_the_plan_forgot_it():
     planned = [_stock(8.0, "news_trade")]
     assert fx.ensure_news(planned, clip, 12.0, stock) == (planned, None)
     assert fx.ensure_news([], words("kya shot mara bhai"), 12.0, stock) == ([], None)
+
+
+@pytest.mark.parametrize("said", ["aaj ke din kya hua India ne toss jeeta hai aur pehle batting karenge dekho bhai log",
+                                  "aur aaj to bhai log Sri Lanka lag raha hai ki yeh match nikaal legi dekho bhai log"])
+def test_no_page_is_forced_in_for_a_toss_or_for_the_country(said):
+    stock = {tag: [f"{tag}.png"] for tag in news.TOPICS}
+    assert fx.ensure_news([], words(said), 12.0, stock) == ([], None)
 
 
 def test_the_page_covers_the_canvas_and_a_plain_photo_only_the_frame(tmp_path):

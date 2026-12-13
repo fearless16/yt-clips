@@ -6,7 +6,8 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.automation.test_youtube_thumbnail_delivery import delivery, run_upload, VIDEO_ID
+from tests.automation.test_youtube_thumbnail_delivery import delivery, run_upload, VIDEO_ID  # noqa: F401  (delivery is a fixture)
+from utils.config import load_config
 
 
 def test_gameplay_marker_cannot_downgrade_release_checks(tmp_path):
@@ -29,13 +30,13 @@ def test_nested_gameplay_evidence_cannot_downgrade_release_checks(tmp_path):
 
 @pytest.mark.parametrize("contents", ["[]", "null", "not json"])
 def test_bad_finalization_manifest_is_a_controlled_resume_hold(tmp_path, contents):
-    from automation.orchestrator import _existing_exports
+    from automation.stages.export import existing_exports
     batch = tmp_path / "batch"
     batch.mkdir()
     (batch / "clip.mp4").write_bytes(b"synthetic private media")
     (batch / "finalization.json").write_text(contents)
     with pytest.raises(ValueError, match="[Ff]inal"):
-        _existing_exports(str(tmp_path), str(batch))
+        existing_exports(str(tmp_path), str(batch))
 
 
 @pytest.mark.parametrize("already_credited", [False, True])
@@ -62,8 +63,8 @@ def test_upload_never_drops_or_rewrites_gameplay_credit_before_auth(tmp_path, mo
     metadata = tmp_path / "clip_metadata.json"
     metadata.write_text(json.dumps({"title": "Cricket", "description": description + "\n\n" + credit_text(selection)}))
     video.with_name("clip_gameplay.json").write_text(json.dumps({"selection": selection}))
-    monkeypatch.setitem(upload.cfg, "release_review", {"required": False})
-    monkeypatch.setitem(upload.cfg, "thumbnail", {"enabled": False})
+    monkeypatch.setitem(load_config(), "release_review", {"required": False})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": False})
     monkeypatch.setattr(upload, "_validate_shorts_video", lambda *_: True)
     auth = Mock(return_value=None)
     monkeypatch.setattr(upload, "get_authenticated_service", auth)
@@ -88,11 +89,11 @@ def test_upload_delivers_complete_plain_gameplay_credit(delivery):
 
 def _mock_export(tmp_path, monkeypatch):
     import export
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg["export"], "max_workers", 1)
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_caption_options", lambda *_: ({}, False, False))
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *_: True)
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config()["export"], "max_workers", 1)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "caption_options", lambda *_: ({}, False, False))
+    monkeypatch.setattr(export, "validate_av_sync", lambda *_: True)
     rendered = []
 
     def render(source, start, end, output, *args, **kwargs):

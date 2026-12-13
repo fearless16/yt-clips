@@ -4,17 +4,18 @@ import time
 from pathlib import Path
 
 import pytest
+from utils.config import load_config
 
 
 def _setup(monkeypatch, tmp_path, workers):
     import export
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"],
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"],
         "composition": "portrait-caption-v1",
         "captions": {"enabled": False, "require_word_timing": False}, "max_workers": workers})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {"export_strategy": {}})
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *a: True)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "validate_av_sync", lambda *a: True)
     return export
 
 
@@ -22,7 +23,7 @@ def test_selection_rank_orders_naturally_and_reserves_last():
     import export
     ids = ["reserve1", "clip10", "clip2", "clip1", "reserve2"]
     info = {i: {"role": "reserve" if i.startswith("reserve") else "primary"} for i in ids}
-    ordered = sorted(ids, key=lambda i: export._selection_rank(i, info[i]))
+    ordered = sorted(ids, key=lambda i: export.selection_rank(i, info[i]))
     assert ordered == ["clip1", "clip2", "clip10", "reserve1", "reserve2"]
 
 

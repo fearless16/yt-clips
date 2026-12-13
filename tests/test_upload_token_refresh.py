@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 from unittest.mock import patch, MagicMock, mock_open
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 
@@ -32,6 +34,7 @@ class TestTokenRefreshInvalidGrant:
 
         assert result is None, "Should return None on invalid_grant"
 
+    @pytest.mark.slow
     def test_refresh_transient_error_retries(self):
         """Transient refresh errors should be retried once before giving up."""
         from upload import get_authenticated_service

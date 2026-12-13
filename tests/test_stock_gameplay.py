@@ -9,6 +9,7 @@ import pytest
 
 from automation.cricket_gameplay import (credit_text, load_library, load_render_library,
                                         select_gameplay, sha256)
+from utils.config import load_config
 
 
 def review_library(tmp_path, media=None):
@@ -42,10 +43,10 @@ def stock_library(tmp_path):
 
 def test_dry_run_exercises_enabled_stock_with_synthetic_provenance():
     import yaml
-    from dry_run import _isolated_run
+    from automation.dryrun.sandbox import isolated_run
     from automation.cricket_gameplay import load_delivery_library
 
-    @_isolated_run
+    @isolated_run
     def inspect_fixture(**_kwargs):
         config = yaml.safe_load(Path("config.yaml").read_text(encoding="utf-8"))
         assert json.loads(Path("drive_token.json").read_text(encoding="utf-8")) == {"token": "fake"}
@@ -58,6 +59,7 @@ def test_dry_run_exercises_enabled_stock_with_synthetic_provenance():
     inspect_fixture(composition="cricket-gameplay-stadium-v1")   # the gameplay library is gameplay-only
 
 
+@pytest.mark.slow
 def test_enabled_stock_dry_run_really_exercises_drive_and_scheduled_upload(monkeypatch):
     import dry_run
     import sync
@@ -115,7 +117,7 @@ def test_enabled_stock_reaches_pipeline_after_preflight(tmp_path, monkeypatch, d
     from automation import orchestrator
     from unittest.mock import Mock
     manifest, _ = stock_library(tmp_path)
-    monkeypatch.setattr(orchestrator, "_CONFIG", {"export": {
+    monkeypatch.setattr(orchestrator, "load_config", lambda: {"export": {
         "composition": "cricket-gameplay-stadium-v1", "gameplay_manifest": str(manifest)}})
     preflight = Mock()
     download = Mock(side_effect=ValueError("TEST STOP: no real download"))
@@ -136,7 +138,7 @@ def test_enabled_stock_upload_metadata_keeps_credit_and_checks_current_manifest(
     clip.write_bytes(b"SYNTHETIC stock export")
     clip.with_name("clip_gameplay.json").write_text(json.dumps({
         "selection": selected, "media_sha256": sha256(clip)}))
-    monkeypatch.setitem(upload.cfg, "release_review", {"required": False})
+    monkeypatch.setitem(load_config(), "release_review", {"required": False})
     meta = {"title": "Cricket", "description": credit_text(selected)}
     assert credit_text(selected) in upload._prepare_upload_metadata(meta, clip)[1]
     payload["assets"][0]["status"] = "WITHDRAWN"
@@ -168,7 +170,7 @@ def test_enabled_stock_holds_changed_delivery_evidence(tmp_path, changed):
 
 def test_enabled_stock_rights_are_machine_verified_then_owner_approved(tmp_path):
     from PIL import Image
-    from automation.release_review import create_review, release_status, _artifacts, approve, review_path
+    from automation.release_review import create_review, release_status, _artifacts, approve
     manifest, _ = stock_library(tmp_path)
     selected = select_gameplay(load_render_library(manifest), 15, "source:1")
     clip, source = tmp_path / "clip.mp4", tmp_path / "source.mp4"
@@ -371,7 +373,7 @@ def test_dynamic_loudness_keeps_the_nonround_last_source_audio_block(tmp_path):
 def test_local_stock_blocks_delivery_before_paid_processing(tmp_path, monkeypatch, delivery):
     from automation import orchestrator
     manifest, _ = review_library(tmp_path)
-    monkeypatch.setattr(orchestrator, "_CONFIG", {"export": {"composition": "cricket-gameplay-stadium-v1"}})
+    monkeypatch.setattr(orchestrator, "load_config", lambda: {"export": {"composition": "cricket-gameplay-stadium-v1"}})
     monkeypatch.setattr("download.download", lambda *a, **k: pytest.fail("No media work before delivery hold"))
     result = orchestrator.run("https://youtu.be/test", gameplay_manifest=str(manifest), **{delivery: True})
     assert not result.exported
@@ -384,7 +386,7 @@ def test_upload_cannot_bypass_stock_hold_by_disabling_release_checks(tmp_path, m
     selected = select_gameplay(load_render_library(manifest), 15, "source:1")
     clip = tmp_path / "clip.mp4"
     clip.with_name("clip_gameplay.json").write_text(json.dumps({"selection": selected}))
-    monkeypatch.setitem(upload.cfg, "release_review", {"required": False})
+    monkeypatch.setitem(load_config(), "release_review", {"required": False})
     with pytest.raises(ValueError, match="Local-review gameplay cannot be uploaded"):
         upload._prepare_upload_metadata({"title": "Test", "description": credit_text(selected)}, clip)
 
@@ -419,6 +421,7 @@ def test_local_review_draft_can_be_created_but_not_released(tmp_path):
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="Real FFmpeg required")
+@pytest.mark.slow
 def test_real_local_stock_stadium_pair_keeps_only_source_audio(tmp_path):
     import numpy as np
     from automation.gameplay_export import render_gameplay_clip

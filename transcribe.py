@@ -17,8 +17,7 @@ from utils.config import load_config
 from utils.logger import get_logger
 from utils.whisper_cpp import decode_output as decode_whisper_output  # noqa: F401  (public name kept)
 
-cfg = load_config()
-log = get_logger("transcribe", cfg["logging"]["log_file"], cfg["logging"]["level"])
+log = get_logger("transcribe")
 
 
 def _extract_audio(video_path: str, wav_path) -> None:
@@ -43,6 +42,7 @@ def transcribe(video_path: str, output_path: str):
     Raises whisper_cpp.WhisperCppError (with the real reason) on any failure; nothing is
     written then. All intermediates live in a unique scratch folder removed on every exit.
     """
+    cfg = load_config()
     t_cfg = cfg["transcription"]
     scratch_root = Path(cfg.get("paths", {}).get("temp", "temp"))
     scratch_root.mkdir(parents=True, exist_ok=True)
@@ -93,7 +93,6 @@ def correct_segments_with_llm(segments: list[dict]) -> list[dict]:
     if not segments:
         return segments
     try:
-        from utils.config import load_config
         if not load_config().get("transcription", {}).get("llm_name_fix", True):
             return segments
         from automation.transcript_fix import fix_transcript_names

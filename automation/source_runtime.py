@@ -36,12 +36,11 @@ def youtube_source_id(url):
 @contextmanager
 def source_runtime(url):
     from utils.config import load_config
-    from automation import orchestrator
     source_id = youtube_source_id(url)
     shared = load_config()
     if not _SCOPE_LOCK.acquire(blocking=False):
         raise RuntimeError("Source-scoped CLI runs must be serialized")
-    snapshot, previous_runner_config = dict(shared), orchestrator._CONFIG
+    snapshot = dict(shared)
     try:
         runtime = copy.deepcopy(shared)
         paths = runtime.setdefault("paths", {})
@@ -52,10 +51,8 @@ def source_runtime(url):
             paths[name] = str(base if base.name == source_id else base / source_id)
         shared.clear()
         shared.update(runtime)
-        orchestrator._CONFIG = shared
         yield shared
     finally:
         shared.clear()
         shared.update(snapshot)
-        orchestrator._CONFIG = previous_runner_config
         _SCOPE_LOCK.release()

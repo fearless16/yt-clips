@@ -64,6 +64,13 @@ values and let the ranker eval move them; do not present them as facts.
 YouTube Test & Compare is long-form desktop only (up to 3 variants, winner by watch-time share). For Shorts the
 ranker DECIDES which variant installs. For long-form, write the top 3 for the owner's manual Test & Compare.
 
+## Anti-patterns seen here
+- Building a style completely before the owner saw a still: the blur-melt covers were thrown away (pink, hair cut, chest edge).
+- Judging at full size only. At 270x480 most problems show at once, so look there first.
+- A word limit that removes who and why ("MI Support Nahi"). Try a limit on 5 real titles first.
+- Reading every variant PNG one by one. Make one contact sheet, read it once, write down what you saw.
+- `test_thumbs_engine.py` is the slowest test file (about 49 s). Run it after a template or engine change, not after a text change.
+
 ## Output requirements (pin-point)
 For each clip `<stem>`:
 - `<stem>_covers/v01.png ... v03.png` (the variants)

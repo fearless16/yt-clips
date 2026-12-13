@@ -9,11 +9,9 @@
   tools are not advertised. Premiere Pro **26.0**.
 - OpenCode entry `premiere-pro` → `~/.config/opencode/mcp/premiere-pro-gateway.cjs` (rewrites
   schemas for Gemini) with `PREMIERE_MCP_TOOL_PACKS=full`: **~380 tool schemas**. That is far
-  too much context for a 3B-active model. The server's narrow packs
-  (`essential,delivery` = 32 tools) cover inspection and export only; recipe B's
-  `import_media`, `create_sequence_from_clips`, `apply_lut`, `adjust_audio_levels` are in no
-  pack. The fix is an allowlist of the ~25 tools below in the gateway — the owner's decision.
-  Do not edit the OpenCode config or the gateway yourself.
+  too much context for a 3B-active model, and no named pack has an import tool. So the agent
+  `premiere-editor` (`.opencode/agents/premiere-editor.md`) allows only the tools it needs.
+  Use that agent. Do not edit the global OpenCode config or the gateway yourself.
 
 ## Preconditions (check every session, stop if any fails)
 
@@ -56,9 +54,11 @@
 6. Record in the clip's evidence what was changed and the readback result.
 
 **C. Open a generated timeline (long-form / future Shorts writer).** `import_fcp_xml` with
-`path` = the xmeml file and `project_path` = a **new** `.prproj` under `output/premiere/`
-(it opens a new project; it does not merge). Then recipe A, then B5. An xmeml writer for the
-Shorts effects timeline does not exist yet (roadmap §4b) — do not hand-write XML at run time.
+`path` = the xmeml file and `project_path` = a **new** `.prproj` under `output/premiere/`.
+Premiere 26.0 ignores `project_path` and opens `%TEMP%\premiere.prproj`, so call `save_project_as` to the real path
+next and read it back (skill `premiere-longform-finishing`, rule 2). Then recipe A, then B5. Long-form edits
+already have this file: `premiere.xml` (`automation/longform/premiere.py`). Shorts have none
+(roadmap §4b) — do not hand-write XML at run time.
 
 ## When Premiere is the wrong tool
 

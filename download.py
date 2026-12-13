@@ -24,8 +24,7 @@ from pathlib import Path
 from utils.config import load_config
 from utils.logger import get_logger
 
-cfg = load_config()
-log = get_logger("download", cfg["logging"]["log_file"], cfg["logging"]["level"])
+log = get_logger("download")
 
 
 ACCESS_ERROR_HINTS = (
@@ -285,7 +284,7 @@ def _cleanup_stale_downloads(dest: Path) -> None:
 
 def _run_yt_dlp(cmd: list[str], url: str, label: str) -> subprocess.CompletedProcess:
     log.info("🚀 Attempting download with yt-dlp client set: %s", label)
-    dl_cfg = cfg.get("download", {})
+    dl_cfg = load_config().get("download", {})
     progress_interval = float(dl_cfg.get("progress_interval_seconds", 10))
     progress_step = float(dl_cfg.get("progress_percent_step", 5))
     process = subprocess.Popen(
@@ -356,6 +355,7 @@ def download(url: str, output_path: Optional[str] = None, sample_minutes: Option
     Download a YouTube video using yt-dlp at the highest available quality.
     If sample_minutes is provided, downloads a random N-minute section from the video.
     """
+    cfg = load_config()
     dl_cfg = cfg.get("download", {})
     paths_cfg = cfg.get("paths", {"input": "input"})
 
@@ -424,12 +424,10 @@ def download(url: str, output_path: Optional[str] = None, sample_minutes: Option
         log.warning(f"Failed to capture video metadata or set sections: {e}")
 
     attempts = _client_attempts(dl_cfg)
-    last_result: subprocess.CompletedProcess | None = None
     access_error_seen = False
     for index, client in enumerate(attempts, start=1):
         current_cmd = [*base_cmd, *_extractor_args(client, dl_cfg)]
         result = _run_yt_dlp(current_cmd, url, f"{client} ({index})")
-        last_result = result
         access_error_seen = access_error_seen or _has_access_error(result.stderr or "")
 
         if result.returncode == 0:

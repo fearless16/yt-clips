@@ -8,6 +8,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from utils.config import load_config
 
 
 def digest(path):
@@ -133,27 +134,28 @@ def test_gameplay_caption_raster_stays_in_center_band(tmp_path):
 
 def test_opt_in_does_not_mutate_default_export_config(monkeypatch, tmp_path):
     import export
-    from automation.cricket_gameplay import COMPOSITION
-    before = copy.deepcopy(export.cfg)
-    monkeypatch.setattr(export, "_get_video_info", lambda *_: {"width": 640, "height": 360, "fps": 30})
-    monkeypatch.setattr(export, "_has_audio_stream", lambda *_: True)
+    from automation.compositions import COMPOSITION
+    before = copy.deepcopy(load_config())
+    monkeypatch.setattr(export, "get_video_info", lambda *_: {"width": 640, "height": 360, "fps": 30})
+    monkeypatch.setattr(export, "has_audio_stream", lambda *_: True)
     monkeypatch.setattr("automation.gameplay_export.render_gameplay_clip", lambda *a, **k: "gameplay.mp4")
     result = export.export_clip("source.mp4", 1, 4, str(tmp_path / "out.mp4"),
         analysis={"composition": COMPOSITION, "export_strategy": {}})
     assert result == "gameplay.mp4"
-    assert export.cfg == before
+    assert load_config() == before
 
 
 def test_variant_forces_word_evidence_even_if_global_captions_are_disabled(monkeypatch):
     import export
-    from automation.cricket_gameplay import COMPOSITION
-    monkeypatch.setitem(export.cfg["export"], "captions", {"enabled": False})
-    options, enabled, required = export._caption_options({"composition": COMPOSITION})
+    from automation.compositions import COMPOSITION
+    monkeypatch.setitem(load_config()["export"], "captions", {"enabled": False})
+    options, enabled, required = export.caption_options({"composition": COMPOSITION})
     assert enabled and required
     assert options["style"] == "gameplay-hud-v1"
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="Real FFmpeg required")
+@pytest.mark.slow
 def test_real_encoded_panels_keep_source_audio_and_full_ending(tmp_path):
     import numpy as np
     from PIL import Image
@@ -239,7 +241,7 @@ def test_cli_exposes_explicit_profile_and_manifest():
 
 def test_missing_recording_stops_before_paid_work(monkeypatch):
     from automation import orchestrator
-    monkeypatch.setattr(orchestrator, "_cfg", lambda: {"export": {}, "clip_selection": {}})
+    monkeypatch.setattr(orchestrator, "load_config", lambda: {"export": {}, "clip_selection": {}})
     monkeypatch.setattr("download.download", lambda *a, **k: pytest.fail("must not download before rights preflight"))
     result = orchestrator.run("https://youtu.be/H8OjNZ8XLbI", composition="cricket-gameplay-split-v1")
     assert not result.exported
@@ -283,6 +285,7 @@ def test_generated_metadata_includes_gameplay_credit_before_review(monkeypatch, 
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="Real FFmpeg required")
+@pytest.mark.slow
 def test_real_two_moment_batch_routes_through_renderer_qc_and_sidecars(tmp_path, monkeypatch):
     import export
     from automation.cricket_gameplay import count_distinct_exports
@@ -296,12 +299,12 @@ def test_real_two_moment_batch_routes_through_renderer_qc_and_sidecars(tmp_path,
     manifest, payload = library(tmp_path, gameplay)
     payload["assets"][0]["approved_ranges"] = [[0, 10]]
     manifest.write_text(json.dumps(payload), encoding="utf-8")
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path/"shorts"),
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path/"shorts"),
                                              "temp": str(tmp_path/"scratch")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"], "max_workers": 1,
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"], "max_workers": 1,
         "encoder_preset": "ultrafast", "captions": {"enabled": True, "require_word_timing": True}})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {"export_strategy": {}, "layout": {}})
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
     # Only frame detection and encoder hardware discovery are replaced. Actual
     # caption rasterization, media encode, decode, audio QC, timing, and sidecars run.
     highlights = {}

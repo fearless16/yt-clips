@@ -4,6 +4,7 @@ import _fix_encoding  # noqa: F401 — force UTF-8 on Windows cp1252
 import argparse
 import json
 import sys
+from automation.compositions import KNOWN_COMPOSITIONS
 
 
 def setup_argparse():
@@ -63,7 +64,7 @@ def setup_argparse():
         "--version", action="store_true", default=False,
         help="Print version and exit",
     )
-    parser.add_argument("--composition", choices=("portrait-caption-v1", "cricket-gameplay-split-v1", "cricket-gameplay-stadium-v1", "cricket-centre-16x9-v1"),
+    parser.add_argument("--composition", choices=KNOWN_COMPOSITIONS,
                          default=None, help="Override configured layout; does not change config.yaml")
     parser.add_argument("--gameplay-manifest", default=None,
                          help="Local gameplay library JSON; local-review stock renders drafts only")

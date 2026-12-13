@@ -1,9 +1,9 @@
 """Reference-style rounded dark glass and bold white type. Entirely local."""
 
 import html
-from pathlib import Path
 
 from automation.caption_design import caption_lines, caption_font
+from utils.fonts import ARIAL_BLACK
 
 DESIGN_VERSION = "portrait-glass-v1"
 
@@ -21,9 +21,7 @@ MEASURE_CAPTION_JS = """() => {
 
 
 def caption_document(text):
-    font = Path("C:/Windows/Fonts/ariblk.ttf")
-    if not font.is_file():
-        font = caption_font()
+    font = ARIAL_BLACK if ARIAL_BLACK.is_file() else caption_font()
     lines = caption_lines(text)
     content = "".join('<div class="line"><span class="ink">'+html.escape(line.upper())+'</span></div>'
                       for line in lines)

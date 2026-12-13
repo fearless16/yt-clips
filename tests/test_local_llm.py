@@ -68,7 +68,7 @@ def test_orchestrator_aborts_before_download(monkeypatch):
 
     monkeypatch.setattr(local_llm, "ensure_ready", _fail)
     called = []
-    monkeypatch.setattr(orchestrator, "_cfg", lambda: {"ai": {"provider": "local"}, "export": {}})
+    monkeypatch.setattr(orchestrator, "load_config", lambda: {"ai": {"provider": "local"}, "export": {}})
     import download
     monkeypatch.setattr(download, "download", lambda *a, **k: called.append(1))
     result = orchestrator.run("https://youtu.be/x")
@@ -127,7 +127,7 @@ def test_orchestrator_releases_on_every_exit(monkeypatch, crash):
         raise RuntimeError("down")
 
     monkeypatch.setattr(local_llm, "ensure_ready", _ready)
-    monkeypatch.setattr(orchestrator, "_cfg", lambda: {"ai": {"provider": "local"}, "export": {}})
+    monkeypatch.setattr(orchestrator, "load_config", lambda: {"ai": {"provider": "local"}, "export": {}})
     if crash:
         with pytest.raises(KeyboardInterrupt):
             orchestrator.run("https://youtu.be/x")
@@ -141,7 +141,7 @@ def test_orchestrator_skips_llm_preflight_when_no_llm_stage_runs(monkeypatch):
 
     checked = []
     monkeypatch.setattr(local_llm, "ensure_ready", lambda cfg: checked.append(1))
-    monkeypatch.setattr(orchestrator, "_cfg", lambda: {"ai": {"provider": "local"}, "export": {}})
+    monkeypatch.setattr(orchestrator, "load_config", lambda: {"ai": {"provider": "local"}, "export": {}})
     import download
     monkeypatch.setattr(download, "download", lambda *a, **k: None)
     try:
@@ -174,19 +174,31 @@ def test_an_idle_model_leaves_the_gpu_to_whisper(swap):
     assert swap["calls"][-1] == ("POST", "http://x:1/api/models/unload")
 
 
-@pytest.mark.parametrize("change", [{"busy": True}, {"state": "starting"}, {"state": None}])
-def test_a_busy_loading_or_absent_model_is_not_unloaded(swap, change):
+@pytest.mark.parametrize("change, free", [({"busy": True}, False), ({"state": "starting"}, False), ({"state": None}, True)])
+def test_a_busy_loading_or_absent_model_is_not_unloaded(swap, change, free):
     swap.update(change)
-    assert local_llm.free_gpu() is False
+    assert local_llm.free_gpu() is free
     assert all(method == "GET" for method, _ in swap["calls"])
 
 
-def test_free_gpu_needs_a_run_and_never_raises(monkeypatch, swap):
-    monkeypatch.setattr(local_llm, "_http", _down)
-    assert local_llm.free_gpu() is False
-    monkeypatch.setattr(local_llm, "_http", lambda *a, **k: pytest.fail("no run: the server is not touched"))
+def test_free_gpu_works_outside_a_run_and_never_raises(monkeypatch, swap):
     monkeypatch.setattr(local_llm, "_base", None)
+    assert local_llm.free_gpu() is True
+    assert swap["calls"][-1] == ("POST", local_llm.DEFAULT_BASE_URL.removesuffix("/v1") + "/api/models/unload")
+
+    def broken(*_a, **_k):
+        raise TimeoutError("no answer")
+    monkeypatch.setattr(local_llm, "_http", broken)
     assert local_llm.free_gpu() is False
+
+
+def test_no_server_means_the_gpu_is_free(monkeypatch):
+    from urllib.error import URLError
+
+    def refused(*_a, **_k):
+        raise URLError(ConnectionRefusedError("refused"))
+    monkeypatch.setattr(local_llm, "_http", refused)
+    assert local_llm.free_gpu() is True
 
 
 def test_only_a_run_on_the_local_model_enables_it(monkeypatch):

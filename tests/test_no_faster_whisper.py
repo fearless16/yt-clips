@@ -5,17 +5,18 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from utils.config import load_config
 
 ROOT = Path(__file__).resolve().parent.parent
 FORBIDDEN = re.compile(r"faster[_-]whisper|ctranslate2|WhisperModel|BatchedInferencePipeline", re.I)
-# face_os is a separate system (its Colab notebook text is owned there); .claude holds
-# the register that documents this removal; tests may name the engine they assert is gone.
-EXCLUDED = ("face_os", ".claude", "docs", "tests/")
+# .claude holds the register that documents this removal; tests may name the engine they assert is gone.
+EXCLUDED = (".claude", "docs", "tests/")
 
 
 def _tracked(*patterns):
     out = subprocess.run(["git", "ls-files", *patterns], cwd=ROOT, capture_output=True, text=True, check=True)
-    return [f for f in out.stdout.splitlines() if not f.startswith(EXCLUDED) and f not in EXCLUDED]
+    return [f for f in out.stdout.splitlines()
+            if not f.startswith(EXCLUDED) and (ROOT / f).exists()]  # ls-files still lists a deleted, unstaged file
 
 
 def test_no_python_source_references_faster_whisper():
@@ -30,7 +31,6 @@ def test_requirements_do_not_install_faster_whisper_or_ctranslate2():
 
 
 def test_config_has_no_dead_faster_whisper_keys():
-    from utils.config import load_config
     t = load_config()["transcription"]
     for dead in ("device", "compute_type", "batch_size", "vad_filter"):
         assert dead not in t, f"transcription.{dead} is a faster-whisper option nothing reads"
@@ -40,7 +40,6 @@ def test_config_has_no_dead_faster_whisper_keys():
 
 
 def test_configured_models_exist_on_disk():
-    from utils.config import load_config
     from utils import whisper_cpp
     t = load_config()["transcription"]
     for key in ("model", "alignment_model", "alignment_fallback_model"):

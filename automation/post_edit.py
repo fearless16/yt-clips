@@ -85,11 +85,17 @@ def compose_timeline(timeline, keeps):
     return parts
 
 
-def cut_command(source, output, keeps, *, crf=18, preset="medium", sizes=None, rect=None, centres=None):
+# As good as x264 medium crf 18 at 1080p30, measured on one minute of stream (2026-12-13):
+# VMAF 98.05 in 31.5 MB against 98.07 in 35.5 MB, in half the time.
+AMF_QUALITY = ["-quality", "quality", "-rc", "cqp", "-qp_i", "18", "-qp_p", "20"]
+
+
+def cut_command(source, output, keeps, *, crf=18, preset="medium", sizes=None, rect=None, centres=None, encoder="libx264"):
     """One encode that keeps only `keeps`; 10 ms audio fades hide every join.
 
     `sizes` (one per kept piece, see clean_cuts.punches) enlarges the speaker panel
     `rect` around its `centres` entry in that piece, so a cut that would jump reads as a new shot.
+    `encoder="h264_amf"` encodes on the GPU instead (AMF_QUALITY, crf and preset unused).
     """
     graph, pads = [], []
     half = 0.5 / clean_cuts.FPS  # a picture time sits on the cut itself; half a frame early is never ambiguous
@@ -105,7 +111,8 @@ def cut_command(source, output, keeps, *, crf=18, preset="medium", sizes=None, r
     graph.append(f"{''.join(pads)}concat=n={len(keeps)}:v=1:a=1[v][a]")
     return ["ffmpeg", "-nostdin", "-y", "-v", "error", "-i", str(source),
             "-filter_complex", ";".join(graph), "-map", "[v]", "-map", "[a]",
-            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p",
+            *(["-c:v", "h264_amf", *AMF_QUALITY] if encoder == "h264_amf" else
+              ["-c:v", "libx264", "-preset", preset, "-crf", str(crf)]), "-pix_fmt", "yuv420p",
             "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", str(output)]
 
 

@@ -2,13 +2,13 @@ import re
 """Failure-first delivery checks: real image bytes, fake API and CDN only."""
 import io
 import json
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from PIL import Image, ImageDraw
 
 import upload
+from utils.config import load_config
 
 
 VIDEO_ID = "fixture-video"
@@ -28,9 +28,9 @@ def artwork(size=(360, 640), quality=94):
 
 @pytest.fixture
 def delivery(tmp_path, monkeypatch):
-    monkeypatch.setitem(upload.cfg, "release_review", {"required": False})
-    monkeypatch.setitem(upload.cfg, "thumbnail", {"enabled": True})
-    monkeypatch.setitem(upload.cfg, "youtube", {
+    monkeypatch.setitem(load_config(), "release_review", {"required": False})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "youtube", {
         "category_id": "17", "thumbnail_processing_timeout_seconds": 2,
         "thumbnail_verify_timeout_seconds": 2, "thumbnail_poll_interval_seconds": .01,
         "thumbnail_max_poll_attempts": 3,
@@ -56,7 +56,7 @@ def delivery(tmp_path, monkeypatch):
         events.append(kwargs["part"])
         if "status" in kwargs["part"]:
             data = {"items": [{"id": VIDEO_ID, "status": {"privacyStatus": "private"},
-                               "snippet": {"channelId": upload.cfg["youtube"].get("channel_id")}}]}
+                               "snippet": {"channelId": load_config()["youtube"].get("channel_id")}}]}
         elif "processingDetails" in kwargs["part"]:
             status = statuses.pop(0) if len(statuses) > 1 else statuses[0]
             data = {"items": [{"id": VIDEO_ID, "processingDetails": {"processingStatus": status}}]}

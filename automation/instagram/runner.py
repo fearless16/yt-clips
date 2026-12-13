@@ -222,7 +222,6 @@ def process_instagram_for_clip(clip_dir: Path, transcript: str,
         resume_creation_id = str(state.get("creation_id") or "").strip() or None
 
         from automation.instagram.uploader import (
-            InstagramUploadError,
             publish_reel,
         )
 

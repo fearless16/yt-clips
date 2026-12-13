@@ -18,16 +18,15 @@ from typing import Literal
 
 from automation.broll.grounding import (DIGIT_RUN, GroundingError, extract_facts, is_roman,  # noqa: F401
                                         token, verify_grounding)
+from utils.fonts import OXANIUM as FONT
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATES = Path(__file__).resolve().parent / "templates"
-FONT = ROOT / "assets/fonts/oxanium/Oxanium-Variable.ttf"
 CANVAS = (1080, 440)
 # (x, y, w, h): top blurred band. y in [96, 600]; the 16:9 frame starts at y=656 and the
 # captions sit at y 1232-1504, so the card covers neither the face nor the captions.
 BOX = (0, 148, CANVAS[0], CANVAS[1])
 CARD_SECONDS = 2.0       # the final <= 2.0 s
-FADE_SECONDS = 0.15
 MIN_CLIP_SECONDS = 4.0   # a shorter clip has no room for a card after its first second
 STAT_AFTER = 0.4         # a stat number must be spoken in the last 60% of the clip
 SENTENCE_END = ".?!।"

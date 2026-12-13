@@ -46,7 +46,8 @@ remote_job_result.json
 # IDE / System
 .DS_Store
 .idea/
-.opencode/
+.opencode/*
+!.opencode/agents/
 .openclaude/
 .vscode/
 .gemini/

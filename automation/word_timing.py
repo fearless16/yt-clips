@@ -70,23 +70,29 @@ def _quietest(levels, low, high):
 
 
 def unheard(words, levels, start, end):
-    """Seconds of speech-level sound in [start, end] that no word covers.
+    """Seconds of speech-level sound in [start, end] that no word covers (see `holes`)."""
+    return sum(sound for _, _, sound in holes(words, levels, start, end))
+
+
+def holes(words, levels, start, end):
+    """[(start, end, seconds of speech-level sound)] of the stretches in [start, end] that no word covers.
 
     Turbo skips whole sentences in some short windows (51 -> 18 words on a real range).
     Words used to be spread over the hole, which hid it. Only holes with at least
     MIN_HOLE of sound count, and a word owns at most LONGEST_WORD of sound.
     """
     if not len(levels):
-        return 0.0
+        return []
     speech = float(np.percentile(levels, 70))
     loud = levels >= speech - BELOW_SPEECH_DB / 2
     edges = [start] + [t for w in words if w["end"] > start and w["start"] < end
                        for t in (w["start"], min(w["end"], w["start"] + LONGEST_WORD))] + [end]
-    total = 0.0
+    found = []
     for a, b in zip(edges[::2], edges[1::2]):
         hole = float(loud[int(max(a, start) / HOP):int(min(b, end) / HOP)].sum()) * HOP if b > a else 0.0
-        total += hole if hole >= MIN_HOLE else 0.0
-    return total
+        if hole >= MIN_HOLE:
+            found.append((max(a, start), min(b, end), hole))
+    return found
 
 
 def drop_echo(words):

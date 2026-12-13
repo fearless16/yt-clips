@@ -109,20 +109,19 @@ def _http(url: str, method: str = "GET", timeout: float = 5.0) -> bytes:
 
 
 def free_gpu() -> bool:
-    """Unload the idle LLM so that Whisper gets the whole GPU. Returns True when it was unloaded.
+    """Unload the idle LLM so that Whisper gets the whole GPU. Returns True when no LLM is on it now.
 
     Qwen4 holds ~29 of 32 GB, and Whisper beside it spills into shared memory: 45 s of audio took
     25.7 s with the model loaded and 10.9 s without (2026-12-12, same words). llama-swap loads the
     model again on the next LLM call (~12 s). A model that is answering someone (a SEO thread,
-    OpenCode) is left alone. Never raises: the worst case is the slow transcription we had before.
+    OpenCode) is left alone. Works for a single module too, not only inside a pipeline run
+    (owner's rule, 2026-12-13). Never raises: the worst case is a slow transcription.
     """
-    if _base is None:
-        return False
-    root = _base.rstrip("/").removesuffix("/v1")
+    root = (_base or os.getenv("LOCAL_LLM_BASE_URL", DEFAULT_BASE_URL)).rstrip("/").removesuffix("/v1")
     try:
         running = json.loads(_http(f"{root}/running")).get("running") or []
         if not running:
-            return False
+            return True
         for entry in running:
             if entry.get("state") != "ready":
                 return False  # loading for a request that is waiting
@@ -132,6 +131,8 @@ def free_gpu() -> bool:
                 return False
         _http(f"{root}/api/models/unload", "POST", timeout=30)
     except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        if isinstance(getattr(exc, "reason", exc), ConnectionRefusedError):
+            return True  # no server, no model
         log.warning("Could not unload the local LLM before Whisper: %r", exc)
         return False
     log.info("Local LLM unloaded so that Whisper gets the GPU (the next LLM call loads it again)")

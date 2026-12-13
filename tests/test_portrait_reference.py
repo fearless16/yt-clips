@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 import export
+from utils.config import load_config
 
 
 def recorded_analysis():
@@ -17,8 +18,8 @@ def recorded_analysis():
 
 
 def test_recorded_dominant_host_cannot_be_rendered_as_screen_share(monkeypatch):
-    monkeypatch.setitem(export.cfg["export"], "composition", "portrait-caption-v1")
-    graph = export._build_enhance_stack(recorded_analysis(), use_logo=False)
+    monkeypatch.setitem(load_config()["export"], "composition", "portrait-caption-v1")
+    graph = export.build_enhance_stack(recorded_analysis(), use_logo=False)
     assert "screen_fit" not in graph
     assert "portrait_fit" not in graph  # no tiny floating camera panel
     assert "[portrait_sharp]scale=1080:" in graph
@@ -90,8 +91,8 @@ def test_real_reference_caption_raster_is_white_rounded_and_within_lower_safe_ar
 
 
 def test_reference_caption_position_is_shared_with_crop_planner(monkeypatch):
-    monkeypatch.setitem(export.cfg["export"]["captions"], "style", "portrait-glass-v1")
-    assert export._caption_card_y() == 1452  # visible panel starts at 1484
+    monkeypatch.setitem(load_config()["export"]["captions"], "style", "portrait-glass-v1")
+    assert export.caption_card_y() == 1452  # visible panel starts at 1484
 
 
 def test_offline_review_preserves_cached_words_and_times_and_rejects_invalid_spans():
@@ -108,13 +109,13 @@ def test_actual_ffmpeg_pixels_keep_portrait_large_and_caption_off_face(tmp_path,
     import numpy as np
     from PIL import Image
     from automation.caption_engine import CaptionCue, render_transparent_cards_batch
-    monkeypatch.setitem(export.cfg["export"], "composition", "portrait-caption-v1")
-    monkeypatch.setitem(export.cfg["export"]["captions"], "style", "portrait-glass-v1")
+    monkeypatch.setitem(load_config()["export"], "composition", "portrait-caption-v1")
+    monkeypatch.setitem(load_config()["export"]["captions"], "style", "portrait-glass-v1")
     analysis = recorded_analysis()
-    graph = export._build_enhance_stack(analysis, use_logo=False)
+    graph = export.build_enhance_stack(analysis, use_logo=False)
     card = render_transparent_cards_batch([CaptionCue(0, 1, "JEETNE KI KOSHISH", "", [])],
                                           tmp_path/"cards", style="portrait-glass-v1")[0]
-    graph = "[0:v]null[v_src];"+graph+f";[v_out][1:v]overlay=0:{export._caption_card_y()}[final]"
+    graph = "[0:v]null[v_src];"+graph+f";[v_out][1:v]overlay=0:{export.caption_card_y()}[final]"
     target = tmp_path/"frame.png"
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i",
         "color=c=blue:s=2560x1440,drawbox=x=967:y=454:w=580:h=829:color=red:t=fill",
@@ -131,6 +132,7 @@ def test_actual_ffmpeg_pixels_keep_portrait_large_and_caption_off_face(tmp_path,
     assert (pixels[1520:1680,:,0] > 220).any()  # actual caption ink was composited
 
 
+@pytest.mark.slow
 def test_dry_run_exercises_portrait_and_cannot_pass_if_old_layout_is_restored(monkeypatch):
     import dry_run
     result = dry_run.dry_run("https://youtu.be/test", skip_download=True, skip_transcribe=True,

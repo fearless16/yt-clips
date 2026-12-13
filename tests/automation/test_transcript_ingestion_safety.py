@@ -70,9 +70,9 @@ def test_failed_local_fallback_never_reads_previous_output(tmp_path, monkeypatch
 
 
 def test_dry_run_transcript_api_uses_upstream_duration_contract(tmp_path, monkeypatch):
-    from dry_run import _api_intercept_context
+    from automation.dryrun.intercept import intercept_externals
     monkeypatch.chdir(tmp_path)
-    with _api_intercept_context(str(tmp_path / "source.mp4")):
+    with intercept_externals(str(tmp_path / "source.mp4")):
         result = transcript._fetch_via_api("AbC123xyz98")
     assert result and result["segments"]
     assert all(s["end"] > s["start"] for s in result["segments"])
@@ -101,7 +101,7 @@ def test_whisper_scratch_is_unique_and_cleaned_on_all_exits(tmp_path, monkeypatc
     monkeypatch.setattr(transcribe, "_extract_audio", extract)
     monkeypatch.setattr(whisper_cpp, "run_whisper_cli", run)
     monkeypatch.setattr(transcribe, "correct_segments_with_llm", lambda x: x)
-    monkeypatch.setattr(transcribe, "cfg", {"paths": {"temp": str(tmp_path)}, "transcription": {"model": "small"}})
+    monkeypatch.setattr(transcribe, "load_config", lambda: {"paths": {"temp": str(tmp_path)}, "transcription": {"model": "small"}})
     out = tmp_path / "out" / "t.json"
     if outcome == "raise":
         with pytest.raises(whisper_cpp.WhisperCppError):

@@ -14,11 +14,6 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import urlparse
 
-COMPOSITION = "cricket-gameplay-split-v1"
-STADIUM_COMPOSITION = "cricket-gameplay-stadium-v1"
-GAMEPLAY_COMPOSITIONS = (COMPOSITION, STADIUM_COMPOSITION)
-CENTRE_COMPOSITION = "cricket-centre-16x9-v1"  # automation/centre_export.py; no gameplay
-KNOWN_COMPOSITIONS = (*GAMEPLAY_COMPOSITIONS, CENTRE_COMPOSITION, "portrait-caption-v1")
 RC24_DISCLAIMER = ("This video is subject to the Game’s Terms of Service and was not "
                    "endorsed or sponsored by KRAFTON, Inc.")
 EA_DISCLAIMER = "This project is not endorsed by or affiliated with EA or its licensors."

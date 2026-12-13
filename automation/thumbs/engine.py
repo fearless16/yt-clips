@@ -272,15 +272,3 @@ def build_covers(clip: Path, *, variants: int = 3, fmt: str = "9:16", rank_fn: C
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
         shutil.rmtree(work, ignore_errors=True)
-
-
-def build_batch(clips: list[Path], **kwargs) -> tuple[dict[str, CoverBatchResult], dict[str, str]]:
-    """Per-clip isolation (A2): one clip's CoverError never stops the others. Returns (ok, failures)
-    where each failure is `type(exc).__name__: message` (A13)."""
-    ok, failed = {}, {}
-    for clip in sorted(Path(c) for c in clips):
-        try:
-            ok[clip.stem] = build_covers(clip, **kwargs)
-        except Exception as exc:                   # RenderUnavailable etc. must not poison siblings either
-            failed[clip.stem] = f"{type(exc).__name__}: {exc}"
-    return ok, failed

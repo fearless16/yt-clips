@@ -500,7 +500,7 @@ def rank_variants(variants: list[dict], *, kind: Literal["cover", "hook"],
 - For long-form, the top 3 are written for the owner's manual Test & Compare.
 - Weights change only through a new `weights_version` that passes `evals/ranker/cases.json`. The gate is: the agreement with owner-labelled pairs does not fall, and it reaches ≥ 0.7 before
   the first switch (ASSUMPTION/A7: the threshold is not measured yet).
-- An optional Qwen text rubric is a v2 feature, off by default, and goes through `LLMGate` with the cache and seed. Qwen is text-only: no `mmproj`
+- An optional Qwen text rubric is a v2 feature, off by default, and goes through `LLMGate` with the cache and seed. Correction 2026-12-13: Qwen4 does read images, the server loads its `mmproj`
   (`docs/PLAN-2026-12-12-value-and-premiere.md:24`; VERIFIED there is no mmproj flag in `llama-swap.yaml:193-214`).
 
 **Errors:** `RankerInputError` only. A missing metric is an error, never a silent 0 (A13).

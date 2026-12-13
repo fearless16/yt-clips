@@ -66,14 +66,6 @@ _POST_VOWEL = {"ऀ", "ँ", "ं", "ः"}
 _SYMBOLS = {"।": ".", "॥": ".", "॰": ".", "ऽ": ""}
 _DIGITS = {chr(0x0966 + i): str(i) for i in range(10)}
 
-_NUKTA_ABBREVIATIONS = _NUKTA
-_KEEP = {"्"}  # virama handled explicitly
-
-
-def _is_consonant(ch: str) -> bool:
-    return ch in _CONSONANTS
-
-
 def _transliterate_word(word: str) -> str:
     word = unicodedata.normalize("NFD", word)
     out: list[str] = []

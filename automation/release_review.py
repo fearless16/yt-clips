@@ -61,7 +61,7 @@ def _read_json(path: Path):
 
 def is_gameplay(clip: Path) -> bool:
     """A missing or emptied sidecar must never hide a gameplay obligation."""
-    from automation.cricket_gameplay import GAMEPLAY_COMPOSITIONS
+    from automation.compositions import GAMEPLAY_COMPOSITIONS
     if _sidecar(clip, "_gameplay.json").exists():
         return True
     edit = _read_json(_sidecar(clip, "_edit.json")) or {}
@@ -79,7 +79,8 @@ def _gameplay_artifacts(clip: Path, *, local_draft: bool) -> dict:
     evidence = _read_json(_sidecar(clip, "_gameplay.json"))
     if evidence is None:
         raise ValueError("Gameplay evidence sidecar missing or invalid")
-    from automation.cricket_gameplay import (STADIUM_COMPOSITION, credit_text,
+    from automation.compositions import STADIUM_COMPOSITION
+    from automation.cricket_gameplay import (credit_text,
                                              load_delivery_library, load_render_library)
     selection = evidence.get("selection")
     if (not isinstance(selection, dict) or not isinstance(selection.get("asset"), dict)

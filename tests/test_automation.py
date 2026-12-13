@@ -1,7 +1,8 @@
 """Tests for automation module (v2) — covers all modules with edge cases."""
 
-import sys, time, json, threading
+import sys, time, threading
 from pathlib import Path
+from utils.config import load_config
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
 
@@ -72,34 +73,6 @@ class TestTTLCache:
         for t in threads: t.start()
         for t in threads: t.join()
         assert not errors, f"Thread safety failures: {errors}"
-
-
-# ─── config.py ─────────────────────────────────────────────────────────────────
-
-class TestConfig:
-    def test_load(self):
-        from automation.config import load
-        cfg = load()
-        assert isinstance(cfg, dict)
-
-    def test_get(self):
-        from automation.config import get
-        from automation.config import load
-        cfg = load()
-        if "paths" in cfg:
-            v = get(cfg, "paths.input")
-            assert v is not None
-
-    def test_get_default(self):
-        from automation.config import get
-        from automation.config import load
-        cfg = load()
-        assert get(cfg, "nonexistent.key", "x") == "x"
-
-    def test_missing_file(self):
-        from automation.config import load
-        cfg = load("/tmp/nonexistent_config_xyz.yaml")
-        assert cfg == {}
 
 
 class TestTranscript:
@@ -264,7 +237,6 @@ class TestUploadColabGuard:
 
 class TestTranscribeConfig:
     def test_config_wires_whisper_cpp_params(self):
-        from utils.config import load_config
         t = load_config().get("transcription", {})
         assert t.get("beam_size", 0) >= 3
         assert t.get("processors", 0) >= 1

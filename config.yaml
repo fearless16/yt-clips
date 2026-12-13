@@ -14,7 +14,8 @@ channel:
 longform:
   # Stage 9: one 12-14 min 16:9 edit per stream (automation/longform), made after
   # the Shorts. Local LLM picks the best complete thoughts; code checks ranges;
-  # pauses cut; chapters written. Output only (long-form upload is not built).
+  # pauses cut; the sound is heard by Whisper and abuse is cut out, even when the
+  # YouTube captions leave it out; chapters written. Output only (upload is not built).
   enabled: true
   minutes: [12, 14]
   min_stream_minutes: 30
@@ -91,15 +92,6 @@ layout:
     y: 540
     width: 320
     height: 180
-  # Chat overlay detection (common in gaming/streams)
-  # Chat typically appears on the RIGHT side of 16:9 streams
-  has_chat_overlay: true
-  chat:
-    side: "right"            # right | left
-    # Estimated chat width in source video (will be auto-detected if possible)
-    estimated_width: 350
-    # Minimum brightness threshold to detect chat area (chat is usually brighter/darker than gameplay)
-    brightness_threshold: 30
   source_overlay_guard:
     enabled: false                     # disabled 2026-08-25: own chat-callout is intermittent + part of channel look; guard hard-dropped 3/3 clips (0 exports)
     min_votes: 2                       # reject when opaque lower-third appears in >=2/12 samples

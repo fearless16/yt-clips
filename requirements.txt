@@ -6,11 +6,11 @@ PyYAML>=6.0
 python-dotenv>=1.0.0
 
 # ── Downloading ───────────────────────────────────────────────────────────────
-yt-dlp>=2024.1.0
+yt-dlp[default]>=2026.12.12
 # aria2c recommended for faster downloads (install separately)
 
 # ── Transcription ─────────────────────────────────────────────────────────────
-youtube-transcript-api>=0.6.0
+youtube-transcript-api>=1.2.6
 
 # ── Google Drive Sync ─────────────────────────────────────────────────────────
 google-api-python-client>=2.100.0
@@ -19,6 +19,7 @@ google-auth-oauthlib>=1.1.0
 
 # ── HTTP ──────────────────────────────────────────────────────────────────────
 requests
+beautifulsoup4>=4.12.0
 
 # ── Pipeline Logging ──────────────────────────────────────────────────────────
 rich>=13.0.0
@@ -31,15 +32,11 @@ pytest-timeout>=2.3.0
 opencv-python-headless>=4.9.0
 onnxruntime-directml>=1.24.0; platform_system == "Windows"
 numpy>=1.24.0
-filterpy>=1.4.5
-scipy>=1.11.0
 # Source cover: face blendshapes + burned-in overlay text detection
-mediapipe>=0.10.14
+mediapipe>=0.10.14,<1
 easyocr>=1.7.0
 
 # ── SEO & Thumbnails ──────────────────────────────────────────────────────────
-openai>=1.0.0
-google-genai
-google-generativeai
-Pillow>=10.0.0
+openai>=2.0.0,<3       # 3.x not tried yet: needs the local LLM tests
+Pillow>=10.0.0,<13
 playwright>=1.40.0  # Also run: python -m playwright install chromium

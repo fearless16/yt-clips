@@ -1,10 +1,9 @@
 import json
-from concurrent.futures import Future
 from datetime import datetime, timezone
-from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from utils.config import load_config
 
 
 @pytest.fixture
@@ -16,7 +15,7 @@ def existing_export(tmp_path, monkeypatch):
     clip_path = export_dir / "clip1.mp4"
     clip_path.write_bytes(b"video")
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setattr(orchestrator, "_CONFIG", {
+    monkeypatch.setattr(orchestrator, "load_config", lambda: {
         "paths": {
             "input": str(tmp_path / "input"),
             "transcripts": str(tmp_path / "transcripts"),
@@ -244,22 +243,22 @@ def test_stage8b_does_not_assign_a_new_slot_to_an_existing_delivery(existing_exp
 def _stub_export_all(tmp_path, monkeypatch, export):
     monkeypatch.setenv("YT_CLIPS_SKIP_INSTAGRAM", "1")
     shorts = tmp_path / "shorts"
-    monkeypatch.setitem(export.cfg, "paths", {
-        **export.cfg["paths"],
+    monkeypatch.setitem(load_config(), "paths", {
+        **load_config()["paths"],
         "shorts": str(shorts),
         "input": str(tmp_path),
         "transcripts": str(tmp_path),
     })
-    monkeypatch.setitem(export.cfg, "export", {
-        **export.cfg.get("export", {}),
+    monkeypatch.setitem(load_config(), "export", {
+        **load_config().get("export", {}),
         "composition": "portrait-caption-v1",
         "max_workers": 1,
         "captions": {"enabled": False, "require_word_timing": False},
     })
     monkeypatch.setattr(export, "_new_export_batch_id", lambda: "batch")
     monkeypatch.setattr(export, "_load_transcript_segments", lambda *_: [])
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *_: True)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "validate_av_sync", lambda *_: True)
     monkeypatch.setattr(
         export,
         "analyze_clip",

@@ -60,6 +60,7 @@ def test_text_is_escaped():
 
 
 @pytest.mark.parametrize("style", m.STYLES)
+@pytest.mark.slow
 def test_browser_fits_long_words_and_every_palette(tmp_path, style):
     pytest.importorskip("playwright.sync_api")
     words = [{"word": w, "roman": w, "start": a, "end": b} for a, b, w in

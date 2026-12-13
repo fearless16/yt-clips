@@ -10,11 +10,9 @@ import google_auth_httplib2
 from pathlib import Path
 from typing import Optional
 
-from utils.config import load_config
 from utils.logger import get_logger
 
-cfg = load_config()
-log = get_logger("drive_auth", cfg["logging"]["log_file"], cfg["logging"]["level"])
+log = get_logger("drive_auth")
 
 
 # Sentinel value for Colab filesystem sync mode

@@ -3,11 +3,11 @@
 import json
 import subprocess
 from pathlib import Path
-from unittest.mock import Mock
 
 import pytest
 
 from automation.clip_selection import pipeline
+from utils.config import load_config
 
 
 def words():
@@ -88,7 +88,7 @@ def candidate(start, score=60, text="India win the cricket match!"):
 
 @pytest.mark.parametrize("failure", ["extract", "read", "success"])
 def test_rms_scratch_is_unique_and_removed_on_every_exit(tmp_path, monkeypatch, failure):
-    monkeypatch.setitem(pipeline.cfg["paths"], "temp", str(tmp_path))
+    monkeypatch.setitem(load_config()["paths"], "temp", str(tmp_path))
     unrelated = tmp_path / "audio_analysis.wav"
     unrelated.write_bytes(b"existing user scratch")
     captured = []

@@ -1,10 +1,10 @@
-import json
 
 import pytest
 
 from automation.artifacts import atomic_json
 from automation.release_review import (approve, create_review, prepare_review, reject, release_status,
                                        reset, review_path, sha256)
+from utils.config import load_config
 
 
 @pytest.fixture
@@ -129,7 +129,7 @@ def test_upload_is_held_before_authentication(package, monkeypatch):
     import upload
 
     clip, _ = package
-    monkeypatch.setitem(upload.cfg, "release_review", {"required": True})
+    monkeypatch.setitem(load_config(), "release_review", {"required": True})
     monkeypatch.setattr(upload, "get_authenticated_service",
                         lambda: pytest.fail("Authentication must not happen for an unreviewed clip"))
     with pytest.raises(upload.UploadRejected, match="Release held"):

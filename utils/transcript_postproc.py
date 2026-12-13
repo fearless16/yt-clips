@@ -101,37 +101,3 @@ def correct_segments(segments: List[dict]) -> Tuple[List[dict], int]:
             seg["text"] = new_text
             total += n
     return segments, total
-
-
-def validate_and_apply_llm_corrections(
-    segments: List[dict],
-    corrected_map: Dict[int, str],
-    max_growth_ratio: float = 3.0,
-) -> Tuple[List[dict], int, int]:
-    """Validate per-index LLM corrections before applying them.
-
-    A correction for index *i* is applied only if:
-      * index *i* exists in *segments*,
-      * the corrected text is non-empty after strip,
-      * its length is not absurdly larger than the original (guards against the
-        model appending commentary/translation): ``len <= original*ratio + 20``.
-
-    Returns ``(segments, applied, rejected)``.
-    """
-    applied = 0
-    rejected = 0
-    for idx, new_text in (corrected_map or {}).items():
-        if not isinstance(idx, int) or idx < 0 or idx >= len(segments):
-            rejected += 1
-            continue
-        candidate = (new_text or "").strip()
-        if not candidate:
-            rejected += 1
-            continue
-        original = segments[idx].get("text", "") or ""
-        if len(candidate) > len(original) * max_growth_ratio + 20:
-            rejected += 1
-            continue
-        segments[idx]["text"] = candidate
-        applied += 1
-    return segments, applied, rejected

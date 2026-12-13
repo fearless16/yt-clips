@@ -151,6 +151,7 @@ def test_overlay_mask_blocks_every_layout():
     assert frames.plan_layout((W, H), FACE, frames._Clean(mask), frames.resolve()) is None
 
 
+@pytest.mark.slow
 def test_render_deterministic(tmp_path, frame):
     a = render.render_cover("burst", frame, "Sach Bol Diya", out_png=tmp_path / "a.png")
     b = render.render_cover("burst", frame, "Sach Bol Diya", out_png=tmp_path / "b.png")
@@ -160,6 +161,7 @@ def test_render_deterministic(tmp_path, frame):
 
 
 @pytest.mark.parametrize("name", frames.TEMPLATES)
+@pytest.mark.slow
 def test_every_template_keeps_hair_face_and_title_in_frame(tmp_path, frame, name):
     for text, lines in (("Paise Mat Lagao", ["PAISE", "MAT LAGAO"]), ("Suryavanshi", ["SURYAVANSHI"])):
         d = render.render_cover(name, frame, text, out_png=tmp_path / "t.png")
@@ -174,6 +176,7 @@ def test_every_template_keeps_hair_face_and_title_in_frame(tmp_path, frame, name
         assert engine._text_metrics(tmp_path / "t.png", d)["title_contrast"] >= 3
 
 
+@pytest.mark.slow
 def test_jacket_continues_to_the_canvas_edges_and_bottom(tmp_path, frame):
     """Owner 2026-12-12: the body must not end in a visible chest cut."""
     render.render_cover("burst", frame, "Sach Bol Diya", out_png=tmp_path / "b.png", work_dir=tmp_path / "work")
@@ -184,6 +187,7 @@ def test_jacket_continues_to_the_canvas_edges_and_bottom(tmp_path, frame):
     assert np.abs(np.diff(body)).max() < 6                                    # no seam where the source ends
 
 
+@pytest.mark.slow
 def test_cut_hair_is_never_shown_with_space_above(tmp_path):
     cropped = candidate(make_frame(tmp_path / "c.jpg", hair_top=-60))
     d = render.render_cover("glow", cropped, "Sach Bol Diya", out_png=tmp_path / "g.png")
@@ -225,6 +229,7 @@ def test_shipped_segmenter_loads(tmp_path):
     assert prob.shape == (270, 480) and prob.min() >= -.01 and prob.max() <= 1.01
 
 
+@pytest.mark.slow
 def test_face_sharpness_metric_is_on_the_ranker_scale(tmp_path, frame):
     """The engine used to send a 0-1 value into a norm of 1.0-3.0, so sharpness never counted."""
     from automation.ranker import metrics_image
@@ -238,6 +243,7 @@ def test_face_sharpness_metric_is_on_the_ranker_scale(tmp_path, frame):
     assert metrics_image.face_sharpness(tmp_path / "soft.png", d["face_box"]) < sharp
 
 
+@pytest.mark.slow
 def test_poster_never_hides_a_long_first_line_behind_the_head(tmp_path, frame):
     design = render.render_cover("poster", frame, "Rahul Aaya Toh MI Support Band", out_png=tmp_path / "p.png")
     assert len(design["title_boxes"]) == 2
@@ -245,11 +251,13 @@ def test_poster_never_hides_a_long_first_line_behind_the_head(tmp_path, frame):
 
 
 @pytest.mark.parametrize("name", ["glow", "burst", "neon", "newspaper"])     # poster: line 1 runs behind the head by design
+@pytest.mark.slow
 def test_title_legible_at_feed_size(tmp_path, frame, name):
     d = render.render_cover(name, frame, "Sach Bol Diya", out_png=tmp_path / "t.png")
     assert engine._ocr_similarity(tmp_path / "t.png", "Sach Bol Diya", (270, 480), d["title_boxes"]) >= 0.8
 
 
+@pytest.mark.slow
 def test_text_overflow_raises_render_overflow(tmp_path, frame):
     with pytest.raises(html_render.RenderOverflow):
         render.render_cover("glow", frame, "Supercalifragilistic Extraordinarilyy Unbelievableness",
@@ -300,6 +308,7 @@ def stub_picker(path, host=None):
     return pick
 
 
+@pytest.mark.slow
 def test_build_covers_installs_rank_one_and_release_review_binds_it(tmp_path):
     from automation import release_review
     src = make_frame(tmp_path / "src.jpg")
@@ -323,6 +332,7 @@ def test_build_covers_installs_rank_one_and_release_review_binds_it(tmp_path):
     assert not list(tmp_path.glob(".clip1-*"))                    # scratch cleaned up
 
 
+@pytest.mark.slow
 def test_rank_fallback_records_reason_and_demotes_non_host(tmp_path):
     src = make_frame(tmp_path / "src.jpg")
     clip = seed_clip(tmp_path, "clip1", src)
@@ -352,6 +362,7 @@ def test_near_tie_installs_the_better_face_but_a_clear_win_stands():
     assert engine._rank(rows, clear, .02)["order"][0] == "v03"
 
 
+@pytest.mark.slow
 def test_ranker_error_is_visible_not_silent(tmp_path):
     src = make_frame(tmp_path / "src.jpg")
     clip = seed_clip(tmp_path, "clip1", src)
@@ -363,21 +374,7 @@ def test_ranker_error_is_visible_not_silent(tmp_path):
     assert result.ranking["method"] == "frame-score-fallback: ValueError: missing metric: ocr_similarity"
 
 
-def test_failure_isolated(tmp_path):
-    src = make_frame(tmp_path / "src.jpg")
-    bad, good = seed_clip(tmp_path, "bad", src), seed_clip(tmp_path, "good", src)
-    ok_pick = stub_picker(src)
-
-    def pick(source, start, end, **kw):
-        if "bad" in kw["scratch"].name:
-            raise NoUsableFrame("overlay everywhere")
-        return ok_pick(source, start, end, **kw)
-
-    ok, failed = engine.build_batch([bad, good], picker=pick, settings={"legibility_ocr": False})
-    assert list(ok) == ["good"] and failed == {"bad": "NoUsableFrame: overlay everywhere"}
-    assert good.with_name("good_thumb.jpg").is_file() and not bad.with_name("bad_thumb.jpg").exists()
-
-
+@pytest.mark.slow
 def test_failed_cutouts_move_to_the_next_frame_and_stay_visible(tmp_path):
     src, cropped = make_frame(tmp_path / "src.jpg"), make_frame(tmp_path / "crop.jpg", hair_top=-60)
     clip = seed_clip(tmp_path, "clip1", src)

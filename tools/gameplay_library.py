@@ -10,6 +10,7 @@ import subprocess
 
 from automation.cricket_gameplay import load_delivery_library, load_render_library, select_gameplay, sha256
 from automation.gameplay_export import preflight_library
+from automation.compositions import COMPOSITIONS, GAMEPLAY_COMPOSITIONS, STADIUM_COMPOSITION
 
 
 def main():
@@ -19,8 +20,7 @@ def main():
     parser.add_argument("--hash", dest="hash_path")
     parser.add_argument("--local-review", action="store_true",
                         help="Also accept legacy private-review manifests; never grant release approval")
-    parser.add_argument("--composition", choices=("cricket-gameplay-split-v1", "cricket-gameplay-stadium-v1"),
-                        default="cricket-gameplay-stadium-v1")
+    parser.add_argument("--composition", choices=GAMEPLAY_COMPOSITIONS, default=STADIUM_COMPOSITION)
     args = parser.parse_args()
     try:
         if args.hash_path:
@@ -31,7 +31,7 @@ def main():
         loader = load_render_library if args.local_review else load_delivery_library
         library = preflight_library(loader(args.manifest), args.composition,
                                     required_seconds=args.seconds)
-        selected = select_gameplay(library, args.seconds, "preflight", preferred_game="EA Cricket 07")
+        selected = select_gameplay(library, args.seconds, "preflight", preferred_game=COMPOSITIONS[STADIUM_COMPOSITION].preferred_game)
         print(json.dumps({"status": "LOCAL_PREFLIGHT_PASS", "usage": library.get("usage", "PUBLICATION_REVIEW_REQUIRED"),
             "asset_count": len(library["assets"]),
             "required_seconds": args.seconds, "example_asset": selected["asset"]["id"],

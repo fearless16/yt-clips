@@ -6,6 +6,7 @@ from pathlib import Path
 import yaml
 
 from automation.clip_selection import pipeline
+from utils.config import load_config
 
 PREF = (10.0, 35.0)
 
@@ -47,10 +48,10 @@ def test_banter_is_a_window_but_only_cricket_talk_is_labelled_cricket():
 
 
 def test_exported_moments_are_remembered_and_skipped_on_rerun(tmp_path, monkeypatch):
-    config = copy.deepcopy(pipeline.cfg)
+    config = copy.deepcopy(load_config())
     config["paths"] = {k: str(tmp_path / k) for k in ("input", "transcripts", "highlights", "shorts", "temp")}
     config["release_review"] = {"required": False}
-    monkeypatch.setattr(pipeline, "cfg", config)
+    monkeypatch.setattr(pipeline, "load_config", lambda: config)
     monkeypatch.setattr(pipeline, "_extract_audio_rms", lambda _: [])
     seen = []
 
@@ -81,7 +82,6 @@ def test_signals_read_the_romanizer_spelling_of_devanagari_speech():
     from utils.devanagari import to_roman
     text = to_roman("अरे यार क्या बात है, धोनी ने छक्का मारा, आउट हो गया!")
     assert pipeline._reaction_hits(text) >= 4
-    assert pipeline.is_cricket_window(text)
     assert pipeline._LEAD_IN.match(to_roman("और मतलब")) and not pipeline._STRONG_OPEN.search("cha?aa")
 
 

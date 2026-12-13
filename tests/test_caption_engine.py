@@ -1,11 +1,9 @@
 import pytest
-from pathlib import Path
+
 from automation.caption_engine import (
     highlight_keywords_html,
     chunk_sentence_into_cues,
     process_transcript_segments,
-    prepare_clip_captions,
-    CaptionCue,
     _HINGLISH_CACHE,
 )
 
@@ -54,6 +52,7 @@ def test_chunk_sentence_into_cues_no_drift():
     assert cues[0].start == 2.5
     assert cues[-1].end == 7.5
 
+@pytest.mark.slow
 def test_process_transcript_segments_clip_duration_clamped():
     segments = [
         {"start": 0.0, "end": 2.0, "text": "Segment 1"},
@@ -73,6 +72,7 @@ def test_hinglish_cache():
     res = convert_hindi_to_hinglish_llm(["परीक्षण पाठ"])
     assert res == ["test text"]
 
+@pytest.mark.slow
 def test_llm_failure_falls_back_to_rule_based():
     from automation.caption_engine import convert_hindi_to_hinglish_llm
     # Given an endpoint that fails immediately (connection refused or port 1)

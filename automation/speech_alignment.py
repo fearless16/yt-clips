@@ -8,7 +8,6 @@ import copy
 import hashlib
 import json
 import logging
-import re
 import unicodedata
 from pathlib import Path
 

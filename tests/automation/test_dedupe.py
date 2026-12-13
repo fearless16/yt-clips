@@ -4,11 +4,9 @@ Guards against re-uploading near-identical clips when the same match is
 re-processed (same highlight windows get re-selected).
 """
 
-import json
 import sys
 from pathlib import Path
 
-import pytest
 
 _project_root = Path(__file__).resolve().parent.parent.parent
 sys.path.insert(0, str(_project_root))

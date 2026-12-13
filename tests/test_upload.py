@@ -14,10 +14,9 @@ from upload import (
 
 @pytest.fixture(autouse=True)
 def _transport_tests_are_separate_from_release_review(monkeypatch):
-    import upload
-    monkeypatch.setitem(upload.cfg, "release_review", {"required": False})
+    monkeypatch.setitem(load_config(), "release_review", {"required": False})
     # Real cover handling/verification has its own image + CDN tests.
-    monkeypatch.setitem(upload.cfg, "thumbnail", {"enabled": False})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": False})
 
 def test_validate_shorts_video():
     with patch("upload._probe_video", return_value={"width": 1080, "height": 1920, "duration": 30.0}):
@@ -61,8 +60,7 @@ def test_upload_video_success_path(tmp_path):
     mock_insert = MagicMock()
     mock_service.videos().insert.return_value = mock_insert
     mock_insert.execute.return_value = {"id": "uploaded_vid_123"}
-    import upload
-    add_video_status_api(mock_service, "uploaded_vid_123", upload.cfg["youtube"].get("channel_id"))
+    add_video_status_api(mock_service, "uploaded_vid_123", load_config()["youtube"].get("channel_id"))
     
     with patch("upload._validate_shorts_video", return_value=True), \
          patch("upload.get_authenticated_service", return_value=mock_service), \
@@ -142,8 +140,7 @@ def test_upload_video_with_single_token(tmp_path):
     mock_insert = MagicMock()
     mock_service.videos().insert.return_value = mock_insert
     mock_insert.execute.return_value = {"id": "single_token_vid_id"}
-    import upload
-    add_video_status_api(mock_service, "single_token_vid_id", upload.cfg["youtube"].get("channel_id"))
+    add_video_status_api(mock_service, "single_token_vid_id", load_config()["youtube"].get("channel_id"))
     
     with patch("upload._validate_shorts_video", return_value=True), \
          patch("upload.get_authenticated_service", return_value=mock_service), \
@@ -160,6 +157,7 @@ def test_upload_video_with_single_token(tmp_path):
 
 import upload as upload_mod
 from upload import _truncate_bytes, _limit_youtube_tags, _assignable_category_id
+from utils.config import load_config
 
 
 def test_truncate_bytes_respects_byte_limit_with_multibyte():
@@ -229,7 +227,7 @@ def test_upload_body_synthetic_media_from_metadata(tmp_path):
     mock_insert = MagicMock()
     mock_service.videos().insert.return_value = mock_insert
     mock_insert.execute.return_value = {"id": "vid"}
-    add_video_status_api(mock_service, "vid", upload_mod.cfg["youtube"].get("channel_id"))
+    add_video_status_api(mock_service, "vid", load_config()["youtube"].get("channel_id"))
     mock_service.videoCategories().list().execute.return_value = {
         "items": [{"id": "17", "snippet": {"assignable": True}}]
     }

@@ -1,4 +1,4 @@
-"""Regression tests for the Phase 1b bugs (docs/PIPELINE_CLEANUP_PLAN-2026-12.md)."""
+"""Regression tests for the Phase 1b bugs."""
 
 import json
 from datetime import datetime, timedelta
@@ -10,6 +10,7 @@ import pytest
 import scheduler
 from automation import post_edit as pe
 from automation.effects_layer import TRUE_PEAK_LIMITER
+from utils.config import load_config
 
 
 
@@ -67,12 +68,9 @@ def test_duration_of_unreadable_file_names_the_file(tmp_path):
 
 
 # B7 — config.yaml with Devanagari must load on a cp1252 locale.
-def test_config_loaders_read_utf8(tmp_path):
-    from automation.config import load
-    from utils.config import load_config
+def test_config_loader_reads_utf8(tmp_path):
     path = tmp_path / "config.yaml"
     path.write_bytes("# कुछ\nseo:\n  word: \"विकेट\"\n".encode("utf-8"))
-    assert load(str(path))["seo"]["word"] == "विकेट"
     assert load_config(str(path))["seo"]["word"] == "विकेट"
 
 
@@ -101,7 +99,6 @@ def test_skip_days_cannot_cover_the_whole_week():
 # B2 — a source-scoped run still sees every stream's reserved slots.
 def test_source_scoped_run_keeps_the_shared_shorts_root():
     from automation.source_runtime import source_runtime
-    from utils.config import load_config
     shared_shorts = str(load_config().get("paths", {}).get("shorts", "shorts"))
     with source_runtime("https://youtu.be/AbC123xyz98") as cfg:
         assert Path(cfg["paths"]["shorts"]).name == "AbC123xyz98"

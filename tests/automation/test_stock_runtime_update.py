@@ -2,12 +2,11 @@
 
 import copy
 import json
-import threading
-from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
+from utils.config import load_config
 
 
 def test_garbled_primary_is_redecoded_before_whole_source_rediscovery(tmp_path, monkeypatch):
@@ -110,7 +109,6 @@ def test_scoped_source_id_only_accepts_real_youtube_paths(url):
     "https://youtu.be/../../video.mp4", "https://youtu.be/local", "file:///watch?v=wRP_KO9vP5g"])
 def test_bad_source_scope_fails_before_mutating_configuration(url):
     from automation.source_runtime import source_runtime
-    from utils.config import load_config
     before = copy.deepcopy(load_config())
     with pytest.raises(ValueError, match="real YouTube"):
         with source_runtime(url):
@@ -119,16 +117,12 @@ def test_bad_source_scope_fails_before_mutating_configuration(url):
 
 
 def test_source_scope_routes_all_existing_modules_and_restores_after_failure():
-    import export
-    from automation import orchestrator
-    from automation.clip_selection import pipeline
     from automation.source_runtime import source_runtime
-    from utils.config import load_config
     shared = load_config()
-    old_paths, old_runner = shared["paths"], orchestrator._CONFIG
+    old_paths = shared["paths"]
     with pytest.raises(RuntimeError, match="fixture failure"):
         with source_runtime("https://youtu.be/wRP_KO9vP5g") as cfg:
-            assert cfg is shared is export.cfg is pipeline.cfg is orchestrator._cfg()
+            assert cfg is shared is load_config()
             for key in ("input", "transcripts", "highlights", "shorts"):
                 assert Path(cfg["paths"][key]) == Path(old_paths[key]) / "wRP_KO9vP5g"
             assert cfg["export"]["gameplay_manifest"] == shared["export"]["gameplay_manifest"]
@@ -137,18 +131,16 @@ def test_source_scope_routes_all_existing_modules_and_restores_after_failure():
                     pytest.fail("Nested scope cannot rewrite shared config")
             raise RuntimeError("fixture failure")
     assert shared["paths"] is old_paths
-    assert orchestrator._CONFIG is old_runner
 
 
 def test_cli_source_scope_uses_one_pipeline_call_without_upload(monkeypatch):
     from types import SimpleNamespace
     from automation import cli, orchestrator
-    from utils.config import load_config
     calls = []
     original = copy.deepcopy(load_config())
 
     def run(**kwargs):
-        calls.append((copy.deepcopy(orchestrator._cfg()), kwargs))
+        calls.append((copy.deepcopy(load_config()), kwargs))
         return SimpleNamespace(failures=[])
 
     monkeypatch.setattr(orchestrator, "run", run)

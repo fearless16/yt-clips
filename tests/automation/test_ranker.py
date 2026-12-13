@@ -102,6 +102,7 @@ def test_image_metrics_stable(tmp_path):
     assert first["title_contrast"] > 10
 
 
+@pytest.mark.slow
 def test_ocr_similarity_detects_illegible_title(tmp_path):
     pytest.importorskip("easyocr")
     from automation.ranker.metrics_image import image_metrics
@@ -224,6 +225,7 @@ def test_cli_reports_input_error_with_field_and_exit_2(tmp_path):
 
 # ── 8: eval cases ────────────────────────────────────────────────────────────
 
+@pytest.mark.slow
 def test_eval_cases_agreement(tmp_path):
     cases = json.loads((ROOT / "evals/ranker/cases.json").read_text(encoding="utf-8"))
     assert len(cases["cases"]) >= 12

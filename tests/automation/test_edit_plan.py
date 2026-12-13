@@ -109,3 +109,11 @@ def test_a_dead_server_is_not_asked_twice():
     ai = FakeAI(RuntimeError("Connection error."))
     _, evidence = ep.plan_with_llm(WORDS, 15.0, STOCK, ai=ai)
     assert len(ai.prompts) == 1 and evidence["planner"].startswith("cue rules")
+
+
+def test_a_country_in_one_caption_word_is_not_a_player():
+    words = _words("yeh match versus X ke stadium mein hai")
+    words[3]["text"] = "New Zealand"
+    assert ep.named_player_near(words, 5) is None
+    words[3]["text"] = "Virat Kohli"
+    assert ep.named_player_near(words, 5) == "Virat Kohli"

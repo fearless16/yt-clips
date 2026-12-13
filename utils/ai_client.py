@@ -3,8 +3,7 @@ import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed, FIRST_COMPLETED, wait
-from pathlib import Path
-from typing import Dict, List, Optional, Callable
+from typing import Dict, List, Optional
 
 import requests
 from dotenv import load_dotenv
@@ -15,8 +14,7 @@ from utils.logger import get_logger
 
 load_dotenv()
 
-_cfg = load_config()
-log = get_logger("ai_client", _cfg.get("logging", {}).get("log_file", "logs/pipeline.log"), _cfg.get("logging", {}).get("level", "INFO"))
+log = get_logger("ai_client")
 
 
 # --- Error classification ---
@@ -145,7 +143,7 @@ class AIClient:
         self.deepseek_api_key = os.getenv("DEEPSEEK_API_KEY")
         self.deepseek_base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
         self.ollama_url = "http://localhost:11434/api/generate"
-        ai_cfg = _cfg.get("ai", {})
+        ai_cfg = load_config().get("ai", {})
         self.local_base_url = os.getenv("LOCAL_LLM_BASE_URL", ai_cfg.get("local_base_url", "http://127.0.0.1:8081/v1"))
         self.local_api_key = os.getenv("LOCAL_LLM_API_KEY", "local")  # llama-swap ignores it
         self.local_model = ai_cfg.get("local_model", "qwen4-35b-a3b")
@@ -169,7 +167,7 @@ class AIClient:
         if provider and provider in cls.PROVIDER_RATE_LIMITS:
             rl = cls.PROVIDER_RATE_LIMITS[provider]
             return float(rl.get("capacity", 30.0)), float(rl.get("refill_per_sec", 0.5))
-        rl = _cfg.get("ai", {}).get("rate_limit", {})
+        rl = load_config().get("ai", {}).get("rate_limit", {})
         capacity = float(rl.get("capacity", 30.0))
         refill = float(rl.get("refill_per_sec", 0.5))
         return capacity, refill
@@ -207,7 +205,7 @@ class AIClient:
     def _record_failure(cls, provider: str):
         with cls._shared_lock:
             cls._provider_failures[provider] = cls._provider_failures.get(provider, 0) + 1
-            ai_cfg = _cfg.get("ai", {})
+            ai_cfg = load_config().get("ai", {})
             max_fails = int(ai_cfg.get("circuit_breaker_max_failures", 10))
             cb_cooldown = float(ai_cfg.get("circuit_breaker_cooldown_seconds", 600))
             if cls._provider_failures[provider] >= max_fails:
@@ -216,16 +214,8 @@ class AIClient:
                             provider, max_fails, cb_cooldown)
 
     @classmethod
-    def _is_rate_limited(cls, exc: Exception) -> bool:
-        return classify_error(exc) == ErrorCategory.RATE_LIMIT
-
-    @staticmethod
-    def _retry_after_seconds(exc: Exception):
-        return _extract_retry_after(exc)
-
-    @classmethod
     def _cooldown_seconds(cls, category: str) -> float:
-        ai_cfg = _cfg.get("ai", {})
+        ai_cfg = load_config().get("ai", {})
         cooldowns = ai_cfg.get("cooldown_seconds", {})
         return float(cooldowns.get(category, 0))
 
@@ -358,7 +348,7 @@ class AIClient:
         - timeout/server: retry once then fallback
         - auth: fail fast, no retry
         """
-        ai_cfg = _cfg.get("ai", {})
+        ai_cfg = load_config().get("ai", {})
         base_delay = float(ai_cfg.get("retry_base_delay_seconds", 2.0))
         max_delay = float(ai_cfg.get("retry_max_delay_seconds", 30.0))
 
@@ -588,7 +578,7 @@ class AIClient:
         log.info("Racer: racing %d models simultaneously: %s",
                  len(runnable), ", ".join(f"{p}/{m}" for p, m in runnable))
 
-        default_timeout = float(_cfg.get("ai", {}).get("race_tier_timeout_seconds", 45.0))
+        default_timeout = float(load_config().get("ai", {}).get("race_tier_timeout_seconds", 45.0))
         deadline = time.monotonic() + max(
             self.MODEL_TIMEOUTS.get(m, default_timeout) for _, m in runnable
         )

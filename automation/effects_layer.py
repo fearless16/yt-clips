@@ -19,16 +19,17 @@ import wave
 import zlib
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
 from automation.broll.newspaper import TOPICS, cue_tag
 from automation.stadium_layout import GAMEPLAY, HOST
+from utils.fonts import ARIAL_BOLD, EMOJI
 
 ROOT = Path(__file__).resolve().parents[1]
 STOCK_INDEX = ROOT / "assets/stock/cricket_stock_index.json"
 DEFAULT_STOCK_DIR = Path.home() / "CricketStockImages"
-EMOJI_FONT = Path("C:/Windows/Fonts/seguiemj.ttf")
 STICKER_PX = 112           # emoji size on screen: a reaction beside the words, never bigger than the face
 STICKER_CANVAS = 200       # room for the outline, the shadow and the pop's overshoot, so nothing is cut off
 FPS = 30
@@ -170,6 +171,43 @@ def plan_events(words, duration, stock, *, seed="", max_stock=MAX_STOCK, max_mem
     return events
 
 
+@dataclass
+class _Plan:
+    """What `schedule` has placed so far, and its limits."""
+    events: list
+    stock: dict
+    rng: random.Random
+    duration: float
+    tail_guard: float
+    max_stock: int
+    max_meme: int
+    stock_seconds: float
+    meme_seconds: float
+    used_images: set = field(default_factory=set)
+
+
+def _place_meme(plan, start, cue, value):
+    if sum(e.kind == "meme" for e in plan.events) >= plan.max_meme:
+        return f"meme limit {plan.max_meme} reached"
+    emoji, caption = value
+    return Event("meme", round(start, 3), plan.meme_seconds, cue, emoji=emoji, text=caption), plan.meme_seconds
+
+
+def _place_stock(plan, start, cue, tag):
+    if not plan.stock.get(tag):
+        return f"no enabled images tagged {tag}"
+    if sum(e.kind == "stock" for e in plan.events) >= plan.max_stock:
+        return f"stock limit {plan.max_stock} reached"
+    if tag in TOPICS and sum(e.tag in TOPICS for e in plan.events) >= MAX_NEWS:
+        return f"headline limit {MAX_NEWS} reached"
+    length = min(NEWS_SECONDS if tag in TOPICS else plan.stock_seconds, plan.duration - plan.tail_guard - start)
+    if length < MIN_CUTAWAY - 1e-6:
+        return f"less than {MIN_CUTAWAY:g} s before the closing seconds"
+    image = plan.rng.choice([p for p in plan.stock[tag] if p not in plan.used_images] or plan.stock[tag])
+    plan.used_images.add(image)
+    return Event("stock", round(start, 3), round(length, 3), cue, tag=tag, image=image), length + HOST_BACK
+
+
 def schedule(candidates, duration, stock, *, seed="", max_stock=MAX_STOCK, max_meme=2,
              stock_seconds=STOCK_SECONDS, meme_seconds=1.4, min_gap=2.5, tail_guard=1.5,
              max_delay=0.6, head_guard=0.0):
@@ -180,8 +218,9 @@ def schedule(candidates, duration, stock, *, seed="", max_stock=MAX_STOCK, max_m
     tag for "stock". Returns (events, skipped) where skipped holds
     {"cue", "reason"} for every candidate that did not fit.
     """
-    rng = random.Random(seed)
-    events, skipped, used_images, busy_until = [], [], set(), -1e9
+    plan = _Plan([], stock, random.Random(seed), duration, tail_guard,
+                 max_stock, max_meme, stock_seconds, meme_seconds)
+    skipped, busy_until = [], -1e9
     for spoken, text, options in sorted(candidates, key=lambda c: c[0]):
         start = max(spoken, busy_until, head_guard)
         if start - spoken > max_delay:
@@ -190,40 +229,21 @@ def schedule(candidates, duration, stock, *, seed="", max_stock=MAX_STOCK, max_m
         if start > duration - tail_guard:
             skipped.append({"cue": text, "reason": "inside the closing seconds"})
             continue
-        placed, reason = False, "no option fits"
+        reason = "no option fits"
         for kind, value in options:
-            if kind == "meme":
-                if sum(e.kind == "meme" for e in events) >= max_meme:
-                    reason = f"meme limit {max_meme} reached"
-                    continue
-                events.append(Event("meme", round(start, 3), meme_seconds, text,
-                                    emoji=value[0], text=value[1]))
-                busy_until, placed = start + max(min_gap, meme_seconds), True
-                break
-            if kind == "stock":
-                if not stock.get(value):
-                    reason = f"no enabled images tagged {value}"
-                    continue
-                if sum(e.kind == "stock" for e in events) >= max_stock:
-                    reason = f"stock limit {max_stock} reached"
-                    continue
-                if value in TOPICS and sum(e.tag in TOPICS for e in events) >= MAX_NEWS:
-                    reason = f"headline limit {MAX_NEWS} reached"
-                    continue
-                length = min(NEWS_SECONDS if value in TOPICS else stock_seconds, duration - tail_guard - start)
-                if length < MIN_CUTAWAY - 1e-6:
-                    reason = f"less than {MIN_CUTAWAY:g} s before the closing seconds"
-                    continue
-                choices = [p for p in stock[value] if p not in used_images] or stock[value]
-                image = rng.choice(choices)
-                used_images.add(image)
-                events.append(Event("stock", round(start, 3), round(length, 3), text,
-                                    tag=value, image=image))
-                busy_until, placed = start + max(min_gap, length + HOST_BACK), True
-                break
-        if not placed:
+            if kind not in EFFECTS or EFFECTS[kind].place is None:
+                continue
+            placed = EFFECTS[kind].place(plan, start, text, value)
+            if isinstance(placed, str):
+                reason = placed
+                continue
+            event, hold = placed
+            plan.events.append(event)
+            busy_until = start + max(min_gap, hold)
+            break
+        else:
             skipped.append({"cue": text, "reason": reason})
-    return events, skipped
+    return plan.events, skipped
 
 
 def ensure_news(events, words, duration, stock, *, seed="", tail_guard=2.0, head_guard=1.0, hook=3.0, gap=0.3):
@@ -317,7 +337,7 @@ def sticker_art(emoji, scale=4):
     from PIL import Image, ImageDraw, ImageFilter, ImageFont
     side, px, edge = STICKER_CANVAS * scale, STICKER_PX * scale, 5 * scale
     glyph = Image.new("RGBA", (2 * px, 2 * px), (0, 0, 0, 0))
-    ImageDraw.Draw(glyph).text((px // 4, px // 4), emoji, font=ImageFont.truetype(str(EMOJI_FONT), px),
+    ImageDraw.Draw(glyph).text((px // 4, px // 4), emoji, font=ImageFont.truetype(str(EMOJI), px),
                                embedded_color=True)
     glyph = glyph.crop(glyph.getbbox())
     ratio = px / max(glyph.size)
@@ -363,7 +383,7 @@ def render_sticker(event, directory, fps=FPS):
 def representative_label(path):
     """Small honest label: stock photos are not the match or player being discussed."""
     from PIL import Image, ImageDraw, ImageFont
-    font = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 22)
+    font = ImageFont.truetype(str(ARIAL_BOLD), 22)
     text = "REPRESENTATIVE IMAGE"
     width = int(ImageDraw.Draw(Image.new("RGBA", (1, 1))).textlength(text, font=font)) + 28
     image = Image.new("RGBA", (width, 36), (0, 0, 0, 0))
@@ -402,6 +422,135 @@ def synth_sfx(directory):
 
 # ── ffmpeg graph ────────────────────────────────────────────────────────────
 
+class _Graph:
+    """The ffmpeg command while effects are added: inputs, filter chains, sounds, last video label."""
+
+    def __init__(self, source, start, duration, scratch, panels):
+        self.scratch, self.panels = scratch, panels
+        self.sfx = synth_sfx(scratch / "sfx")
+        self.label = representative_label(scratch / "representative.png")
+        self.inputs = ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(source)]
+        self.chains = ["[0:v]setpts=PTS-STARTPTS[v0]"]
+        self.sounds = []       # (file, start, gain)
+        self.last = "v0"
+        self._inputs = 1
+
+    def add_input(self, *arguments):
+        self.inputs += arguments
+        self._inputs += 1
+        return self._inputs - 1
+
+    def add_still(self, image, seconds):
+        return self.add_input("-loop", "1", "-framerate", str(FPS), "-t", f"{seconds:.3f}", "-i", image)
+
+    def overlay(self, layer, x, y, label, *, enable=None):
+        """Draw `layer` on the picture so far; `label` becomes the picture."""
+        shown = f":enable='{enable}'" if enable else ""
+        self.chains.append(f"[{self.last}][{layer}]overlay={x}:{y}:eof_action=pass{shown}[{label}]")
+        self.last = label
+
+    def whoosh(self, event):
+        self.sounds.append((self.sfx["whoosh"], max(0.0, event.start - 0.12), 0.8))
+
+
+def _during(event):
+    return f"between(t,{event.start:.3f},{event.start + event.duration:.3f})"
+
+
+def _add_page(graph, i, event):
+    """A newspaper page over the canvas, except its torn strip, where the burned-in captions are.
+
+    It lands from 1.06 and then creeps in around the strip's middle, so the strip stays on them."""
+    d = event.duration
+    n = graph.add_still(event.image, d)
+    frames, land = round(d * FPS), round(PAGE_IN * FPS)
+    middle = sum(graph.panels["page"]) / 2 / 1920
+    graph.chains.append(
+        f"[{n}:v]format=gbrap,scale=2160:3840,"
+        f"zoompan=z='if(lt(on,{land}),1.06-0.06*on/{land},1+0.03*(on-{land})/{max(1, frames - land)})'"
+        f":x='(iw-iw/zoom)/2':y='(ih-ih/zoom)*{middle:.4f}':d=1:s=1080x1920:fps={FPS},format=rgba,"
+        f"fade=t=in:st=0:d={PAGE_IN}:alpha=1,fade=t=out:st={max(0, d - DISSOLVE):.3f}:d={DISSOLVE}:alpha=1,"
+        f"setpts=PTS-STARTPTS+{event.start:.3f}/TB[s{i}]")
+    graph.overlay(f"s{i}", 0, 0, f"e{i}", enable=_during(event))
+    graph.whoosh(event)
+
+
+def _add_stock(graph, i, event):
+    """A photo in the cutaway panel with a slow camera move and its "representative image" label."""
+    if graph.panels.get("page") and event.tag in TOPICS:
+        return _add_page(graph, i, event)
+    d = event.duration
+    inset = int(graph.panels.get("inset", PANEL_INSET))
+    x, y, w, h = graph.panels["cutaway"]
+    x, y, w, h = x + inset, y + inset, w - 2 * inset, h - 2 * inset
+    n = graph.add_still(event.image, d)
+    graph.chains.append(
+        # Moved at 3x size: zoompan steps in whole pixels, which shakes at 1x.
+        f"[{n}:v]scale={w * 3}:{h * 3}:force_original_aspect_ratio=increase,"
+        f"crop={w * 3}:{h * 3},zoompan={camera_move(event.image, round(d * FPS))}"
+        f":d=1:s={w}x{h}:fps={FPS},{GRADE},format=rgba,"
+        f"fade=t=in:st=0:d={DISSOLVE}:alpha=1,"
+        f"fade=t=out:st={max(0, d - DISSOLVE):.3f}:d={DISSOLVE}:alpha=1,"
+        f"setpts=PTS-STARTPTS+{event.start:.3f}/TB[s{i}]")
+    graph.overlay(f"s{i}", x, y, f"o{i}", enable=_during(event))
+    n = graph.add_still(graph.label, d)
+    graph.chains.append(f"[{n}:v]setpts=PTS-STARTPTS+{event.start:.3f}/TB[l{i}]")
+    graph.overlay(f"l{i}", x + 16, y + h - 52, f"e{i}", enable=_during(event))
+    graph.whoosh(event)
+
+
+def _add_meme(graph, i, event):
+    """An emoji beside the speaker, not on the picture's movement: no zoom, no shake, no boom."""
+    pattern, (w, h) = render_sticker(event, graph.scratch / f"sticker{i}")
+    hx, hy, hw, hh = graph.panels["host"]
+    inset = int(graph.panels.get("inset", PANEL_INSET))
+    cx, cy = graph.panels.get("sticker") or (hx + hw // 2, hy + hh - inset - h // 2)
+    n = graph.add_input("-framerate", str(FPS), "-i", pattern)
+    graph.chains.append(f"[{n}:v]setpts=PTS-STARTPTS+{event.start:.3f}/TB[k{i}]")
+    graph.overlay(f"k{i}", cx - w // 2, cy - h // 2, f"e{i}")
+    graph.sounds.append((graph.sfx["pop"], event.start, 0.5))
+
+
+def _add_card(graph, i, event):
+    """End-of-clip value card (automation/broll): silent overlay at extra["box"] = (x, y, w, h)."""
+    d = event.duration
+    x, y = event.extra["box"][:2]
+    n = graph.add_still(event.image, d)
+    graph.chains.append(f"[{n}:v]format=rgba,fade=t=in:st=0:d=0.15:alpha=1,"
+                        f"fade=t=out:st={max(0.0, d - 0.15):.3f}:d=0.15:alpha=1,"
+                        f"setpts=PTS-STARTPTS+{event.start:.3f}/TB[c{i}]")
+    graph.overlay(f"c{i}", x, y, f"e{i}", enable=_during(event))
+
+
+@dataclass(frozen=True)
+class Effect:
+    draw: Callable                 # (graph, index, event): adds it to the ffmpeg graph
+    place: Callable | None = None  # (plan, start, cue, value): (event, seconds it blocks) or why not
+
+
+# Adding an effect: one entry here, plus one in edit_plan.CHOICES for the LLM to pick it.
+EFFECTS = {
+    "stock": Effect(_add_stock, _place_stock),
+    "meme": Effect(_add_meme, _place_meme),
+    "card": Effect(_add_card),     # automation/broll picks its time
+}
+
+
+def _mix_audio(graph, duration, sfx_volume, channel_layout):
+    layout = f"aformat=channel_layouts={channel_layout}"
+    # The clip may begin or end on breath or room noise: fade the edges so neither clicks.
+    chains = [f"[0:a]asetpts=PTS-STARTPTS,afade=t=in:d=0.015,"
+              f"afade=t=out:st={max(0.0, duration - 0.08):.3f}:d=0.08,{layout}[a0]"]
+    labels = "[a0]"
+    for j, (path, at, gain) in enumerate(graph.sounds):
+        n = graph.add_input("-i", path)
+        chains.append(f"[{n}:a]{layout},adelay={int(at * 1000)}:all=1,volume={gain * sfx_volume:.3f}[x{j}]")
+        labels += f"[x{j}]"
+    chains.append(f"{labels}amix=inputs={len(graph.sounds) + 1}:duration=first:normalize=0,"
+                  f"{TRUE_PEAK_LIMITER},{layout}[aout]")
+    return chains
+
+
 def build_command(source, output, events, duration, scratch, *, start=0.0,
                   progress_bar=None, sfx_volume=0.55, crf=18, preset="medium", panels=None,
                   channel_layout="stereo"):
@@ -416,100 +565,22 @@ def build_command(source, output, events, duration, scratch, *, start=0.0,
     "page": caption strip of a full-screen newspaper page}. Default: the stadium panels."""
     scratch = Path(scratch)
     scratch.mkdir(parents=True, exist_ok=True)
-    sfx = synth_sfx(scratch / "sfx")
-    panels = panels or STADIUM_PANELS
-    inset = int(panels.get("inset", PANEL_INSET))
-    gx, gy, gw, gh = panels["cutaway"]
-    px, py = gx + inset, gy + inset
-    pw, ph = gw - 2 * inset, gh - 2 * inset
-    hx, hy, hw, hh = panels["host"]
-    inputs = ["-ss", f"{start:.3f}", "-t", f"{duration:.3f}", "-i", str(source)]
-    graph, audio = ["[0:v]setpts=PTS-STARTPTS[v0]"], []
-    last, n = "v0", 1
-    label = representative_label(scratch / "representative.png")
+    graph = _Graph(source, start, duration, scratch, panels or STADIUM_PANELS)
     for i, event in enumerate(events):
-        t0, d = event.start, event.duration
-        enable = f"between(t,{t0:.3f},{t0 + d:.3f})"
-        if event.kind == "stock" and panels.get("page") and event.tag in TOPICS:
-            # The page covers the canvas except its torn strip, where the burned-in captions are. It
-            # lands from 1.06 and then creeps in around the strip's middle, so the strip stays on them.
-            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{d:.3f}", "-i", event.image]
-            frames, land = round(d * FPS), round(PAGE_IN * FPS)
-            middle = sum(panels["page"]) / 2 / 1920
-            graph.append(
-                f"[{n}:v]format=gbrap,scale=2160:3840,"
-                f"zoompan=z='if(lt(on,{land}),1.06-0.06*on/{land},1+0.03*(on-{land})/{max(1, frames - land)})'"
-                f":x='(iw-iw/zoom)/2':y='(ih-ih/zoom)*{middle:.4f}':d=1:s=1080x1920:fps={FPS},format=rgba,"
-                f"fade=t=in:st=0:d={PAGE_IN}:alpha=1,fade=t=out:st={max(0, d - DISSOLVE):.3f}:d={DISSOLVE}:alpha=1,"
-                f"setpts=PTS-STARTPTS+{t0:.3f}/TB[s{i}]")
-            graph.append(f"[{last}][s{i}]overlay=0:0:eof_action=pass:enable='{enable}'[e{i}]")
-            n += 1
-            last = f"e{i}"
-            audio.append((sfx["whoosh"], max(0.0, t0 - 0.12), 0.8))
-        elif event.kind == "stock":
-            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{d:.3f}", "-i", event.image]
-            frames = round(d * FPS)
-            graph.append(
-                # Moved at 3x size: zoompan steps in whole pixels, which shakes at 1x.
-                f"[{n}:v]scale={pw * 3}:{ph * 3}:force_original_aspect_ratio=increase,"
-                f"crop={pw * 3}:{ph * 3},zoompan={camera_move(event.image, frames)}"
-                f":d=1:s={pw}x{ph}:fps={FPS},{GRADE},format=rgba,"
-                f"fade=t=in:st=0:d={DISSOLVE}:alpha=1,"
-                f"fade=t=out:st={max(0, d - DISSOLVE):.3f}:d={DISSOLVE}:alpha=1,"
-                f"setpts=PTS-STARTPTS+{t0:.3f}/TB[s{i}]")
-            graph.append(f"[{last}][s{i}]overlay={px}:{py}:eof_action=pass:enable='{enable}'[o{i}]")
-            n += 1
-            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{d:.3f}", "-i", label]
-            graph.append(f"[{n}:v]setpts=PTS-STARTPTS+{t0:.3f}/TB[l{i}]")
-            graph.append(f"[o{i}][l{i}]overlay={px + 16}:{py + ph - 52}:eof_action=pass:"
-                         f"enable='{enable}'[e{i}]")
-            n += 1
-            last = f"e{i}"
-            audio.append((sfx["whoosh"], max(0.0, t0 - 0.12), 0.8))
-        elif event.kind == "meme":
-            pattern, (sw, sh) = render_sticker(event, scratch / f"sticker{i}")
-            # Beside the speaker, not on the picture's movement: no zoom, no shake, no boom.
-            cx, cy = panels.get("sticker") or (hx + hw // 2, hy + hh - inset - sh // 2)
-            inputs += ["-framerate", str(FPS), "-i", pattern]
-            graph.append(f"[{n}:v]setpts=PTS-STARTPTS+{t0:.3f}/TB[k{i}]")
-            graph.append(f"[{last}][k{i}]overlay={cx - sw // 2}:{cy - sh // 2}:eof_action=pass[e{i}]")
-            n += 1
-            last = f"e{i}"
-            audio.append((sfx["pop"], t0, 0.5))
-        elif event.kind == "card":
-            # End-of-clip value card (automation/broll): silent overlay at extra["box"] = (x, y, w, h).
-            bx, by = event.extra["box"][:2]
-            inputs += ["-loop", "1", "-framerate", str(FPS), "-t", f"{d:.3f}", "-i", event.image]
-            graph.append(f"[{n}:v]format=rgba,fade=t=in:st=0:d=0.15:alpha=1,"
-                         f"fade=t=out:st={max(0.0, d - 0.15):.3f}:d=0.15:alpha=1,"
-                         f"setpts=PTS-STARTPTS+{t0:.3f}/TB[c{i}]")
-            graph.append(f"[{last}][c{i}]overlay={bx}:{by}:eof_action=pass:enable='{enable}'[e{i}]")
-            n += 1
-            last = f"e{i}"
-    if panels.get("progress_bar", True) if progress_bar is None else progress_bar:
-        graph.append(f"color=c=0xFFC21A:s=1080x{PROGRESS_H}:r={FPS}:d={duration:.3f}[bar]")
-        graph.append(f"[{last}][bar]overlay=x='-w+w*t/{duration:.3f}':y={PROGRESS_Y}:"
-                     f"shortest=1[pb]")
-        last = "pb"
-    graph.append(f"[{last}]format=yuv420p[vout]")
-    layout = f"aformat=channel_layouts={channel_layout}"
-    # The clip may begin or end on breath or room noise: fade the edges so neither clicks.
-    mix = [f"[0:a]asetpts=PTS-STARTPTS,afade=t=in:d=0.015,"
-           f"afade=t=out:st={max(0.0, duration - 0.08):.3f}:d=0.08,{layout}[a0]"]
-    for j, (path, at, gain) in enumerate(audio):
-        inputs += ["-i", path]
-        delay = int(at * 1000)
-        mix.append(f"[{n}:a]{layout},adelay={delay}:all=1,volume={gain * sfx_volume:.3f}[x{j}]")
-        n += 1
-    labels = "[a0]" + "".join(f"[x{j}]" for j in range(len(audio)))
-    mix.append(f"{labels}amix=inputs={len(audio) + 1}:duration=first:normalize=0,"
-               f"{TRUE_PEAK_LIMITER},{layout}[aout]")
-    cmd = ["ffmpeg", "-nostdin", "-y", "-v", "error", *inputs,
-           "-filter_complex", ";".join(graph + mix), "-map", "[vout]", "-map", "[aout]",
-           "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-r", str(FPS),
-           "-c:a", "aac", "-b:a", "192k", "-t", f"{duration:.3f}",
-           "-movflags", "+faststart", str(output)]
-    return cmd
+        if event.kind in EFFECTS:
+            EFFECTS[event.kind].draw(graph, i, event)
+    if graph.panels.get("progress_bar", True) if progress_bar is None else progress_bar:
+        graph.chains.append(f"color=c=0xFFC21A:s=1080x{PROGRESS_H}:r={FPS}:d={duration:.3f}[bar]")
+        graph.chains.append(f"[{graph.last}][bar]overlay=x='-w+w*t/{duration:.3f}':y={PROGRESS_Y}:"
+                            f"shortest=1[pb]")
+        graph.last = "pb"
+    graph.chains.append(f"[{graph.last}]format=yuv420p[vout]")
+    graph.chains += _mix_audio(graph, duration, sfx_volume, channel_layout)
+    return ["ffmpeg", "-nostdin", "-y", "-v", "error", *graph.inputs,
+            "-filter_complex", ";".join(graph.chains), "-map", "[vout]", "-map", "[aout]",
+            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-r", str(FPS),
+            "-c:a", "aac", "-b:a", "192k", "-t", f"{duration:.3f}",
+            "-movflags", "+faststart", str(output)]
 
 
 def source_channel_layout(source):

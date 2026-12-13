@@ -13,6 +13,7 @@ import json
 import subprocess
 import sys
 from pathlib import Path
+from utils.fonts import ARIAL_BOLD
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
@@ -45,7 +46,7 @@ def moments(evidence, duration):
 def sheet(clip, evidence, out):
     from PIL import Image, ImageDraw, ImageFont
     shots = moments(evidence, float(evidence.get("duration_after") or evidence.get("duration_before") or 0))
-    font = ImageFont.truetype("C:/Windows/Fonts/arialbd.ttf", 17)
+    font = ImageFont.truetype(str(ARIAL_BOLD), 17)
     rows = -(-len(shots) // ROW)
     image = Image.new("RGB", (TILE[0] * ROW, (TILE[1] + 26) * rows), "#111111")
     draw = ImageDraw.Draw(image)

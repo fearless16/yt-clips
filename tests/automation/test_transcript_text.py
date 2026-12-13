@@ -6,6 +6,7 @@ import pytest
 
 from automation.transcript_fix import check_fix, fix_transcript_names
 from automation.transcript_words import TranscriptMismatch, transcript_text, transcript_words
+from utils.config import load_config
 
 
 def asr(*words):
@@ -169,14 +170,14 @@ def test_fetch_takes_youtube_captions_first_and_fixes_them(monkeypatch):
 
 def test_export_uses_transcript_words_for_captions_and_keeps_asr_edit_script(tmp_path, monkeypatch):
     import export
-    monkeypatch.setitem(export.cfg["export"], "composition", "portrait-caption-v1")
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"], "max_workers": 1,
+    monkeypatch.setitem(load_config()["export"], "composition", "portrait-caption-v1")
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"], "max_workers": 1,
         "captions": {"enabled": True, "require_word_timing": True}})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {
         "export_strategy": {}, "layout": {"layout_type": "solo"}})
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *a: True)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "validate_av_sync", lambda *a: True)
     captured = {}
 
     def render(source, start, end, output, *args, **kwargs):

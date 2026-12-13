@@ -1,12 +1,18 @@
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
+
+import pytest
 
 from shorts_intelligence.bridge import (
     apply_selection_policy,
     record_exported,
     record_upload,
     shadow_status,
+    stale_model_warning,
 )
+from shorts_intelligence.config import RuntimeConfig
+from shorts_intelligence.learner import LearnerModel
 from shorts_intelligence.store import ShortsStore
 
 
@@ -105,3 +111,25 @@ def test_bridge_applies_active_policy_without_changing_clip_boundaries(tmp_path,
     assert candidate["final_score"] == 53.0
     assert candidate["start"] == 10.0
     assert candidate["end"] == 22.0
+
+
+@pytest.mark.parametrize("age_days, warns", [(7, False), (8, True)])
+def test_old_model_is_reported_with_the_command_that_refreshes_it(tmp_path, age_days, warns):
+    config = _config(tmp_path / "db.sqlite")
+    fitted = datetime(2026, 8, 20, tzinfo=timezone.utc)
+    with ShortsStore(tmp_path / "db.sqlite", channel_id=CHANNEL_ID) as store:
+        store.save_model(
+            LearnerModel(0.0, 0.0, 0, fitted.isoformat(), {}),
+            RuntimeConfig.from_mapping(config).learner,
+        )
+
+    message = stale_model_warning(config, now=fitted + timedelta(days=age_days))
+
+    assert (message is not None) is warns
+    if warns:
+        assert "8 days old" in message
+        assert "python -m shorts_intelligence sync" in message
+
+
+def test_missing_model_is_not_reported_as_old(tmp_path):
+    assert stale_model_warning(_config(tmp_path / "db.sqlite")) is None

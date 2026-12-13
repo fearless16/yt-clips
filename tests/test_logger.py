@@ -5,7 +5,6 @@ and must not silently drop ERROR records (the original bug hid real failures
 behind a UnicodeEncodeError on Windows).
 """
 import logging
-import sys
 import io
 import json
 
@@ -56,7 +55,7 @@ def test_run_id_is_unique_per_call():
 
 def test_logger_emits_emoji_without_crashing(monkeypatch):
     """An emoji in a log message must not raise and must be recorded."""
-    from utils.logger import get_logger, JsonFileHandler
+    from utils.logger import get_logger
     import tempfile
     import os
 

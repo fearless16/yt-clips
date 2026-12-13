@@ -23,7 +23,7 @@ import tempfile
 from pathlib import Path
 
 from automation.artifacts import atomic_json
-from automation.cricket_gameplay import CENTRE_COMPOSITION as COMPOSITION
+from automation.compositions import CENTRE_COMPOSITION as COMPOSITION
 from automation.marker_caption import STYLES as MARKER_STYLES, palette
 CANVAS = [1080, 1920]
 FRAME = [0, 656, 1080, 608]          # 16:9 band, vertically centred: (1920-608)/2 = 656

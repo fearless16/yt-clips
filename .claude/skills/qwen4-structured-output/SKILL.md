@@ -26,9 +26,10 @@ description: Exact rules for getting reliable, parseable output from the local Q
 
 ## Rules
 1. Route through `utils/ai_client.py` (`generate_json`). Do not hand-roll `requests` to port 8081.
-2. Structured, short answers (hooks, labels, picks, ranks): `enable_thinking=false` via
+2. Short answers with no real choice (hooks, labels, reformatting): `enable_thinking=false` via
    `extra_body={"chat_template_kwargs":{"enable_thinking": False}}` + `response_format` json_schema (strict).
    Reasoning-heavy planning (editorial discovery, long-form plan): thinking ON, `max_tokens` >= 16384.
+   Edit-plan picks (`edit_plan.plan_with_llm`): thinking ON with `max_tokens` 8192, and OFF only on the one retry.
 3. Pass `generate_json(..., schema=...)`: the local server enforces it while writing, so ids, styles and
    tags outside the menu are impossible. Examples: `edit_plan.answer_schema`, `longform/plan.answer_schema`.
    Every prompt contains: the task in one sentence, the exact JSON schema, ONE valid example, and the
@@ -45,7 +46,15 @@ description: Exact rules for getting reliable, parseable output from the local Q
 6. Time budgets start when the request leaves the queue, not when it is submitted. Never leave an
    orphaned in-flight request (a timed-out call keeps the single slot busy for up to 1200 s).
 7. Cache by digest of (model file, system, prompt, params, seed). A timeout is never cached.
-8. Hooks/cover text: max 3 words, Roman Hinglish, validated by `len(text.split())` in code.
+8. Hooks: max 3 words. Cover text: max 6 words and 30 characters (`automation/artifacts.py`, `COVER_MAX_WORDS`); three words
+   forced the model to drop the verb. Both in Roman Hinglish, counted in code.
+
+## Before you change a prompt
+1. Read the exact input and the raw answer of 3 failures. Bad input (ASR text) and cut answers (`finish_reason: length`) are not
+   prompt problems.
+2. Can code enforce it? Then do it in code and leave the prompt alone.
+3. Run the old prompt on 3 seeds. Only a change that beats this spread counts (A15); the same seed again proves nothing.
+4. Two tries without a clear gain: put the old prompt back and add a row to `decisions-that-did-not-pay.md`.
 
 ## Output requirements (pin-point)
 - Output is ONE JSON object matching the schema in the calling prompt. No markdown fences, no prose.

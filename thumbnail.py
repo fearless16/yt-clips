@@ -9,8 +9,7 @@ from PIL import Image, ImageDraw, ImageFont, ImageFilter
 from utils.config import load_config
 from utils.logger import get_logger
 
-cfg = load_config()
-log = get_logger("thumbnail", cfg["logging"]["log_file"], cfg["logging"]["level"])
+log = get_logger("thumbnail")
 
 def _find_best_font() -> str:
     """Find a professional font available on the current OS."""
@@ -30,7 +29,7 @@ def _find_best_font() -> str:
 
 class ThumbnailGenerator:
     def __init__(self):
-        self.config = cfg.get("thumbnail", {})
+        self.config = load_config().get("thumbnail", {})
         # Config font_path is only used if it actually exists; otherwise fall
         # back to OS auto-detection (so a Linux path in config.yaml doesn't
         # crash a Windows run, and vice-versa).
@@ -75,7 +74,7 @@ class ThumbnailGenerator:
         # ─── Option 2: Frame Extraction + Pillow (Fallback) ────────────────────
         # 1. Extract a frame (using ffmpeg)
         try:
-            scratch = Path(cfg.get("paths", {}).get("temp", "temp"))
+            scratch = Path(load_config().get("paths", {}).get("temp", "temp"))
             scratch.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(prefix="thumbnail-", dir=scratch) as directory:
                 frame_path = Path(directory) / "frame.jpg"
@@ -246,7 +245,7 @@ def process_all_thumbnails(shorts_dir: str) -> ThumbnailBatchResult:
     from automation.youtube_delivery import delivery_lock
 
     result = ThumbnailBatchResult()
-    if not cfg.get("thumbnail", {}).get("enabled", True):
+    if not load_config().get("thumbnail", {}).get("enabled", True):
         return result
     generator = ThumbnailGenerator()
     shorts_path = Path(shorts_dir)

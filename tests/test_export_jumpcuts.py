@@ -4,10 +4,11 @@ import json
 from unittest.mock import MagicMock
 
 import export
+from utils.config import load_config
 
 
 def test_export_keeps_rendered_timeline_and_precise_boundaries(monkeypatch, tmp_path):
-    monkeypatch.setitem(export.cfg["export"], "composition", "portrait-caption-v1")
+    monkeypatch.setitem(load_config()["export"], "composition", "portrait-caption-v1")
     observed = []
 
     def render(source, start, end, output, *_args, **_kwargs):
@@ -17,15 +18,15 @@ def test_export_keeps_rendered_timeline_and_precise_boundaries(monkeypatch, tmp_
         return output
 
     monkeypatch.setattr(export, "export_clip", render)
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *_: True)
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "validate_av_sync", lambda *_: True)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
     monkeypatch.setattr(export, "analyze_clip", lambda *_args, **_kwargs: {
         "export_strategy": {"should_drop": False}, "layout": {"layout_type": "solo"}})
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg["export"], "captions", {"enabled": False, "require_word_timing": False})
-    monkeypatch.setitem(export.cfg["export"], "max_workers", 1)
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config()["export"], "captions", {"enabled": False, "require_word_timing": False})
+    monkeypatch.setitem(load_config()["export"], "max_workers", 1)
     calls = MagicMock()
-    monkeypatch.setattr(export.subprocess, "run", calls)
+    monkeypatch.setattr("subprocess.run", calls)
     transcript = tmp_path / "transcript.json"
     transcript.write_text(json.dumps({"segments": [
         {"start": 10.25, "end": 11, "text": "Kohli"},

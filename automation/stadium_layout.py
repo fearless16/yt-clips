@@ -1,10 +1,10 @@
 """Production geometry/assets for the accepted stadium design; no temp/draft imports."""
 
-import os
 import shutil
 from pathlib import Path
 
 from automation.cricket_gameplay import sha256
+from utils.fonts import ARIAL_BLACK
 
 ROOT = Path(__file__).resolve().parents[1]
 OVERLAY = ROOT / "assets/gameplay/stadium-reference-v1/overlay.png"
@@ -21,10 +21,9 @@ LEGAL = [0,1848,1080,72]  # below GAMEPLAY VISUAL; production compliance, separa
 def stadium_font():
     # Arial Black is an installed, licensed Windows font, not redistributed here.
     # No silent substitute changes the approved typeface on another machine.
-    font = Path(os.environ.get("WINDIR", "C:/Windows")) / "Fonts/ariblk.ttf"
-    if not font.is_file() or sha256(font) != FONT_HASH:
+    if not ARIAL_BLACK.is_file() or sha256(ARIAL_BLACK) != FONT_HASH:
         raise ValueError("Approved Arial Black font missing/changed; install licensed original and review before rendering")
-    return font
+    return ARIAL_BLACK
 
 
 def preflight_assets():

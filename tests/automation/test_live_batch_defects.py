@@ -7,47 +7,6 @@ import json
 import pytest
 
 
-def test_queries_never_use_other_players_from_the_full_stream_description():
-    from automation.seo.context_engine import build_grounded_search_queries
-    queries = build_grounded_search_queries(
-        "India vs New Zealand ODI", "SKY, Arshdeep Singh, Rohit Sharma, Virat Kohli",
-        "Virat Kohli is out, caught by Will Young off Jacob Duffy.",
-        ["Suryakumar Yadav wicket", "Arshdeep Singh wicket", "Virat Kohli wicket"],
-    )
-    assert queries[0] == "Virat Kohli wicket"
-    assert not any("Suryakumar" in q or "Arshdeep" in q or "Rohit" in q for q in queries)
-
-
-def test_noisy_hindi_uses_clip_grounding_not_whole_roster_as_query_subject():
-    from automation.seo.context_engine import build_cricket_evidence_pack
-    pack = build_cricket_evidence_pack(
-        video_title="India vs New Zealand ODI", video_description="SKY Arshdeep Singh Virat Kohli Rohit Sharma",
-        clip_transcript="रोई शर्पा ने बॉल को पुल कर दिया है छे रनों के लिए",
-        research_context={"player_names": ["Suryakumar Yadav", "Arshdeep Singh", "Virat Kohli", "Rohit Sharma"],
-            "clip_player_names": ["Rohit Sharma"], "clip_topic_phrases": ["rohit sharma pull shot six"],
-            "search_queries": ["Suryakumar Yadav wicket", "Arshdeep Singh wicket", "Rohit Sharma six"]})
-    queries = pack["approved_search_queries"]
-    assert queries[0] == "Rohit Sharma six"
-    assert all(not any(name in q for name in ("Suryakumar", "Arshdeep", "Virat")) for q in queries)
-    assert any("six" in q for q in queries)
-
-
-def test_generic_team_research_cannot_consume_budget_before_exact_clip_names():
-    from automation.seo.context_engine import build_grounded_search_queries
-    queries = build_grounded_search_queries("India vs New Zealand ODI", "Virat Kohli Rohit Sharma SKY",
-        "रोई शर्पा ने छे रनों के लिए पुल किया, तीस रन दो विकेट पर",
-        [f"New Zealand wicket {i}" for i in range(20)]+["Rohit Sharma wicket"],
-        clip_player_names=["Rohit Sharma"], clip_topic_phrases=["rohit sharma pull shot", "six over midwicket"])
-    assert queries[0] == "Rohit Sharma six"
-    assert all("Rohit Sharma" in q and "wicket" not in q for q in queries)
-
-
-
-
-
-
-
-
 def test_guarded_visual_ranges_cannot_cross_dark_transitions_or_join_approvals():
     from automation.gameplay_visual_qc import clean_ranges
     actual = clean_ranges([[10, 20], [30, 40]], [[14, 14.1], [19.9, 20.1], [29.9, 30.1]])

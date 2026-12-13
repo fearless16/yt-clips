@@ -13,14 +13,18 @@ Each planned event is matched by time to the words it lands on. Verdicts:
   bad    - inside an avoid range
   extra  - in no labelled range (not wrong, but not asked for)
 A moment counts only if it can be reached under the timing rules (first 1 s
-and last 2 s clean, a stock photo needs 1 s before the closing seconds) with
-the stock tags that have images.
+and last 2 s clean, a stock photo needs MIN_CUTAWAY seconds before the closing
+seconds) with the stock tags that have images.
+`blocked` counts the moments where the code rules refuse every pick the label
+allows. They stay in recall: a stricter rule must not raise the score.
 """
 
-from automation.edit_plan import MEME_STYLES
+from automation.edit_plan import CHOICES, MEME_STYLES
+from automation.effects_layer import MIN_CUTAWAY, Event
 
 HEAD, TAIL = 1.0, 2.0
 SLACK = 0.7  # effects_layer.schedule may start an effect up to 0.6 s after its word
+NOISE = 0.3  # two 3-sample runs closer than this cannot be told apart (2026-12-13: one prompt gave 1.02, then 0.83)
 STYLE_BY_CAPTION = {caption: style for style, (_, caption, _) in MEME_STYLES.items()}
 
 
@@ -36,6 +40,20 @@ def pick_of(event):
     return "stock", event.tag
 
 
+def event_from_row(row):
+    """The planned event behind a report row, so an old run can be scored again by today's rules."""
+    caption = MEME_STYLES[row["pick"]][1] if row["pick"] in MEME_STYLES else row["pick"]
+    shown = {"text": caption} if row["kind"] == "meme" else {"tag": row["pick"]}
+    return Event(row["kind"], row["start"], 0.0, row["cue"], **shown)
+
+
+def blocked(case, moment, picks, stock):
+    """True when the planner's own code checks refuse every allowed pick on every word of the moment."""
+    lo, hi = moment["words"]
+    return all(CHOICES[kind]({"style": value, "tag": value}, case["words"], index, stock)[1]
+               for kind, value in picks for index in range(lo, hi + 1))
+
+
 def reachable_picks(case, moment, stock):
     words, (lo, hi) = case["words"], moment["words"]
     first = max(words[lo]["start"], HEAD)
@@ -44,7 +62,7 @@ def reachable_picks(case, moment, stock):
     picks = set()
     if first <= case["duration"] - TAIL:
         picks |= {("meme", s) for s in moment.get("meme", [])}
-    if first <= case["duration"] - TAIL - 1.0:
+    if first <= case["duration"] - TAIL - MIN_CUTAWAY:
         picks |= {("stock", t) for t in moment.get("stock", []) if stock.get(t)}
     return picks
 
@@ -76,13 +94,14 @@ def score_case(case, events, stock):
     count = {v: sum(r["verdict"] == v for r in rows) for v in ("good", "wrong", "bad", "extra")}
     cap = case.get("max_effects")
     return {"id": case["id"], "moments": len(moments), "hit": len(hit), "events": len(rows),
-            **count, "over_cap": max(0, len(rows) - cap) if cap is not None else 0, "rows": rows}
+            "blocked": sum(blocked(case, m, picks, stock) for m, picks in moments), **count, "over_cap": max(0, len(rows) - cap) if cap is not None else 0, "rows": rows}
 
 
 def summarize(results):
     """Totals over cases. recall = moments hit; precision = good / events."""
     total = {k: sum(r[k] for r in results)
-             for k in ("moments", "hit", "events", "good", "wrong", "bad", "extra", "over_cap")}
+             for k in ("moments", "hit", "events", "good", "wrong", "bad", "extra", "over_cap", "blocked")}
+    total["fell_back"] = sum(bool(r.get("error")) for r in results)  # the cue rules answered, not the model
     total["recall"] = round(total["hit"] / total["moments"], 3) if total["moments"] else 0.0
     total["precision"] = round(total["good"] / total["events"], 3) if total["events"] else 0.0
     # One number to compare runs: reward hits and good picks, punish bad picks and clutter.

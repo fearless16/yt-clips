@@ -1,18 +1,17 @@
 import json
 
-from dry_run import _ensure_skipped_transcript_fixture
+from automation.dryrun.checks import validate_config
+from automation.dryrun.fixtures import write_transcript_fixture
+from utils.config import load_config
 
 
 def test_dry_run_validates_current_config():
-    from automation.config import load
-    from dry_run import validate_config
-
-    missing = [name for name, valid, _ in validate_config(load()) if not valid]
+    missing = [name for name, valid, _ in validate_config(load_config()) if not valid]
     assert not missing, f"Missing configuration: {missing}"
 
 
 def test_skip_transcribe_dry_run_creates_and_returns_temporary_fixture(tmp_path):
-    transcript = _ensure_skipped_transcript_fixture(
+    transcript = write_transcript_fixture(
         {"transcripts": str(tmp_path / "transcripts")},
         str(tmp_path / "input" / "video.mp4"),
         True,
@@ -30,7 +29,7 @@ def test_skip_transcribe_dry_run_never_overwrites_existing_transcript(tmp_path):
     existing = transcript_dir / "video.json"
     existing.write_text('{"segments": [{"text": "real"}]}', encoding="utf-8")
 
-    created = _ensure_skipped_transcript_fixture(
+    created = write_transcript_fixture(
         {"transcripts": str(transcript_dir)},
         str(tmp_path / "input" / "video.mp4"),
         True,

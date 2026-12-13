@@ -118,8 +118,8 @@ def run_caption_stage(clip_dir, transcript, video_title,
 
 def _insta_config() -> dict:
     try:
-        from automation.config import load as load_cfg
-        return (load_cfg() or {}).get("instagram") or {}
+        from utils.config import load_config
+        return (load_config() or {}).get("instagram") or {}
     except Exception:
         return {}
 

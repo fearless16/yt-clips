@@ -14,7 +14,8 @@ import textwrap
 from pathlib import Path
 
 from automation.artifacts import atomic_json
-from automation.cricket_gameplay import (COMPOSITION, STADIUM_COMPOSITION, load_render_library, select_gameplay,
+from automation.compositions import COMPOSITION, COMPOSITIONS, STADIUM_COMPOSITION
+from automation.cricket_gameplay import (load_render_library, select_gameplay,
                                          sha256, source_crop)
 
 
@@ -127,11 +128,11 @@ def preflight_library(library, composition=COMPOSITION, *, required_seconds=None
     if required_seconds is not None:
         # Reject obvious duration shortages without trying to decode them.
         select_gameplay(library, required_seconds, "preflight",
-                        preferred_game="EA Cricket 07" if composition == STADIUM_COMPOSITION else None)
+                        preferred_game=COMPOSITIONS[composition].preferred_game)
         from automation.gameplay_visual_qc import screen_library
         screen_library(library)
         select_gameplay(library, required_seconds, "preflight",
-                        preferred_game="EA Cricket 07" if composition == STADIUM_COMPOSITION else None)
+                        preferred_game=COMPOSITIONS[composition].preferred_game)
     if composition == STADIUM_COMPOSITION:
         from automation.stadium_layout import preflight_assets, preflight_runtime
         preflight_assets()
@@ -234,7 +235,7 @@ def render_gameplay_clip(source, start, end, output, analysis, transcript, confi
     library = preflight_library(load_render_library(manifest), composition, required_seconds=end-start)
     selected = select_gameplay(library, end-start,
         f"{Path(source).resolve()}:{Path(source).stat().st_size}:{start:.6f}:{end:.6f}",
-        preferred_game="EA Cricket 07" if composition == STADIUM_COMPOSITION else None)
+        preferred_game=COMPOSITIONS[composition].preferred_game)
     output.parent.mkdir(parents=True, exist_ok=True)
     temporary_root = Path(config.get("paths", {}).get("temp", "temp"))
     temporary_root.mkdir(parents=True, exist_ok=True)
@@ -245,7 +246,7 @@ def render_gameplay_clip(source, start, end, output, analysis, transcript, confi
             max_words_per_cue=captions.get("max_words_per_cue", 4), require_word_timing=True,
             hinglish_model=captions.get("model"),
             allow_documented_successor=captions.get("allow_documented_successor", False),
-            caption_style="stadium-reference-v1" if composition == STADIUM_COMPOSITION else "gameplay-hud-v1")
+            caption_style=COMPOSITIONS[composition].caption_style)
         if not cards:
             raise ValueError("Gameplay requires nonempty source-word captions")
         builder = build_command

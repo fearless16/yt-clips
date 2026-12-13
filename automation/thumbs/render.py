@@ -20,9 +20,9 @@ from automation.html_render import RenderOverflow  # noqa: F401  (re-exported)
 from automation.thumbs.cutout import Cutout, CutoutFailed, complete_body, cut_host
 from automation.thumbs.frames import CoverError, CoverTextInvalid, FrameCandidate, NoUsableFrame
 from automation.thumbs.settings import CANVAS, resolve
+from utils.fonts import ANTON as FONT
 
 TEMPLATE_DIR = Path(__file__).resolve().parent / "templates"
-FONT = Path(__file__).resolve().parents[2] / "assets" / "fonts" / "anton" / "Anton-Regular.ttf"      # SIL OFL 1.1
 MAX_WORD_CHARS = 24
 CUT_HAIR_SHARE = .25           # host wider than this many face widths on source row 0 = hair cut off by the frame
 MEASURE_JS = "() => document.fonts.load('100px Anton').then(() => K.run(draw))"

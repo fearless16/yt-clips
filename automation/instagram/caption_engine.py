@@ -156,25 +156,6 @@ def _allowed_tag_set(evidence_pack):
     return allowed
 
 
-def _entity_corpus(evidence_pack):
-    corpus = set()
-    for name in evidence_pack.get("roster") or []:
-        folded = str(name).strip().casefold()
-        if folded:
-            corpus.add(folded)
-            corpus.update(t for t in _TAG_SAFE_RE.split(folded) if len(t) >= 3)
-    for seed in evidence_pack.get("seed_phrases") or []:
-        folded = _seed_text(seed).casefold()
-        if folded:
-            corpus.add(folded)
-            corpus.update(t for t in _TAG_SAFE_RE.split(folded) if len(t) >= 4)
-    for item in evidence_pack.get("validated_hashtags") or []:
-        stem = _norm_tag((item or {}).get("tag"))
-        if stem:
-            corpus.add(stem)
-    return corpus
-
-
 def _primary_keyword(evidence_pack, transcript, video_title):
     context = f"{transcript or ''}\n{video_title or ''}".casefold()
     for name in evidence_pack.get("roster") or []:
@@ -261,7 +242,6 @@ def _validate_and_scrub(candidate, evidence_pack, transcript, video_title,
     lines = [ln.strip() for ln in caption.split("\n") if ln.strip()]
     hook = lines[0] if lines else ""
     body_lines = lines[1:]
-    body_text = " ".join(body_lines).strip()
 
     if not hook:
         violations.append("caption is empty")
@@ -304,10 +284,6 @@ def _validate_and_scrub(candidate, evidence_pack, transcript, video_title,
             f"at least {MIN_HASHTAG_COUNT} real hashtags from "
             f"validated_hashtags/seeds required (got {len(valid_tags)}); "
             "invented tags are rejected")
-
-    body_len = len(f"{hook}\n{body_text}".strip())
-    # Length validation bypassed for custom SEO
-    pass
 
     tag_block = " ".join(valid_tags)
     full_caption = f"{hook}\n" + "\n".join(body_lines) + \

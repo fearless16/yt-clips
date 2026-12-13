@@ -1,5 +1,5 @@
 import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 from pathlib import Path
 import json
 
@@ -111,7 +111,7 @@ def test_cricket_terms_substitution(tmp_path, monkeypatch):
 def test_transcribe_passes_configured_model_language_and_beam(tmp_path, monkeypatch):
     import transcribe as module
     seen = _fake_asr(monkeypatch, [{"start": 0, "end": 1, "text": "x", "words": []}])
-    monkeypatch.setattr(module, "cfg", {"paths": {"temp": str(tmp_path)},
+    monkeypatch.setattr(module, "load_config", lambda: {"paths": {"temp": str(tmp_path)},
                                         "transcription": {"model": "large-v3-turbo", "language": "hi",
                                                           "beam_size": 3, "processors": 2}})
     module.transcribe("v.mp4", str(tmp_path / "t.json"))

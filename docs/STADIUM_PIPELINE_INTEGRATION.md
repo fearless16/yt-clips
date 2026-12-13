@@ -128,7 +128,7 @@ These checks validate the code fixes, not permission to use the private recordin
 or a successful live API production batch. The cleared manifest and final source/
 phone/legal-strip review below remain outstanding.
 
-The subsequent [branch audit and conservative cleanup](archive/BRANCH_AUDIT_20261108.md)
+The subsequent branch audit and conservative cleanup (2026-11-08)
 adds release-evidence, outgoing-credit, per-candidate analysis, timestamp/filename
 and malformed-resume regressions. Its full suite passes **1,428 tests**, with the
 same four existing expected failures; it does not remove the production holds.

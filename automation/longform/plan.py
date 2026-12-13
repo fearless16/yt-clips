@@ -14,6 +14,10 @@ from automation.language_check import banned_word
 
 log = logging.getLogger(__name__)
 
+# Share of the picked time that pause cutting removes later. Whole videos, 3 streams, 2026-12:
+# 5.4 %, 6.9 %, 7.3 %. The target is the finished length, so the plan has to pick more.
+PAUSE_SHARE = 0.08
+
 SYSTEM = """You are the editor of a Hindi/Hinglish cricket YouTube channel. The streamer
 watches a match live and talks to the chat. From one stream's transcript, cut a long-form
 video of the best parts: a match reaction recap the viewer can follow from start to end.
@@ -46,6 +50,9 @@ def load_cues(transcript_path):
 
     The text stays as transcribed. A letter-by-letter Roman copy hides the words from the
     model, which then repeats the broken spelling in titles ("Poltier" for पॉल वाल्टर).
+
+    YouTube auto-captions roll: a cue stays on screen 2-6 s into the next cue's speech. So a
+    cue ends where the next one starts; otherwise two neighbouring segments look overlapping.
     """
     data = json.loads(open(transcript_path, encoding="utf-8").read())
     cues = []
@@ -55,6 +62,9 @@ def load_cues(transcript_path):
             continue
         cues.append({"id": len(cues), "start": _seconds(segment["start"]),
                      "end": _seconds(segment["end"]), "text": text})
+    for cue, following in zip(cues, cues[1:]):
+        if cue["start"] < following["start"] < cue["end"]:
+            cue["end"] = following["start"]
     return cues
 
 
@@ -120,6 +130,40 @@ def check_plan(plan, cues, target_minutes, *, min_seconds=15, max_seconds=180):
     return segments, rejected
 
 
+def banned_in_plan(plan, cues):
+    """The first slur inside a saved plan's segments, or None. An edit made before the word list
+    learned a word still holds it. By time, not cue id: a new transcript numbers cues anew."""
+    for segment in plan.get("segments", []):
+        for cue in cues:
+            if cue["start"] < segment["end"] and cue["end"] > segment["start"] and banned_word(cue["text"]):
+                return banned_word(cue["text"])
+    return None
+
+
+def finished_seconds(segments):
+    """Expected length of the video after the pauses are cut."""
+    return sum(s["end"] - s["start"] for s in segments) * (1 - PAUSE_SHARE)
+
+
+def _more_segments(ai, prompt, schema, plan, segments, cues, target_minutes):
+    """(segments, rejected) with extra picks for a plan that would finish too short."""
+    missing = target_minutes[0] * 60 - finished_seconds(segments)
+    taken = ", ".join(f"c{s['from']}-c{s['to']}" for s in segments)
+    extra = json.loads(ai.generate_json(
+        f"{prompt}\n\nAlready picked: {taken}.\nThe video is {missing:.0f} seconds too short. Pick "
+        f"{max(2, round(missing / 45) + 1)} more segments that follow every rule, from cues that are not "
+        "picked yet. Answer only with the new segments.",
+        system_instruction=SYSTEM, max_tokens=32768, schema=schema, timeout=3600,
+        temperature=0.3, thinking=False))
+    new = []
+    for item in extra.get("segments") or []:
+        lo, hi = _cue_id(item.get("from")), _cue_id(item.get("to"))
+        if lo is not None and hi is not None and all(hi < s["from"] or lo > s["to"] for s in segments):
+            new.append(item)
+    merged = sorted([*segments, *new], key=lambda item: _cue_id(item["from"]))
+    return check_plan({**plan, "segments": merged}, cues, target_minutes)
+
+
 def plan_longform(transcript_path, *, target_minutes=(12, 14), ai=None):
     """(plan dict, evidence). Raises when the model's plan cannot be used."""
     cues = load_cues(transcript_path)
@@ -128,7 +172,8 @@ def plan_longform(transcript_path, *, target_minutes=(12, 14), ai=None):
     if ai is None:
         from utils.ai_client import AIClient
         ai = AIClient()
-    started, prompt, attempts = time.monotonic(), build_prompt(cues, target_minutes), []
+    to_pick = tuple(round(m / (1 - PAUSE_SHARE)) for m in target_minutes)
+    started, prompt, attempts = time.monotonic(), build_prompt(cues, to_pick), []
     schema = answer_schema(cues)
     for thinking in (True, False):  # a long transcript can exhaust the thinking budget
         try:
@@ -152,10 +197,21 @@ def plan_longform(transcript_path, *, target_minutes=(12, 14), ai=None):
             system_instruction=SYSTEM, max_tokens=32768, schema=schema, timeout=3600,
             temperature=0.3, thinking=False))
         segments, rejected = check_plan(plan, cues, target_minutes)
+    if finished_seconds(segments) < target_minutes[0] * 60:
+        attempts.append(f"plan would finish at {finished_seconds(segments) / 60:.1f} min")
+        log.warning("Long-form plan: %s; asking for more segments", attempts[-1])
+        try:
+            longer, refused = _more_segments(ai, prompt, schema, plan, segments, cues, target_minutes)
+            if finished_seconds(longer) > finished_seconds(segments):
+                segments, rejected = longer, rejected + refused
+        except Exception as exc:  # a short video is still a good video: keep the first plan
+            attempts.append(f"no extra segments: {type(exc).__name__}: {exc}"[:200])
+            log.warning("Long-form plan: %s", attempts[-1])
     evidence = {"model": f"{getattr(ai, '_provider', '?')}/{getattr(ai, '_model', '?')}",
                 "seconds": round(time.monotonic() - started, 1), "cues": len(cues),
                 "proposed": len(plan.get("segments", [])), "rejected": rejected,
                 "failed_attempts": attempts,
-                "total_seconds": round(sum(s["end"] - s["start"] for s in segments), 1)}
+                "total_seconds": round(sum(s["end"] - s["start"] for s in segments), 1),
+                "expected_seconds": round(finished_seconds(segments), 1)}
     return {"title": str(plan.get("title", ""))[:100], "hook": str(plan.get("hook", ""))[:200],
             "segments": segments}, evidence

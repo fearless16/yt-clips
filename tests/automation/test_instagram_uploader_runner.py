@@ -11,7 +11,8 @@ from pathlib import Path
 
 import pytest
 
-from utils.config import Config, _config_cache
+from utils.config import _cache
+from utils.config import load_config
 
 MEDIA_ID = "17900000000000001"
 
@@ -21,7 +22,6 @@ def _no_upload_post_creds(monkeypatch):
     """ai_client's load_dotenv() leaks the real key into the session; tests
     here stub the Graph flow and rely on the provider factory bailing out."""
     monkeypatch.setenv("UPLOAD_POST_API_KEY", "")
-    from utils.config import load_config
     monkeypatch.setitem(load_config(), "release_review", {"required": False})
 PERMALINK = "https://www.instagram.com/reel/fake123/"
 
@@ -73,8 +73,8 @@ class FakeGraphClient:
 @pytest.fixture
 def insta_enabled(monkeypatch):
     monkeypatch.delenv("YT_CLIPS_SKIP_INSTAGRAM", raising=False)
-    monkeypatch.setitem(_config_cache, "config.yaml",
-                        Config({"instagram": {"enabled": True}}))
+    monkeypatch.setitem(_cache, "config.yaml",
+                        {"instagram": {"enabled": True}})
 
 
 @pytest.fixture
@@ -366,8 +366,8 @@ class TestRunnerSkipPaths:
             self, tmp_path, monkeypatch, clean_hooks):
         runner = clean_hooks
         monkeypatch.setenv("YT_CLIPS_SKIP_INSTAGRAM", "1")
-        monkeypatch.setitem(_config_cache, "config.yaml",
-                            Config({"instagram": {"enabled": True}}))
+        monkeypatch.setitem(_cache, "config.yaml",
+                            {"instagram": {"enabled": True}})
         clip = tmp_path / "clipSkip"
         clip.mkdir()
         built = []
@@ -383,7 +383,7 @@ class TestRunnerSkipPaths:
             self, tmp_path, monkeypatch, clean_hooks):
         runner = clean_hooks
         monkeypatch.delenv("YT_CLIPS_SKIP_INSTAGRAM", raising=False)
-        monkeypatch.setitem(_config_cache, "config.yaml", Config({}))
+        monkeypatch.setitem(_cache, "config.yaml", {})
         clip = tmp_path / "clipCfgOff"
         clip.mkdir()
         built = []

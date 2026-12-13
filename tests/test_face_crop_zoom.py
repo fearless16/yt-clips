@@ -6,7 +6,7 @@ tiny (e.g. 20px), scale = 13.5 → crop_w = 80px → extreme zoom on teeth/mouth
 Fixes needed:
 1. Clamp face_width min in _apply_top_padding
 2. Reject faces below min area in scoring
-3. Reject tiny crops in export._sanitize_strategy
+3. Reject tiny crops in export.sanitize_strategy
 """
 
 import sys
@@ -14,7 +14,6 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-import pytest
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -103,24 +102,24 @@ class TestSanitizeStrategyRejectsTinyCrop:
     """_sanitize_strategy must reject crops smaller than threshold."""
 
     def test_tiny_crop_width_is_rejected(self):
-        from export import _sanitize_strategy
-        strategy = _sanitize_strategy({
+        from automation.render.strategy import sanitize_strategy
+        strategy = sanitize_strategy({
             "active_crop": {"x": 0, "y": 0, "width": 50, "height": 500},
             "use_solo_frame": True,
         })
         assert strategy["active_crop"] is None, "50px wide crop should be rejected"
 
     def test_tiny_crop_height_is_rejected(self):
-        from export import _sanitize_strategy
-        strategy = _sanitize_strategy({
+        from automation.render.strategy import sanitize_strategy
+        strategy = sanitize_strategy({
             "active_crop": {"x": 0, "y": 0, "width": 500, "height": 50},
             "use_solo_frame": True,
         })
         assert strategy["active_crop"] is None, "50px tall crop should be rejected"
 
     def test_reasonable_crop_passes(self):
-        from export import _sanitize_strategy
-        strategy = _sanitize_strategy({
+        from automation.render.strategy import sanitize_strategy
+        strategy = sanitize_strategy({
             "active_crop": {"x": 100, "y": 100, "width": 400, "height": 700},
             "use_solo_frame": True,
         })

@@ -6,7 +6,8 @@ import subprocess
 import textwrap
 from pathlib import Path
 
-from automation.cricket_gameplay import STADIUM_COMPOSITION, credit_text
+from automation.compositions import STADIUM_COMPOSITION
+from automation.cricket_gameplay import credit_text
 from automation.stadium_layout import (CANVAS, HOST, GAMEPLAY, CAPTIONS, CAPTION_TRANSPORT_Y,
                                       LEGAL, OVERLAY, preflight_assets, stadium_font)
 

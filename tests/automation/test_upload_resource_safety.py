@@ -3,6 +3,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from utils.config import load_config
 
 
 @pytest.mark.parametrize("outcome", ["success", "insert-error", "execute-error", "thumbnail-error"])
@@ -10,8 +11,8 @@ def test_upload_closes_video_and_thumbnail_handles(tmp_path, monkeypatch, outcom
     import upload
     from PIL import Image
 
-    monkeypatch.setitem(upload.cfg, "release_review", {"required": False})
-    monkeypatch.setitem(upload.cfg, "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "release_review", {"required": False})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
     monkeypatch.setattr("automation.youtube_delivery.wait_for_processing", lambda *_: None)
     monkeypatch.setattr("automation.youtube_delivery.verify_thumbnail", lambda *_: {"method": "stubbed CDN"})
     monkeypatch.setattr(upload, "_validate_shorts_video", lambda *_: True)
@@ -19,7 +20,7 @@ def test_upload_closes_video_and_thumbnail_handles(tmp_path, monkeypatch, outcom
     service = Mock()
     service.videos().insert().execute.return_value = {"id": "fixture-id"}
     from tests.youtube_fakes import add_video_status_api
-    add_video_status_api(service, "fixture-id", upload.cfg["youtube"].get("channel_id"))
+    add_video_status_api(service, "fixture-id", load_config()["youtube"].get("channel_id"))
     service.thumbnails().set().execute.return_value = {
         "items": [{"shortsAspectRatio": {"url": "https://i.ytimg.com/vi/fixture-id/custom.jpg"}}]}
     if outcome == "insert-error":

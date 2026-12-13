@@ -1,4 +1,4 @@
-"""Code removed in the 2026-12-07 cleanup (docs/PIPELINE_CLEANUP_PLAN-2026-12.md, Phase 1).
+"""Modules removed in the 2026-12-07 and 2026-12-13 cleanups.
 
 Each path was unreachable from the pipeline entry points or was theatre telemetry
 (recorded, never read). Bring one back only with a caller that decides something.
@@ -22,6 +22,10 @@ REMOVED = (
     "premium_analyzer.py", "premium_render.py", "utils/super_res.py",
     "utils/torchvision_compat.py", "ref_grade.py", "face_mapper.py",
     "automation/clip_selection/hook_auditor.py",
+    # 2026-12-13: nothing imported these.
+    "automation/seo/context_engine.py", "utils/face_reference.py",
+    # 2026-12-13: moved to its own project, ../face-os.
+    "face_os", "face_os_config.yaml",
 )
 
 
@@ -37,12 +41,13 @@ def test_no_tracked_code_imports_a_removed_module():
                 "import worker", "from worker",
                 "automation.scheduling", "from automation import scheduling",
                 "premium_analyzer", "premium_render", "super_res", "torchvision_compat",
-                "ref_grade", "face_mapper", "hook_auditor"]
+                "ref_grade", "face_mapper", "hook_auditor",
+                "context_engine", "face_reference", "face_os"]
     # --untracked: a new file that is not yet `git add`-ed must be caught before commit.
     args = ["git", "grep", "-n", "-w", "-F", "--untracked"]
     for pattern in patterns:
         args += ["-e", pattern]
-    args += ["--", "*.py", ":!face_os", ":!tests/test_removed_junk.py"]
+    args += ["--", "*.py", ":!tests/test_removed_junk.py"]
     out = subprocess.run(args, cwd=ROOT, capture_output=True, text=True)
     # git grep exits 1 for "no match"; anything else (128 = git error) must not pass silently.
     assert out.returncode in (0, 1), out.stderr

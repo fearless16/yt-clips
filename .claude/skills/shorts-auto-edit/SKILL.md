@@ -38,7 +38,7 @@ run time, and you never place effects by timestamp — you cite word ids. Code o
   and slides to the next one (real ASR word times). No tilt, no bounce, no keyword colours. A phrase
   never starts with a leaning word (hai, ka, to…). Palettes `royal`, `ballred`, `floodlight`; the same
   palette tints the canvas above and below the frame. The owner rejected the old yellow/green pop
-  look (`centre-pop-v1`) as cheap, and dislikes pink. Effects must not cover the caption band (y 1280–1512).
+  look (`centre-pop-v1`) as cheap, and dislikes pink. Effects must not cover the caption band (y 1280–1504).
 - **Reaction (event kind `meme`):** one emoji, ~120 px with a white edge, whole, centred on the lower
   edge of the stream frame, above the captions; pops in, fades; a soft pop sound. No words, no shake,
   no punch zoom, no boom (owner, 2026-12-12: "too big, right aligned, cut from top"). 1.4 s. Max 2 per Short.
@@ -52,7 +52,8 @@ run time, and you never place effects by timestamp — you cite word ids. Code o
 - Timing grammar: first 1 s clean (the hook is the streamer's face and words); last 2 s clean
   (the payoff belongs to the speaker); ≥ 2.5–3 s between effects; one effect at a time;
   the effect lands **on** the trigger word, never before it.
-- SFX at 0.55 under the voice; the voice must always win. Limiter at −2 dBFS (QC ceiling −1 dBTP).
+- SFX at 0.55 under the voice; the voice must always win. Keep `TRUE_PEAK_LIMITER` (4x oversampled;
+  QC ceiling −1 dBTP): the older plain limiter at −2 dBFS let peaks reach −0.08 dBTP and QC threw the edit away.
 - **No music, ever.** Only synthesized SFX are added. Never add a track, even "royalty free".
 
 ## 3. Choosing moments (your job inside the pipeline)
@@ -98,14 +99,21 @@ Labels are drafts from transcripts — the owner may correct them.
 
 ```bash
 .venv/Scripts/python.exe tools/eval_edit_plan.py --planner rules   # baseline, instant
-.venv/Scripts/python.exe tools/eval_edit_plan.py --planner llm     # local model, 3 samples, ~15 min
+.venv/Scripts/python.exe tools/eval_edit_plan.py --planner llm     # local model, 3 samples, ~16 min
+.venv/Scripts/python.exe tools/eval_edit_plan.py --replay <run folder>   # rules changed, prompt not: seconds, no model
 ```
 Read `output/evals/edit_plan/<run>/report.md`: `bad` and `wrong` rows first. A prompt or
-rule change ships only if `score` goes up and `bad` does not. Never tune the labels to
+rule change ships only if `score` goes up by more than 0.3 against `--baseline <old run>` and `bad` does not.
+An INVALID run (the model failed, the cue rules answered) is no result. Never tune the labels to
 the model. Bar on 2026-12-12: rules 0.12, local LLM about 0.87, the
-mean of three runs of 3 samples (1.00, 1.02, 0.59; bad 0, 0, 1). Even a pooled run moves by 0.4, so a small gain is not a gain.
+mean of three runs of 3 samples (1.00, 1.02, 0.59; bad 0, 0, 1). Even a pooled run moves: the same prompt gave 1.02 and 0.83 on 2026-12-13.
 Repeating a run reuses its seed and proves nothing, so `--samples` (default 3) changes the seed;
 compare only pooled scores, old prompt and new prompt on the same samples.
+
+**Already tried, no gain (2026-12-12):** a longer prompt, an answer schema, a retry with the reasons. Do not try them again
+on these 14 cases: the spread of one unchanged prompt (0.59 to 1.02) is larger than any gain they could show. What would help
+first is more labelled cases, or the owner correcting the labels. A hard rule (cap, forbidden tag, timing) belongs in code,
+where it always holds, not in the prompt.
 
 ## 3c. Pauses (trimming)
 
@@ -142,7 +150,7 @@ Before calling an edit good, check each frame and write the answers:
 If you cannot view images, write UNVERIFIED for 1 and route to owner review.
 
 Forbidden: running `main.py`/the orchestrator or a full export to "test" an effect; enabling
-Wikimedia images (licence not recorded); stock with the `pro_player` tag; new hold gates (A1).
+Wikimedia images (licence not recorded); stock with the `pro_player` tag; a `PERSON_TAGS` photo (`edit_plan.py`) on a line that names a player; new hold gates (A1).
 
 ## 5. Changing the look (code work)
 
@@ -150,7 +158,8 @@ Wikimedia images (licence not recorded); stock with the `pro_player` tag; new ho
   needs images tagged in `assets/stock/cricket_stock_index.json` (`tools/build_stock_index.py`
   adds new files disabled; tag them only after looking at each picture).
 - Animation, sizes, SFX, label: `automation/effects_layer.py` (`render_sticker`,
-  `build_command`, `synth_sfx`, `representative_label`).
+  `build_command`, `synth_sfx`, `representative_label`). A new effect kind is one entry in
+  `effects_layer.EFFECTS` (place + draw) and one in `edit_plan.CHOICES` (check the LLM's pick).
 - ≤ 80 changed lines per step, then: `pytest tests/automation/test_effects_layer.py
   tests/automation/test_edit_plan.py -q`, one 8–10 s preview, frames checked, then the full
   suite + dry run before any commit (root `AGENTS.md`).

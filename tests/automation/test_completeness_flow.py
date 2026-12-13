@@ -1,22 +1,20 @@
 """Completeness evidence regressions for discovery, YAML and learning records."""
 
 import copy
-import json
-from unittest.mock import Mock
 
 import pytest
-import yaml
 
 from automation.clip_selection import pipeline
-from shorts_intelligence.bridge import apply_selection_policy, record_exported
+from shorts_intelligence.bridge import record_exported
 from shorts_intelligence.completeness import completeness_status, completeness_value, set_completeness
 from shorts_intelligence.policy import SelectionPolicy
 from shorts_intelligence.store import ShortsStore
+from utils.config import load_config
 
 
 @pytest.fixture
 def config(tmp_path):
-    cfg = copy.deepcopy(pipeline.cfg)
+    cfg = copy.deepcopy(load_config())
     cfg["paths"] = {name: str(tmp_path / name) for name in
                     ("input", "temp", "transcripts", "highlights", "shorts")}
     cfg["shorts_intelligence"].update(enabled=True, db_path=str(tmp_path / "learner.sqlite"))

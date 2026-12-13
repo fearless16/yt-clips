@@ -1,13 +1,7 @@
-# yt-clips — Face OS + YouTube Shorts Automation
+# yt-clips — YouTube Shorts Automation
 
-> Face OS status note: use `face_os/STATE.md` as the current source of truth.
-> Older metric snapshots in this README are historical until refreshed.
-
-Two pipelines in one repo:
-
-1. **Face OS** — Identity-reconstruction pipeline for portrait-mode studio video
-2. **Cricket Shorts pipeline** — 16:9 live stream → 9:16 shorts automation
-   (selection, packaging, SEO, upload, outcome learning)
+16:9 cricket live stream → 9:16 Shorts: selection, packaging, SEO, upload, outcome learning.
+Face OS now lives in its own project, `../face-os`.
 
 ---
 
@@ -74,8 +68,7 @@ See [stock runtime and recovery](docs/STOCK_GAMEPLAY_RUNTIME.md) and
 Resume a specific existing batch with `--skip-export --export-dir shorts/BATCH`.
 Multiple batches require that explicit choice; nested review renders are not
 auto-discovered. Existing covers are preserved, and Drive/DB backup requires
-`--sync`. See the [integration audit](docs/archive/editorial/INTEGRATION_AUDIT_20261102.md)
-for verified checks and remaining production limitations.
+`--sync`.
 
 **NEW RUN outputs:** clips + `<clip>_metadata.json` → `shorts/<source-id>/<batch>/`;
 input, transcript and selection YAML also live under their source ID. The earlier
@@ -89,37 +82,6 @@ changes. Search queries use the actual clip's grounded players/topics rather tha
 the full stream roster, and final internal terms are entity-checked after ranking.
 Secrets (`*_token.json`, `client_secrets.json`, `cookies.txt`) gitignored
 hain — Drive pe synced hote hain, kabhi commit mat karna.
-
----
-
-## Face OS Pipeline
-
-**Philosophy:** Every frame is a noisy photon observation. Maintain an identity belief state. Query memory, don't enhance pixels.
-
-```
-Frame → Detect (MediaPipe) → Landmarks (478-point) → Canonical warp
-  → Query identity state + intrinsic (albedo/shading/specular)
-  → Plan 9:16 crop → _render_core():
-      1. PhysicalRenderer (96% of frames)
-      2. Identity composite fallback
-      3. Enhancement last resort
-  → Export 1080x1920 H.264
-```
-
-### Quick Start
-
-```bash
-.venv/bin/python -m face_os.pipeline --video <input.mp4> \
-    --reference expectation.png --photos photos/
-```
-
-### Test Suite
-
-```bash
-.venv/Scripts/python.exe -m pytest face_os/tests/ -v
-```
-
-See `face_os/STATE.md` for architecture map, drift status and entry points.
 
 ---
 
@@ -167,8 +129,7 @@ URL → Source-scoped download (yt-dlp + aria2c)
 ### Config
 
 Edit `config.yaml` for the cricket pipeline (`highlight`, `clip_selection`,
-`seo`, `upload_schedule`, `shorts_intelligence`).  
-Edit `face_os_config.yaml` for Face OS tuning.
+`seo`, `upload_schedule`, `shorts_intelligence`).
 
 ---
 
@@ -231,12 +192,11 @@ Output: `reports/analytics/analytics_report.html`
 
 | File | What |
 |---|---|
-| `ARCHITECTURE.md` | Full pipeline and Face OS architecture |
+| `ARCHITECTURE.md` | Pipeline architecture |
 | `AGENTS.md` | Source of truth, testing gates, module pointers |
-| `face_os/STATE.md` | Face OS state reference & drift status |
 | `automation/AGENTS.md` | Orchestrator + learning ownership rules |
-| `docs/PIPELINE_CLEANUP_PLAN-2026-12.md` | Pipeline cleanup plan: removed junk (evidence), owner decisions, quality and refactor TODOs |
-| `docs/archive/REPOSITORY_CLEANUP_20261104.md` | Earlier cleanup (Nov 2026), superseded by the plan above |
+| `docs/REFACTOR-2026-12-13.md` | Refactor plan and log, plus the open quality and publishing TODOs |
+| `docs/ROADMAP-2026-12.md` | Product roadmap |
 
 ---
 

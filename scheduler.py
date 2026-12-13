@@ -353,12 +353,6 @@ def format_for_youtube(dt: datetime) -> str:
     return dt.isoformat()
 
 
-def reset_state() -> None:
-    """Clear scheduler state (useful for testing / manual override)."""
-    if os.path.exists(STATE_FILE):
-        os.remove(STATE_FILE)
-
-
 # ─── Diagnostic ──────────────────────────────────────────────────────────
 
 def preview_schedule(
@@ -379,7 +373,6 @@ def preview_schedule(
 
 
 if __name__ == "__main__":
-    import json as _json
     print("=== Schedule Preview (next 8 slots, 1h interval) ===")
     for entry in preview_schedule(8, 1):
         mark = " ★ PRIME" if entry["is_prime"] else ""

@@ -24,6 +24,7 @@ def _no_local_llm_preflight(monkeypatch, request):
     from utils import local_llm
     monkeypatch.setattr(local_llm, "ensure_ready", lambda cfg: None)
     monkeypatch.setattr(local_llm, "release", lambda cfg: False)
+    monkeypatch.setattr(local_llm, "free_gpu", lambda: True)  # a test must not unload the owner's model
 
 
 @pytest.fixture(autouse=True)

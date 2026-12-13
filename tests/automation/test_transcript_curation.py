@@ -1,6 +1,5 @@
 """Exercise the real curator, alignment, final review and cache contracts."""
 
-import copy
 import json
 from unittest.mock import Mock
 

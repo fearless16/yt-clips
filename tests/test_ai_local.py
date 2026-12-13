@@ -110,7 +110,7 @@ def test_caption_route_picks_local_endpoint_for_non_deepseek_models(monkeypatch)
     def fake_urlopen(request, timeout):
         seen["url"], seen["body"], seen["timeout"] = request.full_url, json.loads(request.data), timeout
         words = [{"id": 0, "roman": "aaj", "uncertain": False, "reason": ""}]
-        raw = {"model": "C:\models\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "choices": [{"finish_reason": "stop",
+        raw = {"model": r"C:\models\Qwen4-35B-A3B-UD-Q4_K_M-00001-of-00002.gguf", "choices": [{"finish_reason": "stop",
                "message": {"content": json.dumps({"words": words})}}]}
         return SimpleNamespace(read=lambda: json.dumps(raw).encode(),
                                __enter__=lambda s: s, __exit__=lambda *a: False)

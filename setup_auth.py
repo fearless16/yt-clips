@@ -1,10 +1,9 @@
 """
 setup_auth.py — OAuth re-authentication for YouTube & Drive.
 """
-import socket
 import time
 from pathlib import Path
-from wsgiref.simple_server import make_server, WSGIServer, WSGIRequestHandler
+from wsgiref.simple_server import WSGIServer
 
 from google_auth_oauthlib.flow import InstalledAppFlow
 from google.oauth2.credentials import Credentials

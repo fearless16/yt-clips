@@ -6,12 +6,7 @@ Covers:
 - Inter-clip sleep is config-driven (not hardcoded)
 - retry_failed_seo smoke test
 """
-import json
-import time
-from pathlib import Path
-from unittest.mock import MagicMock, patch
 
-import pytest
 
 # ---------------------------------------------------------------------------
 # _parse_json_response

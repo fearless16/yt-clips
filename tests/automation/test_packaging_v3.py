@@ -3,10 +3,7 @@ optional-emoji titles, right-sized descriptions, trends→selection bridge,
 and natural-pace duration targets."""
 
 import json
-from pathlib import Path
 
-import pytest
-import yaml
 
 
 # ── A: Quality gate hardens ─────────────────────────────────────────────────

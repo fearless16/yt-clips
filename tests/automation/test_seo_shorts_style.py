@@ -12,15 +12,13 @@ Verifies:
 5. max_hashtags config is crash-proof (null/non-int/out-of-range).
 6. Salvage templates aligned with 2-3 hashtag + no-LIVE-title policy.
 """
-import re
+from utils.config import load_config
 
-import pytest
 
 
 class TestConfigMaxHashtags:
 
     def test_config_has_max_hashtags(self):
-        from utils.config import load_config
         seo_cfg = load_config().get("seo", {})
         assert "max_hashtags" in seo_cfg
         assert 2 <= int(seo_cfg["max_hashtags"]) <= 5

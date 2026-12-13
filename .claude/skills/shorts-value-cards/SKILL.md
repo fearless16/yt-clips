@@ -21,6 +21,13 @@ payoff line (last complete sentence) or no card at all.
 - Visible during the final <= 2.0 s with a 0.15 s alpha fade. Clip duration, edit map and QC expected duration unchanged.
 - Silent. Gameplay compositions return no card in v1.
 
+## Anti-patterns seen here
+- More B-roll to make a Short "richer": the owner rejected a scene "polluted" with it. One value card per Short, in the last
+  2.0 s. Photo and newspaper cutaways are a different effect: at most 2 per Short, 3-3.5 s each, only when the thing is spoken.
+- A news or stat card from one loose cue word: a toss win showed "INDIA WINS!". Test a new cue on all saved transcripts and
+  read every hit before it ships.
+- Letting a failed card take the other effects with it. Render with the card, then without, and record the reason.
+
 ## Output requirements (pin-point)
 `_finish.json["broll"] = {"status":"rendered|none|dropped","kind":"stat|quote","lines":[...],"numbers":["64"],"source_word_ids":[41],"png_sha256":"...","reason":null|"GroundingError: ..."}`.
 `plan_card` is deterministic (same words + seed => identical spec) and calls no LLM in v1.

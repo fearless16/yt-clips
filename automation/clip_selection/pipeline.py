@@ -30,7 +30,6 @@ from utils.config import load_config
 from utils.logger import get_logger
 from shorts_intelligence.completeness import completeness_value, set_completeness
 
-cfg = load_config()
 log = get_logger("clip_pipeline")
 
 
@@ -412,7 +411,7 @@ def _build_clip_yaml_entry(
 
 
 def _extract_audio_rms(video_path: str, chunk_seconds: float = 1.0) -> list[tuple[float, float]]:
-    temp_dir = Path(cfg["paths"]["temp"])
+    temp_dir = Path(load_config()["paths"]["temp"])
     temp_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="selection-rms-", dir=temp_dir) as folder:
         return _read_audio_rms(video_path, str(Path(folder) / "audio.wav"), chunk_seconds)
@@ -532,12 +531,6 @@ def _select_diverse_windows(
 # a live moment. The only cricket gate is the source gate in detect_highlights;
 # a window's own cricket talk is labelled and ranked, never required.
 
-def is_cricket_window(text: str) -> bool:
-    """True when the window talks cricket in its OWN words, densely enough that
-    a lone name inside a long tangent does not count."""
-    return _has_dense_cricket_evidence(text)
-
-
 # ── Ranking signals ──────────────────────────────────────────────────────────
 
 # Lexicons carry BOTH casual Hinglish and the romanizer's spelling of Whisper/
@@ -624,10 +617,6 @@ def _cricket_counts(text: str) -> tuple[int, int, int]:
 
 def _dense(found: int, ratio: float) -> bool:
     return found >= 2 and ratio >= 0.07
-
-
-def _has_dense_cricket_evidence(text: str) -> bool:
-    return _dense(*_cricket_signals(text))
 
 
 def _duration_fit(duration: float, low: float, high: float) -> float:
@@ -721,6 +710,7 @@ def _build_livestream_windows(thoughts: list[dict], min_duration: float, max_dur
 
 def _durations() -> tuple[float, float, tuple[float, float]]:
     """Single source of truth for clip length (C11): clip_selection.output_*."""
+    cfg = load_config()
     selection = cfg.get("clip_selection", {})
     low = float(selection.get("output_min_duration", 10))
     high = float(selection.get("output_max_duration", 38))
@@ -730,6 +720,7 @@ def _durations() -> tuple[float, float, tuple[float, float]]:
 
 
 def dedupe_history_path(match_key: str | None, output_path: str) -> str:
+    cfg = load_config()
     key = match_key or _match_key(cfg["paths"]["input"], output_path)
     return str(Path(cfg["paths"]["highlights"]) / f"{key}.dedupe_history.yaml")
 
@@ -757,6 +748,7 @@ def detect_highlights(transcript_path: str | None = None, video_path: str | None
                       output_path: str | None = None, match_key: str | None = None,
                       diagnostics: dict | None = None) -> list[dict]:
     """Discover, rank and curate clips; write the highlights YAML export reads."""
+    cfg = load_config()
     import copy
 
     from utils.devanagari import to_roman
@@ -840,9 +832,13 @@ def detect_highlights(transcript_path: str | None = None, video_path: str | None
 
 
 def _apply_policy(candidates: list[dict]) -> None:
+    cfg = load_config()
     try:
-        from shorts_intelligence.bridge import apply_selection_policy
+        from shorts_intelligence.bridge import apply_selection_policy, stale_model_warning
         apply_selection_policy(cfg, candidates)
+        warning = stale_model_warning(cfg)
+        if warning:
+            log.warning(warning)
     except Exception as exc:
         log.warning("Shorts Intelligence policy unavailable: %s", exc)
 
@@ -851,7 +847,7 @@ def _write_highlights(output_path: str, top: list[dict], reserves: list[dict], v
                       diagnostics: dict) -> list[dict]:
     from automation.speech_alignment import _fingerprint
 
-    h_cfg = cfg.get("highlight", {})
+    h_cfg = load_config().get("highlight", {})
     low, high, _ = _durations()
     identity = _fingerprint(video_path) if top or reserves else None
     yaml_data, highlights = {}, []

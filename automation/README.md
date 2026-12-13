@@ -1,7 +1,7 @@
 # automation — the cricket Shorts pipeline
 
 Rules for agents: `automation/AGENTS.md` (guardrails, north star, change protocol).
-Plan and open TODOs: `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`, `docs/ROADMAP-2026-12.md`.
+Plan and open TODOs: `docs/REFACTOR-2026-12-13.md`, `docs/ROADMAP-2026-12.md`.
 
 ## Run it
 
@@ -27,6 +27,9 @@ Plan and open TODOs: `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`, `docs/ROADMAP-2026
 
 ## Stages (`orchestrator.run`)
 
+`orchestrator.py` holds only the order. The code of each stage is in `stages/`; the ffmpeg
+helpers that `export.py` uses (encoder, probes, strategy, filter graph) are in `render/`.
+
 | # | Stage | Module |
 |---|---|---|
 | 1 | Download / Drive pull | `download.py`, `sync.py` |
@@ -35,7 +38,7 @@ Plan and open TODOs: `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`, `docs/ROADMAP-2026
 | 6 | Render (stadium gameplay or portrait), captions, finish pass (pause trim + edit plan + effects), SEO | `export.py`, `gameplay_export.py`, `stadium_*`, `portrait_*`, `caption_engine.py`, `post_edit.py`, `edit_plan.py`, `effects_layer.py`, `seo/seo.py` |
 | QC | Decode + A/V + format check per clip | `delivery_qc.py` |
 | 7 | Cover, release review (hash-bound) | `thumbnail.py`, `cover_frames.py`, `cover_design.py`, `release_review.py` |
-| 8 | Drive sync, scheduled upload with receipts | `sync.py`, `scheduler.py`, `scheduling.py`, `upload.py`, `youtube_delivery.py` |
+| 8 | Drive sync, scheduled upload with receipts | `sync.py`, `scheduler.py`, `upload.py`, `youtube_delivery.py` |
 | 9 | Long-form 12–14 min edit (output only) | `longform/` |
 
 Learning lives only in `shorts_intelligence/`. Per-clip sidecars next to each

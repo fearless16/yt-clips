@@ -1,10 +1,10 @@
 import json
-from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 
 from automation import caption_engine as engine
+from utils.config import load_config
 
 
 def speech():
@@ -293,9 +293,9 @@ def test_solo_reserved_layout_is_moving_blur_not_solid_pad(monkeypatch):
     import export
     # Historical inset layout remains explicit; the new reference mode has its
     # own actual-frame regressions rather than inheriting these old coordinates.
-    monkeypatch.setitem(export.cfg["export"]["captions"], "style", "neon-reference-v2")
-    monkeypatch.setitem(export.cfg["export"], "reserve_caption_band", True)
-    graph = export._build_enhance_stack({"export_strategy": {"use_solo_frame": True,
+    monkeypatch.setitem(load_config()["export"]["captions"], "style", "neon-reference-v2")
+    monkeypatch.setitem(load_config()["export"], "reserve_caption_band", True)
+    graph = export.build_enhance_stack({"export_strategy": {"use_solo_frame": True,
         "active_crop": {"x": 580, "y": 0, "width": 830, "height": 1040}}}, use_logo=False)
     assert "crop=830:1040:580:0" in graph
     assert "split=2[portrait_bg][portrait_fg]" in graph
@@ -328,8 +328,8 @@ def test_final_auxiliary_is_not_a_separate_flashing_caption():
 
 def test_screen_share_never_gets_second_portrait_wrapper(monkeypatch):
     import export
-    monkeypatch.setitem(export.cfg["export"], "reserve_caption_band", True)
-    graph = export._build_enhance_stack({"export_strategy": {"is_screen_share": True}}, use_logo=False)
+    monkeypatch.setitem(load_config()["export"], "reserve_caption_band", True)
+    graph = export.build_enhance_stack({"export_strategy": {"is_screen_share": True}}, use_logo=False)
     assert "screen_blur" in graph
     assert "portrait_bg" not in graph
     assert "pad=" not in graph
@@ -337,12 +337,12 @@ def test_screen_share_never_gets_second_portrait_wrapper(monkeypatch):
 
 def test_explicit_nonface_overlay_blur_survives_sanitization_and_precedes_split(monkeypatch):
     import export
-    monkeypatch.setitem(export.cfg["export"], "reserve_caption_band", True)
+    monkeypatch.setitem(load_config()["export"], "reserve_caption_band", True)
     strategy = {"use_solo_frame": True,
         "active_crop": {"x": 410, "y": 0, "width": 1000, "height": 1040},
         "source_overlay_blurs": [{"x": 0, "y": 0, "width": 176, "height": 94}]}
-    assert export._sanitize_strategy(strategy)["source_overlay_blurs"] == strategy["source_overlay_blurs"]
-    graph = export._build_enhance_stack({"export_strategy": strategy}, use_logo=False)
+    assert export.sanitize_strategy(strategy)["source_overlay_blurs"] == strategy["source_overlay_blurs"]
+    graph = export.build_enhance_stack({"export_strategy": strategy}, use_logo=False)
     assert "crop=176:94:0:0,gblur=sigma=20" in graph
     assert graph.index("gblur=sigma=20") < graph.index("split=2[portrait_bg]")
 
@@ -350,5 +350,5 @@ def test_explicit_nonface_overlay_blur_survives_sanitization_and_precedes_split(
 def test_overlay_blur_cannot_silently_extend_outside_camera_region():
     import export
     with pytest.raises(ValueError, match="overlay blur"):
-        export._sanitize_strategy({"active_crop": {"x": 0, "y": 0, "width": 1000, "height": 1040},
+        export.sanitize_strategy({"active_crop": {"x": 0, "y": 0, "width": 1000, "height": 1040},
             "source_overlay_blurs": [{"x": 900, "y": 0, "width": 200, "height": 90}]})

@@ -23,7 +23,7 @@ def test_production_python_has_no_legacy_learning_database_reference():
         # Production code only: never read thousands of dependency/generated
         # files under .venv/temp or traverse downloaded media/model trees.
         folders[:] = [name for name in folders if not name.startswith(".") and name not in {
-            "tests", "face_os", "node_modules", "temp", "input", "shorts", "logs",
+            "tests", "node_modules", "temp", "input", "shorts", "logs",
             "transcripts", "highlights", "graphify-out", "__pycache__"}]
         for name in files:
             if not name.endswith(".py"):

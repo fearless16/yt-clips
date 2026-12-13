@@ -9,6 +9,7 @@ import pytest
 
 from utils import llm_gate
 from utils.ai_client import AIClient
+from utils.config import load_config
 
 
 @pytest.fixture(autouse=True)
@@ -136,7 +137,6 @@ def test_timeout_is_never_cached_and_next_call_resends(tmp_path):
 
     assert again.call(model="m", system="s", prompt="p", params={}, send=must_not_send,
                       default_budget_s=5) == '{"a": 1}'
-    assert again.cache_hits() == 1
     # any change of seed/params/prompt is a different key
     other = llm_gate.Scope(priority=1, cache_dir=tmp_path / "c", seed=2)
     assert other.call(model="m", system="s", prompt="p", params={}, send=lambda b: '{"a": 2}',
@@ -182,6 +182,7 @@ def test_scope_sends_seed_and_temperature_and_http_timeout_equals_budget(monkeyp
 
 # ── R13: budget starts at dequeue, no orphan, deterministic order ───────────────
 
+@pytest.mark.slow
 def test_seo_budget_starts_at_dequeue_with_no_orphan_and_clip_order(monkeypatch, tmp_path):
     import export
     from automation.seo import seo
@@ -204,7 +205,7 @@ def test_seo_budget_starts_at_dequeue_with_no_orphan_and_clip_order(monkeypatch,
 
     def run(clip_id):
         info = {"text": "Rohit Sharma ne six maara", "role": "primary"}
-        results[clip_id] = export._seo_worker(clip_id, info, ctx, plan)
+        results[clip_id] = export.seo_worker(clip_id, info, ctx, plan)
 
     threads = [threading.Thread(target=run, args=(cid,)) for cid in ("clip3", "clip2", "clip1")]
     for t in threads:
@@ -235,7 +236,7 @@ def test_service_over_budget_degrades_that_clip_only_and_frees_the_slot(monkeypa
     monkeypatch.setattr(seo, "_ai", _ai())
     plan = {"seed": 5, "temperature": 0.0, "cache": True, "cache_dir": tmp_path / ".llm-cache",
             "budget_s": 0.1, "fingerprint": None}
-    meta = export._seo_worker("clip1", {"text": "Rohit Sharma ne six maara"}, {"video_title": "t"}, plan)
+    meta = export.seo_worker("clip1", {"text": "Rohit Sharma ne six maara"}, {"video_title": "t"}, plan)
     assert meta["seo_method"] == "template" and "TimeoutError" in meta["seo_error"]
     assert meta["llm_gate"]["seed"] == 5
     assert llm_gate.get_gate().in_flight == 0 and server["in_server"] == 0
@@ -250,38 +251,38 @@ def test_second_identical_run_is_a_byte_identical_cache_hit(monkeypatch, tmp_pat
     plan = {"seed": None, "temperature": 0.0, "cache": True, "cache_dir": tmp_path / ".llm-cache",
             "budget_s": 5.0, "fingerprint": ["/src.mp4", 1, 2]}
     args = ("clip1", {"text": "Rohit Sharma ne six maara"}, {"video_title": "India vs NZ"}, plan)
-    first = export._seo_worker(*args)
-    second = export._seo_worker(*args)
+    first = export.seo_worker(*args)
+    second = export.seo_worker(*args)
     assert len(log) == 1  # the second run never reached the server
     assert json.dumps(first, sort_keys=True) == json.dumps(second, sort_keys=True)
 
 
 def test_disabled_gate_keeps_the_old_path(monkeypatch, tmp_path):
     import export
-    monkeypatch.setitem(export.cfg, "ai", {**export.cfg.get("ai", {}), "llm_gate": {"enabled": False}})
-    assert export._llm_gate_plan(tmp_path, "source.mp4") is None
-    monkeypatch.setitem(export.cfg, "ai", {**export.cfg.get("ai", {}), "llm_gate": {"enabled": True, "seed": 9}})
-    plan = export._llm_gate_plan(tmp_path, "source.mp4")
+    monkeypatch.setitem(load_config(), "ai", {**load_config().get("ai", {}), "llm_gate": {"enabled": False}})
+    assert export.llm_gate_plan(tmp_path, "source.mp4") is None
+    monkeypatch.setitem(load_config(), "ai", {**load_config().get("ai", {}), "llm_gate": {"enabled": True, "seed": 9}})
+    plan = export.llm_gate_plan(tmp_path, "source.mp4")
     assert plan["seed"] == 9 and plan["cache_dir"] == tmp_path / ".llm-cache"
 
     from automation.seo import seo
     calls = []
     monkeypatch.setattr(seo, "build_metadata", lambda *a: calls.append(llm_gate.active_scope()) or {"title": "t"})
-    assert export._seo_worker("clip1", {"text": "x"}, {}, None) == {"title": "t"}
+    assert export.seo_worker("clip1", {"text": "x"}, {}, None) == {"title": "t"}
     assert calls == [None]  # no scope, nothing gated
 
 
 def test_export_all_writes_gated_metadata_for_every_clip_in_selection_order(monkeypatch, tmp_path):
     import export
     from automation.seo import seo
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"], "composition": "portrait-caption-v1",
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"], "composition": "portrait-caption-v1",
         "captions": {"enabled": False, "require_word_timing": False}, "max_workers": 3})
-    monkeypatch.setitem(export.cfg, "ai", {**export.cfg.get("ai", {}),
+    monkeypatch.setitem(load_config(), "ai", {**load_config().get("ai", {}),
         "llm_gate": {"enabled": True, "seed": "derived", "temperature": 0, "cache": True, "cache_dir": ".llm-cache"}})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {"export_strategy": {}})
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *a: True)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "validate_av_sync", lambda *a: True)
     monkeypatch.setattr(export, "export_clip",
                         lambda source, start, end, output, clip_id, **kw: Path(output).write_bytes(b"x" * 10) and output)
     log, server = _fake_openai(monkeypatch, sleep=0.05)

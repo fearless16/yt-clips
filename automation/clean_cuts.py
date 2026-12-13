@@ -27,6 +27,7 @@ LEAD = 0.3                # a clip never opens with more silence than this
 MIN_SHOT = 0.8            # shorter than this between two visible cuts reads as a glitch
 PUNCH = 1.16              # shot size after a visible cut, back to 1.0 at the next one
 SPIKE = 12.0              # a one-frame change this large is a cut, whoever made it
+TOUCH = 0.1               # a pause this close to a removed sentence belongs to the same cut
 EDGE_LOUD_DB = 12.0       # an edge within this of speech level starts or ends inside a sound
 
 
@@ -56,8 +57,9 @@ def clean_limit(moves):
     return min(CLEAN_JUMP[1], max(CLEAN_JUMP[0], usual))
 
 
-def _match(frames, s0, s1, limit, max_breath, fps):
+def _match(frames, s0, s1, limit, max_breath, fps, gone=None):
     """(cut_from, cut_to, jump): frame indexes whose pictures join best inside silence [s0, s1].
+    `gone` (start, end) is sound inside it that must not survive on either side.
 
     Piece A keeps frames < cut_from, piece B starts at cut_to; the eye compares
     frames cut_from - 1 and cut_to. Of the invisible pairs the one removing most wins.
@@ -69,8 +71,13 @@ def _match(frames, s0, s1, limit, max_breath, fps):
     for a in outs:
         for b in ins:
             breath = a / fps - s0 + s1 - b / fps
+            if gone and (a / fps > gone[0] or b / fps < gone[1]):
+                continue
             if 1 <= a < b <= last and MIN_BREATH <= breath <= max_breath + 1e-6:
                 pairs.append((jump(frames[a - 1], frames[b]), breath, a, b))
+    if not pairs and gone:      # no room to choose: cut on the sound's own edges
+        a, b = max(1, int(gone[0] * fps + 1e-6)), min(last, int(np.ceil(gone[1] * fps - 1e-6)))
+        pairs = [(jump(frames[a - 1], frames[b]), 0.0, a, b)]
     if not pairs:
         return None
     clean = [p for p in pairs if p[0] <= limit]
@@ -78,22 +85,45 @@ def _match(frames, s0, s1, limit, max_breath, fps):
     return best[2], best[3], round(best[0], 2)
 
 
-def plan(silences, duration, frames, *, max_pause=0.45, pad=0.12, min_cut=0.3, tail_keep=0.5, fps=FPS):
+def _with_removed(silences, remove, duration):
+    """[(start, end, gone)]: every pause, and every stretch in `remove` together with the pauses
+    that touch it, so a removed sentence is cut where a pause would be."""
+    spans = [(a, min(b, duration), None) for a, b in silences]
+    for start, end in sorted(remove):
+        start, end = max(0.0, start), min(end, duration)
+        if end <= start:
+            continue
+        near = [s for s in spans if s[0] <= end + TOUCH and s[1] >= start - TOUCH]
+        spans = [s for s in spans if s not in near]
+        gone = [s[2] for s in near if s[2]] + [(start, end)]
+        gone = (min(g[0] for g in gone), max(g[1] for g in gone))
+        spans.append((min([gone[0]] + [s[0] for s in near]), max([gone[1]] + [s[1] for s in near]), gone))
+    return sorted(spans, key=lambda s: s[0])
+
+
+def plan(silences, duration, frames, *, max_pause=0.45, pad=0.12, min_cut=0.3, tail_keep=0.5, fps=FPS, remove=()):
     """(keeps, joins, evidence). keeps: the [start, end] pieces that stay, on whole frames. One join
     per interior cut: {"at": output second, "removed", "jump", "clean"}. evidence["dropped"] says
-    which pause stayed and why."""
+    which pause stayed and why. `remove`: (start, end) sounds that never stay, whatever the cut looks like."""
     limit = clean_limit(motion(frames))
     head, tail, cuts, dropped = 0.0, round(duration, 4), [], []
-    for s0, s1 in sorted(silences):
-        s1 = min(s1, duration)
-        if s1 - s0 <= (min(LEAD, max_pause) if s0 <= 0.05 else max_pause):
+    for s0, s1, gone in _with_removed(silences, remove, duration):
+        if not gone and s1 - s0 <= (min(LEAD, max_pause) if s0 <= 0.05 else max_pause):
             continue
         if s0 <= 0.05:
             head = max(0.0, round((s1 - pad) * fps) / fps)
+            if gone:
+                head = max(head, np.ceil(gone[1] * fps - 1e-6) / fps)
         elif s1 >= duration - 0.05:
             tail = min(duration, round((s0 + tail_keep) * fps) / fps)
+            if gone:
+                tail = min(tail, int(gone[0] * fps + 1e-6) / fps)
         else:
-            found = _match(frames, s0, s1, limit, max_pause, fps)
+            found = _match(frames, s0, s1, limit, max_pause, fps, gone)
+            if gone:
+                a, b, change = found
+                cuts.append({"a": a / fps, "b": b / fps, "jump": change, "clean": change <= limit, "gone": True})
+                continue
             if found is None or (found[1] - found[0]) / fps < min_cut:
                 continue
             a, b, change = found
@@ -105,10 +135,11 @@ def plan(silences, duration, frames, *, max_pause=0.45, pad=0.12, min_cut=0.3, t
     # A flash of a shot between two visible cuts: keep the pause that costs the viewer less.
     while True:
         shown = [c for c in cuts if not c["clean"]]
-        close = [(x, y) for x, y in zip(shown, shown[1:]) if y["a"] - x["b"] < MIN_SHOT]
+        close = [(x, y) for x, y in zip(shown, shown[1:])
+                 if y["a"] - x["b"] < MIN_SHOT and not (x.get("gone") and y.get("gone"))]
         if not close:
             break
-        loser = min(close[0], key=lambda c: c["b"] - c["a"])
+        loser = min(close[0], key=lambda c: (bool(c.get("gone")), c["b"] - c["a"]))
         dropped.append({"pause": [round(loser["a"], 2), round(loser["b"], 2)], "jump": loser["jump"],
                         "why": f"would leave a shot under {MIN_SHOT}s"})
         cuts.remove(loser)

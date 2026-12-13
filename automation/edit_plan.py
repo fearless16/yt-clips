@@ -70,7 +70,8 @@ def named_player_near(words, index, before=5.0, after=1.0):
     for word in words:
         if at - before <= word["start"] <= at + after:
             text = word["text"].strip(".,!?'\"")
-            if text.lower() in players or (text[:1].isupper() and text.lower() not in NOT_NAMES):
+            parts = set(text.lower().split())  # one caption word can hold two: "New Zealand"
+            if parts & players or (text[:1].isupper() and not parts <= NOT_NAMES):
                 return text
     return None
 
@@ -127,6 +128,35 @@ def _word_index(value):
     return value if isinstance(value, int) and not isinstance(value, bool) else None
 
 
+def _meme_choice(item, words, index, stock):
+    if item.get("style") not in MEME_STYLES:
+        return None, OFF_MENU
+    emoji, caption, _ = MEME_STYLES[item["style"]]
+    return (emoji, caption), None
+
+
+def _stock_choice(item, words, index, stock):
+    tag = item.get("tag")
+    is_news = tag in newspaper.TOPICS
+    if tag not in STOCK_TAGS and not is_news:
+        return None, OFF_MENU
+    if not stock.get(tag):
+        return None, f"no enabled images tagged {tag}"
+    if is_news and (unsaid := newspaper.spoken(tag, words, index)):
+        return None, unsaid
+    if tag in PERSON_TAGS and (name := named_player_near(words, index)):
+        return None, f"action photo on a line about {name}"
+    # Any photo that lands on the name itself reads as that player.
+    if not is_news and (name := named_player_near(words, index, 0.0, 0.0)):
+        return None, f"photo on the name {name}"
+    return tag, None
+
+
+OFF_MENU = "kind/style/tag not on the menu"
+# How the LLM's pick of each effect kind is checked: (value for effects_layer.schedule, why it was refused).
+CHOICES = {"meme": _meme_choice, "stock": _stock_choice}
+
+
 def check_plan(plan, words, duration, stock, *, seed="", **limits):
     """Turn the model's JSON into Events; every dropped item gets a reason."""
     rejected, candidates = [], []
@@ -143,38 +173,20 @@ def check_plan(plan, words, duration, stock, *, seed="", **limits):
             continue
         # A list or object here cannot be looked up; one bad item must not cost the whole plan.
         item = {**item, **{k: None for k in ("style", "tag") if not isinstance(item.get(k), str)}}
-        if kind == "meme" and item.get("style") in MEME_STYLES:
-            emoji, caption, _ = MEME_STYLES[item["style"]]
-            option = ("meme", (emoji, caption))
-        elif kind == "stock" and (item.get("tag") in STOCK_TAGS or item.get("tag") in newspaper.TOPICS):
-            if not stock.get(item["tag"]):
-                rejected.append({"item": item, "reason": f"no enabled images tagged {item['tag']}"})
-                continue
-            unsaid = newspaper.spoken(item["tag"], words, index) if item["tag"] in newspaper.TOPICS else None
-            if unsaid:
-                rejected.append({"item": item, "reason": unsaid})
-                continue
-            name = named_player_near(words, index) if item["tag"] in PERSON_TAGS else None
-            if name:
-                rejected.append({"item": item, "reason": f"action photo on a line about {name}"})
-                continue
-            name = None if item["tag"] in newspaper.TOPICS else named_player_near(words, index, 0.0, 0.0)
-            if name:  # any photo that lands on the name itself reads as that player
-                rejected.append({"item": item, "reason": f"photo on the name {name}"})
-                continue
-            option = ("stock", item["tag"])
-        else:
-            rejected.append({"item": item, "reason": "kind/style/tag not on the menu"})
+        choice = CHOICES.get(kind) if isinstance(kind, str) else None
+        value, reason = choice(item, words, index, stock) if choice else (None, OFF_MENU)
+        if reason:
+            rejected.append({"item": item, "reason": reason})
             continue
         cue = " ".join(w["text"] for w in words[index:index + 3])
-        candidates.append((words[index]["start"], cue, [option]))
+        candidates.append((words[index]["start"], cue, [(kind, value)]))
     limits.setdefault("head_guard", 1.0)
     limits.setdefault("tail_guard", 2.0)
     events, skipped = fx.schedule(candidates, duration, stock, seed=seed, **limits)
     return events, rejected + skipped
 
 
-def plan_with_llm(words, duration, stock, *, ai=None, seed="", thinking=True):
+def plan_with_llm(words, duration, stock, *, ai=None, seed="", thinking=True, temperature=0.3):
     """(events, evidence). The LLM picks moments; code checks and places them.
 
     An answer nobody can read is asked for once more; a pick that breaks a rule is only dropped."""
@@ -193,7 +205,7 @@ def plan_with_llm(words, duration, stock, *, ai=None, seed="", thinking=True):
                                           label=f"edit_plan:{seed}", budget_s=300) as gate:
                     raw = ai.generate_json(build_prompt(words, duration, stock), system_instruction=SYSTEM,
                                            max_tokens=8192, timeout=300, thinking=thinking and not last,
-                                           temperature=0.3)
+                                           temperature=temperature)
                 if gate is not None:
                     evidence["llm_gate"] = gate.evidence()
                 plan = json.loads(raw)

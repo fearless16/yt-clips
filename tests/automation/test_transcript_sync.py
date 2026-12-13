@@ -9,15 +9,16 @@ from unittest.mock import Mock
 import pytest
 
 import export
-from automation.caption_engine import CaptionCard, prepare_clip_captions, word_timed_cues
+from automation.caption_engine import CaptionCard, prepare_clip_captions
 from automation.delivery_qc import av_timing_issues
 from automation.speech_alignment import alignment_issues, transcribe_range
+from utils.config import load_config
 
 
 @pytest.fixture(autouse=True)
 def standard_renderer_profile(monkeypatch):
     """These regressions target the standard trim/retime renderer, not gameplay."""
-    monkeypatch.setitem(export.cfg["export"], "composition", "portrait-caption-v1")
+    monkeypatch.setitem(load_config()["export"], "composition", "portrait-caption-v1")
 
 
 def word(start, end, text="retained", probability=0.99):
@@ -42,13 +43,13 @@ def test_loader_preserves_word_text_timing_and_provenance(tmp_path):
 
 @pytest.fixture
 def batch(tmp_path, monkeypatch):
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"], "max_workers": 1,
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"], "max_workers": 1,
         "captions": {"enabled": True, "require_word_timing": True}})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {
         "export_strategy": {}, "layout": {"layout_type": "solo"}})
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *a: True)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "validate_av_sync", lambda *a: True)
     captured = {}
 
     def render(source, start, end, output, *args, **kwargs):
@@ -104,7 +105,7 @@ def test_reviewed_words_are_reused_without_retranscription(batch, monkeypatch):
 
 def test_per_highlight_caption_opt_in_uses_same_asr_contract(batch, monkeypatch):
     _, _, run = batch
-    monkeypatch.setitem(export.cfg["export"], "captions", {"enabled": False, "require_word_timing": True})
+    monkeypatch.setitem(load_config()["export"], "captions", {"enabled": False, "require_word_timing": True})
     monkeypatch.setattr(export, "analyze_clip", lambda *a, **k: {
         "export_strategy": {}, "layout": {"layout_type": "solo"}, "caption_overlay": {"enabled": True}})
     asr = Mock(return_value=[{"start": 10.25, "end": 20.75, "words": spoken(10.25, 20.75)}])
@@ -142,7 +143,7 @@ def test_partial_word_evidence_is_held_without_overwriting_corrections(batch, mo
 def test_failed_or_unknown_av_timing_holds_batch(batch, monkeypatch, sync_result):
     path, _, run = batch
     path.write_text(json.dumps([{"start": 10.25, "end": 20.75, "words": spoken(10.25, 20.75)}]))
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *a: sync_result)
+    monkeypatch.setattr(export, "validate_av_sync", lambda *a: sync_result)
     with pytest.raises(RuntimeError, match="encoded A/V timing failed or unavailable"):
         run()
 
@@ -246,18 +247,18 @@ def test_required_caption_preparation_rejects_empty_evidence(tmp_path):
 
 
 def test_required_captions_render_caption_cards(tmp_path, monkeypatch):
-    monkeypatch.setattr(export, "_get_video_info", lambda *a: {"fps": 30, "width": 1920, "height": 1080})
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_has_audio_stream", lambda *a: True)
-    monkeypatch.setattr(export, "_check_free_space", lambda *a: True)
-    monkeypatch.setattr(export, "_build_enhance_stack", lambda *a, **k: "[v_src]null[v_out]")
-    monkeypatch.setitem(export.cfg, "thumbnail", {"template_path": str(tmp_path / "absent.png")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"],
+    monkeypatch.setattr(export, "get_video_info", lambda *a: {"fps": 30, "width": 1920, "height": 1080})
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "has_audio_stream", lambda *a: True)
+    monkeypatch.setattr(export, "check_free_space", lambda *a: True)
+    monkeypatch.setattr(export, "build_enhance_stack", lambda *a, **k: "[v_src]null[v_out]")
+    monkeypatch.setitem(load_config(), "thumbnail", {"template_path": str(tmp_path / "absent.png")})
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"],
         "captions": {"enabled": True, "require_word_timing": True}})
     build = Mock(return_value=[CaptionCard(str(tmp_path / "card.png"), 0, 1, "word")])
     monkeypatch.setattr("automation.caption_engine.prepare_clip_captions", build)
     render = Mock(return_value=(True, ""))
-    monkeypatch.setattr(export, "_run_ffmpeg_with_retry", render)
+    monkeypatch.setattr(export, "run_ffmpeg_with_retry", render)
     analysis = {"export_strategy": {}}
     output = str(tmp_path / "out.mp4")
     assert export.export_clip("source.mp4", 10, 20, output,
@@ -282,12 +283,13 @@ def test_av_probe_failures_never_return_success(monkeypatch, result):
     else:
         stdout = "broken JSON" if result == "malformed" else json.dumps({"streams": []})
         run = Mock(return_value=subprocess.CompletedProcess([], 0, stdout, ""))
-    monkeypatch.setattr(export.subprocess, "run", run)
-    assert export._validate_av_sync("clip.mp4", "clip") is False
+    monkeypatch.setattr("subprocess.run", run)
+    assert export.validate_av_sync("clip.mp4", "clip") is False
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg") or not shutil.which("ffprobe"), reason="FFmpeg required")
 @pytest.mark.parametrize("speed", [1.0, 1.25])
+@pytest.mark.slow
 def test_real_encoded_caption_audio_timing_has_no_growing_drift(tmp_path, monkeypatch, speed):
     """Isolate production trim/speed/overlay timing from ASR, layout and fonts."""
     import numpy as np
@@ -300,22 +302,22 @@ def test_real_encoded_caption_audio_timing_has_no_growing_drift(tmp_path, monkey
         "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", str(source)],
         check=True, capture_output=True, timeout=60)
     Image.new("RGBA", (1080, 320), (255, 255, 255, 255)).save(card)
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_build_enhance_stack", lambda *a, **k: "[v_src]scale=1080:1920,setsar=1[v_out]")
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "build_enhance_stack", lambda *a, **k: "[v_src]scale=1080:1920,setsar=1[v_out]")
     # Execute real source-word -> relative-cue conversion; substitute only PNG
     # styling so this regression does not depend on fonts or browser installs.
     monkeypatch.setattr("automation.caption_engine.render_transparent_cards_batch",
         lambda cues, output_dir: [CaptionCard(str(card), cue.start, cue.end, cue.text) for cue in cues])
-    monkeypatch.setitem(export.cfg, "thumbnail", {"template_path": str(tmp_path / "absent.png")})
-    monkeypatch.setitem(export.cfg, "export", {**export.cfg["export"], "enable_variable_speed": True,
+    monkeypatch.setitem(load_config(), "thumbnail", {"template_path": str(tmp_path / "absent.png")})
+    monkeypatch.setitem(load_config(), "export", {**load_config()["export"], "enable_variable_speed": True,
         "pre_seek": 4, "encoder_preset": "ultrafast", "min_output_bytes": 1000, "transitions": {},
         "captions": {"enabled": True, "require_word_timing": True, "from_bottom": 0.2}})
-    monkeypatch.setitem(export.cfg, "highlight", {**export.cfg["highlight"], "min_duration": 1})
+    monkeypatch.setitem(load_config(), "highlight", {**load_config()["highlight"], "min_duration": 1})
     assert export.export_clip(str(source), 4.22, 38.22, str(output),
         transcript_segments=[{"start": 5.22, "end": 36.32,
                               "words": [word(5.22, 5.32, "first"), word(36.22, 36.32, "last")]}],
         analysis={"export_strategy": {"speed_factor": speed}})
-    assert export._validate_av_sync(str(output), "fixture")
+    assert export.validate_av_sync(str(output), "fixture")
     audio = subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-i", str(output), "-vn", "-ac", "1",
         "-ar", "16000", "-f", "f32le", "-"], check=True, capture_output=True, timeout=60)
     samples = np.frombuffer(audio.stdout, dtype="<f4")

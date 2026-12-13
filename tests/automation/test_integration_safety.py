@@ -3,6 +3,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from utils.config import load_config
 
 
 @pytest.fixture
@@ -17,7 +18,7 @@ def runtime(tmp_path, monkeypatch):
         "youtube": {"privacy_status": "private"},
         "thumbnail": {"enabled": False},
     }
-    monkeypatch.setattr(orchestrator, "_CONFIG", config)
+    monkeypatch.setattr(orchestrator, "load_config", lambda: config)
     monkeypatch.setattr("shorts_intelligence.bridge.shadow_status", lambda *_: {})
     monkeypatch.setattr("shorts_intelligence.bridge.record_exported", lambda *_: 0)
     sync = Mock()
@@ -212,7 +213,7 @@ def test_disabled_thumbnails_are_not_regenerated(runtime, tmp_path, monkeypatch)
 def test_thumbnail_batch_respects_failed_metadata_and_existing_cover(tmp_path, monkeypatch):
     import thumbnail
 
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
     generate = Mock()
     monkeypatch.setattr(thumbnail.ThumbnailGenerator, "generate_for_clip", generate)
     for stem in ("failed", "approved", "new"):
@@ -230,7 +231,6 @@ def test_thumbnail_batch_respects_failed_metadata_and_existing_cover(tmp_path, m
 
 
 def test_thumbnail_failure_reaches_pipeline_result(runtime, tmp_path, monkeypatch):
-    import thumbnail
 
     orchestrator, config, _ = runtime
     batch = tmp_path / "shorts/batch"
@@ -239,7 +239,7 @@ def test_thumbnail_failure_reaches_pipeline_result(runtime, tmp_path, monkeypatc
     (batch / "clip1_metadata.json").write_text(json.dumps({
         "title": "Cricket discussion", "description": "Grounded context"}))
     config["thumbnail"] = {"enabled": True}
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"enabled": True})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
     monkeypatch.setattr("thumbnail.ThumbnailGenerator.generate_for_clip",
                         Mock(side_effect=ValueError("Cover text needs review")))
     result = run_local(orchestrator, skip_highlight=True, skip_export=True)
@@ -249,11 +249,11 @@ def test_thumbnail_failure_reaches_pipeline_result(runtime, tmp_path, monkeypatc
     assert next(stage for stage in result.stage_results if stage["stage"] == "thumbnails")["status"] == "partial"
 
 
-def test_resume_dir_rejects_escape_and_nested_review(runtime, tmp_path):
-    orchestrator, _, _ = runtime
+def test_resume_dir_rejects_escape_and_nested_review(tmp_path):
+    from automation.stages.export import existing_exports
     for chosen in (tmp_path, tmp_path / "shorts/pilot/review"):
         with pytest.raises(ValueError, match="export-dir"):
-            orchestrator._existing_exports(str(tmp_path / "shorts"), str(chosen))
+            existing_exports(str(tmp_path / "shorts"), str(chosen))
 
 
 def test_export_dir_requires_skip_export_before_any_work(runtime):
@@ -277,10 +277,9 @@ def test_cli_passes_explicit_resume_directory(monkeypatch):
 
 @pytest.mark.parametrize("engine", ["legacy", "thumbs-v1"])
 def test_missing_cover_copy_is_held_before_extracting_source(tmp_path, monkeypatch, engine):
-    import thumbnail
     from thumbnail import ThumbnailGenerator
 
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {**thumbnail.cfg["thumbnail"], "engine": engine})
+    monkeypatch.setitem(load_config(), "thumbnail", {**load_config()["thumbnail"], "engine": engine})
     extract = Mock(side_effect=AssertionError("source was read before the cover text was checked"))
     monkeypatch.setattr("subprocess.run", extract)
     (tmp_path / "clip_metadata.json").write_text("{}")
@@ -323,9 +322,9 @@ def test_legacy_cover_extraction_owns_its_scratch(tmp_path, monkeypatch, failure
     import thumbnail
     from PIL import Image
 
-    monkeypatch.setitem(thumbnail.cfg, "thumbnail", {"use_ai": False, "require_source_frame": False})
+    monkeypatch.setitem(load_config(), "thumbnail", {"use_ai": False, "require_source_frame": False})
     scratch = tmp_path / "scratch"
-    monkeypatch.setitem(thumbnail.cfg["paths"], "temp", str(scratch))
+    monkeypatch.setitem(load_config()["paths"], "temp", str(scratch))
     clip = tmp_path / "clip.mp4"
     meta = tmp_path / "clip_metadata.json"
     meta.write_text(json.dumps({"title": "GROUND BHI DEKHO"}))

@@ -26,7 +26,6 @@ from utils.devanagari import sound_key, to_display_roman, to_roman
 from utils.logger import get_logger
 
 log = get_logger("seo")
-cfg = load_config()
 
 PACKAGING_VERSION = "grounded_v9"
 TITLE_LIMIT = 100           # YouTube hard limit
@@ -47,10 +46,6 @@ TITLE_OWN_WORDS = 0.5       # share of a title's words that were really spoken (
 _ai = None
 
 
-class SEOGenerationError(Exception):
-    """Kept for callers that catch it; build_metadata itself never raises it."""
-
-
 def _get_ai():
     global _ai
     if _ai is None:
@@ -60,7 +55,7 @@ def _get_ai():
 
 
 def _settings() -> dict:
-    seo = cfg.get("seo", {}) or {}
+    seo = load_config().get("seo", {}) or {}
     return {
         "title_max": max(20, min(TITLE_LIMIT, int(seo.get("title_max_chars", 60)))),
         "timeout": max(10.0, float(seo.get("clip_timeout_seconds", 90))),
@@ -393,12 +388,13 @@ def build_metadata(clip_id: str, transcript: str, video_title: str = "",
     evidence = " ".join([transcript, video_title, video_description])
     system = _system_prompt(settings)
     feedback: list[str] = []
-    error, kept = "", None
+    error, kept, thinking = "", None, None      # None: as configured
     for _attempt in range(2):
         try:
             ai = _get_ai()
             raw = json.loads(ai.generate_json(_prompt(transcript, video_title, video_description, feedback),
-                                              system, max_tokens=ANSWER_TOKENS, timeout=settings["timeout"]))
+                                              system, max_tokens=ANSWER_TOKENS, timeout=settings["timeout"],
+                                              thinking=thinking))
             if not isinstance(raw, dict):
                 raise ValueError("response is not a JSON object")
             options = _options(raw, transcript, settings)
@@ -427,6 +423,7 @@ def build_metadata(clip_id: str, transcript: str, video_title: str = "",
             log.warning("[%s] SEO provider attempt failed: %s", clip_id, error)
             if not isinstance(exc, ValueError):     # an unreadable answer is worth one more try, an outage is not
                 break
+            thinking = False    # the same request would fail the same way; thinking is what eats the tokens
     if kept:
         return _finish(kept, transcript, video_title, video_description)
     log.warning("[%s] SEO fell back to template packaging (owner review): %s", clip_id, error)
@@ -457,13 +454,6 @@ def write_metadata(output_dir: str | Path, clip_id: str, meta: dict) -> dict:
     atomic_json(out / f"{clip_id}_metadata.json", meta)
     (out / f"{clip_id}_seo_failed.json").unlink(missing_ok=True)
     return meta
-
-
-def generate_seo_for_exported_clip(clip_id: str, transcript: str, output_dir: str,
-                                   video_title: str = "", video_description: str = "", **_legacy) -> dict:
-    """Build and write metadata for one exported clip. Only disk errors raise."""
-    meta = build_metadata(clip_id, transcript, video_title, video_description)
-    return write_metadata(output_dir, clip_id, meta)
 
 
 def retry_failed_seo(output_dir: str, include_templates: bool = True) -> dict:

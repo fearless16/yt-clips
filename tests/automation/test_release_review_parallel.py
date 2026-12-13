@@ -1,7 +1,6 @@
 """Point 7: one source hash per run, and prepare_review is safe to run on 4 threads."""
 import hashlib
 import json
-import threading
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest

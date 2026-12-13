@@ -8,8 +8,9 @@ import pytest
 
 import upload
 from tests.automation.test_youtube_thumbnail_delivery import (
-    VIDEO_ID, delivery, receipt, run_upload,
+    VIDEO_ID, delivery, receipt, run_upload,  # noqa: F401  (delivery is a fixture)
 )
+from utils.config import load_config
 
 
 @pytest.fixture
@@ -20,7 +21,7 @@ def publication(delivery, monkeypatch):
                          "license": "youtube", "publicStatsViewable": False,
                          "selfDeclaredMadeForKids": False, "containsSyntheticMedia": True},
               "channel_id": "fixture-channel"}
-    monkeypatch.setitem(upload.cfg["youtube"], "channel_id", remote["channel_id"])
+    monkeypatch.setitem(load_config()["youtube"], "channel_id", remote["channel_id"])
 
     def listed(**kwargs):
         if "status" not in kwargs["part"]:
@@ -125,7 +126,7 @@ def test_changed_intent_is_rejected_before_auth_or_mutation(publication, monkeyp
     d[4].reset_mock()
     d[3].reset_mock()
     if change == "notify":
-        monkeypatch.setitem(upload.cfg["youtube"], "notify_subscribers", False)
+        monkeypatch.setitem(load_config()["youtube"], "notify_subscribers", False)
     with pytest.raises(upload.DeliveryIncompleteError, match="(?i)intent|privacy|schedule|settings"):
         upload_as(publication, "private" if change == "privacy" else "scheduled",
                   None if change == "privacy" else future_slot(3) if change == "schedule" else slot)
@@ -302,7 +303,7 @@ def test_lost_complete_receipt_resumes_by_status_without_republishing(publicatio
 
 def test_release_approval_is_rechecked_before_publication(publication, monkeypatch):
     d, _ = publication
-    monkeypatch.setitem(upload.cfg, "release_review", {"required": True})
+    monkeypatch.setitem(load_config(), "release_review", {"required": True})
     gate = Mock(side_effect=[None, ValueError("release revoked during verification")])
     monkeypatch.setattr("automation.release_review.require_ready", gate)
     with pytest.raises(upload.DeliveryIncompleteError, match="revoked"):

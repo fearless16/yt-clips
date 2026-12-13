@@ -1,8 +1,7 @@
 """Tests for utils.transcript_postproc (feat/transcription)."""
-import pytest
 
 from utils.transcript_postproc import (
-    correct_text, correct_segments, validate_and_apply_llm_corrections,
+    correct_text, correct_segments,
 )
 
 
@@ -32,26 +31,6 @@ def test_correct_segments_counts_and_mutates():
     assert out[0]["text"] == "Kohli six"
     assert out[2]["text"] == "Bumrah yorker"
     assert total == 2
-
-
-def test_validate_llm_corrections_applies_valid_only():
-    segs = [{"text": "coaly six"}, {"text": "good ball"}]
-    corrected = {0: "Kohli six", 1: ""}  # idx1 empty -> rejected
-    segs, applied, rejected = validate_and_apply_llm_corrections(segs, corrected)
-    assert segs[0]["text"] == "Kohli six"
-    assert segs[1]["text"] == "good ball"  # unchanged
-    assert applied == 1 and rejected == 1
-
-
-def test_validate_llm_corrections_rejects_out_of_range_and_bloat():
-    segs = [{"text": "six"}]
-    corrected = {
-        5: "nonexistent index",                 # out of range
-        0: "six " + "x" * 500,                   # absurd growth -> rejected
-    }
-    segs, applied, rejected = validate_and_apply_llm_corrections(segs, corrected)
-    assert segs[0]["text"] == "six"
-    assert applied == 0 and rejected == 2
 
 
 def test_remote_fetch_corrects_api_segments(monkeypatch, tmp_path):

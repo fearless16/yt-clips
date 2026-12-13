@@ -1,6 +1,5 @@
 """tests/automation/test_instagram_upload_post.py — Upload-Post adapter."""
 
-import json
 from unittest.mock import MagicMock
 
 import pytest
@@ -180,6 +179,7 @@ class TestAsyncFallback:
         poll_kwargs = session.get.call_args.kwargs
         assert poll_kwargs["params"] == {"request_id": "req1"}
 
+    @pytest.mark.slow
     def test_poll_timeout_raises(self, tmp_path, live, monkeypatch):
         clip = tmp_path / "c.mp4"
         clip.write_bytes(b"x")

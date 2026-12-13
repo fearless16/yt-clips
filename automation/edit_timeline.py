@@ -20,10 +20,5 @@ class RetainedPart:
     def output_duration(self):
         return (self.source_end - self.source_start) / self.speed
 
-    def output_time(self, source_time: float) -> float:
-        if not math.isfinite(source_time) or not self.source_start <= source_time <= self.source_end:
-            raise ValueError("Source timestamp outside retained part")
-        return (source_time - self.source_start) / self.speed
-
     def to_dict(self):
         return {**asdict(self), "output_start": 0.0, "output_end": self.output_duration}

@@ -66,7 +66,7 @@ def test_a_plan_that_is_too_short_gets_one_more_turn_with_the_reason(tmp_path):
             prompts.append(prompt)
             top = kwargs["schema"]["properties"]["segments"]["items"]["properties"]["from"]["maximum"]
             assert top == len(CUES) - 1
-            return json.dumps({"title": "T", "hook": "H", "segments": [{"from": 0, "to": 0 if len(prompts) == 1 else 11}]})
+            return json.dumps({"title": "T", "hook": "H", "segments": [{"from": 0, "to": 0 if len(prompts) == 1 else 14}]})
 
     plan, evidence = lp.plan_longform(transcript, target_minutes=(2, 3), ai=FakeAI())
     assert len(plan["segments"]) == 1 and len(prompts) == 2
@@ -95,12 +95,7 @@ def test_segment_evidence_keeps_the_verified_loudness(tmp_path, monkeypatch):
     audio = {"measurement": {"input_i": -31.0}, "verified_lufs": -16.1, "verified_true_peak_dbtp": -1.6}
     monkeypatch.setattr(render, "source_audio_filter", lambda *a: ("anull", audio))
     monkeypatch.setattr(render.subprocess, "run", lambda *a, **k: None)
-    monkeypatch.setattr(render.pe, "_duration", lambda p: 10.0)
-    monkeypatch.setattr(render.pe, "silence_threshold", lambda p: -35)
-    monkeypatch.setattr(render.pe, "detect_silences", lambda *a: [])
-    monkeypatch.setattr(render.clean_cuts, "panel_frames", lambda *a: np.zeros((300, 180, 320), np.uint8))
-    info = render.render_segment("s.mp4", {"start": 0.0, "end": 10.0}, tmp_path / "p.mp4", tmp_path)
-    assert info["audio"]["verified_lufs"] == -16.1 and info["audio"]["measurement"]["input_i"] == -31.0
+    assert render.prepare_segment("s.mp4", {"start": 0.0, "end": 10.0}, tmp_path / "raw.mp4") is audio
 
 
 def test_cues_keep_the_words_as_transcribed(tmp_path):
@@ -119,3 +114,67 @@ def test_a_cue_with_a_slur_is_hidden_from_the_model_and_refused_in_a_segment():
     plan = {"segments": [{"from": 0, "to": 5, "chapter": "a"}, {"from": 6, "to": 15, "chapter": "b"}]}
     segments, rejected = lp.check_plan(plan, cues, (1, 2))
     assert len(segments) == 1 and "slur" in rejected[0]["reason"]
+
+
+def _transcript(tmp_path, overhang=0.0):
+    path = tmp_path / "video.json"
+    path.write_text(json.dumps({"segments": [
+        {"start": c["start"], "end": c["end"] + overhang, "text": c["text"]} for c in CUES]}))
+    return path
+
+
+def test_rolling_captions_do_not_make_neighbouring_segments_overlap(tmp_path):
+    """YouTube cues end 2-6 s inside the next cue: 2 of 20 good picks were lost (2026-12-12)."""
+    cues = lp.load_cues(_transcript(tmp_path, overhang=3.0))
+    assert cues[5]["end"] == cues[6]["start"] == 60.0
+    segments, rejected = lp.check_plan({"segments": [{"from": 0, "to": 5}, {"from": 6, "to": 11}]}, cues, (2, 3))
+    assert len(segments) == 2 and not rejected
+
+
+class _AI:
+    def __init__(self, *answers):
+        self.answers, self.prompts = list(answers), []
+
+    def generate_json(self, prompt, **kwargs):
+        self.prompts.append(prompt)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return json.dumps({"title": "T", "hook": "H", "segments": [{"from": a, "to": b} for a, b in answer]})
+
+
+def test_a_plan_that_finishes_short_gets_extra_segments_in_stream_order(tmp_path):
+    ai = _AI([(0, 11), (30, 41), (60, 71)],          # 358 s picked: 6 min only until the pauses go
+             [(35, 45), (80, 85), (15, 20)])         # the first one is already picked
+    plan, evidence = lp.plan_longform(_transcript(tmp_path), target_minutes=(6, 8), ai=ai)
+    assert [(s["from"], s["to"]) for s in plan["segments"]] == [(0, 11), (15, 20), (30, 41), (60, 71), (80, 85)]
+    assert evidence["expected_seconds"] >= 360
+    assert "Already picked: c0-c11, c30-c41, c60-c71" in ai.prompts[1]
+
+
+@pytest.mark.parametrize("second", [RuntimeError("model down"), [], [(0, 11)]])
+def test_a_short_plan_survives_when_no_extra_segments_come(tmp_path, second):
+    ai = _AI([(0, 11), (30, 41)], second)
+    plan, evidence = lp.plan_longform(_transcript(tmp_path), target_minutes=(5, 6), ai=ai)
+    assert [(s["from"], s["to"]) for s in plan["segments"]] == [(0, 11), (30, 41)]
+    assert len(ai.prompts) == 2 and "would finish at" in evidence["failed_attempts"][0]
+
+
+def test_a_plan_that_is_long_enough_is_asked_once(tmp_path):
+    ai = _AI([(0, 11), (30, 41), (60, 71)])
+    _, evidence = lp.plan_longform(_transcript(tmp_path), target_minutes=(5, 7), ai=ai)
+    assert len(ai.prompts) == 1 and evidence["failed_attempts"] == []
+
+
+def test_an_old_edit_with_a_slur_is_not_reused(tmp_path):
+    """Real case 2026-12-13: a long-form edit older than the word check was kept as "exists"."""
+    from automation.stages.finish import _longform_slur
+    transcript = tmp_path / "video.json"
+    transcript.write_text(json.dumps({"segments": [
+        {"start": 0, "end": 12, "text": "Bumrah ne kamaal kiya"},
+        {"start": 10, "end": 25, "text": "ye चांडाल hai"},
+        {"start": 20, "end": 40, "text": "Rohit ka sau"}]}), encoding="utf-8")
+    plan = tmp_path / "plan.json"
+    for start, end, found in ((0, 10, None), (20, 40, None), (0, 40, "चांडाल")):
+        plan.write_text(json.dumps({"segments": [{"start": start, "end": end}]}), encoding="utf-8")
+        assert _longform_slur(tmp_path / "longform.mp4", transcript) == found

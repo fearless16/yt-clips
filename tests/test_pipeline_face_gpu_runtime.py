@@ -32,14 +32,6 @@ def test_scrfd_decodes_both_anchors_and_scales_distances_by_stride():
     assert _decode_scrfd(outputs, 640, 1.0, 0.5) == [(0, 0, 12, 12)]
 
 
-def test_runtime_reports_directml_as_active_face_provider():
-    from utils.face_detect import get_backend_info
-
-    info = get_backend_info()
-    assert info["active_provider"] == "DmlExecutionProvider"
-    assert info["gpu_enabled"] is True
-
-
 def test_gpu_provider_selection_never_silently_chooses_cpu():
     from utils.face_detect import _select_gpu_provider
 

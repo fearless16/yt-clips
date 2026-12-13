@@ -23,6 +23,11 @@ automation/), `shorts-cut-quality`, `shorts-publish-path`, `content-quality-play
 | Gate stacking | Adds `raise ValueError` "for safety" | Guardrails A1: a new hold must remove/merge one or bring measured false-hold < 10%. |
 | Silent fallback | `except Exception: pass` / returns None | Carry `type(exc).__name__` + message to the caller (A13). |
 | Rating yourself on effort | "9/10, all tests pass" while nobody watched a clip | Rate the clip, not the work: guardrails §7. Not viewed = UNVERIFIED. |
+| Busy work | A third try of the same idea, the same test again on unchanged code, reading a file "to be safe" | Two failed tries = stop and report. Every slow step needs a question whose answer changes what you do next (guardrails §6). |
+| A check that writes | A test script moves the real upload schedule | Guardrails §8: temp folder, state files the same before and after. |
+| Hiding a miss | "All done", and the skipped part is not mentioned | First line of the report: what is NOT done or NOT checked. |
+| Stopping half a job | Python is stopped, `whisper-cli` or `ffmpeg` keeps the GPU | List the processes after a stop (guardrails §10) |
+| Timing yourself | You run on the GPU that you measure, so Whisper looks 2-4 times slower | Report it as "measured beside a loaded model", or ask for a run without you (guardrails §9) |
 | Copying prompts blindly | Pastes a cloud-model prompt into a 3B-active route | Shorter prompts, explicit JSON schema, one task per call (see §5). |
 
 ## 2. The thought process (every task, in this order)
@@ -32,8 +37,10 @@ automation/), `shorts-cut-quality`, `shorts-publish-path`, `content-quality-play
 2. **Locate.** `grep -rn` for the symbols; open the smallest set of files. Read the function *and* its
    callers *and* its test.
 3. **Check the register.** `.claude/skills/shorts-automation-guardrails/references/cancer-register.md` —
-   is this a known item? Do not re-fix fixed items or re-open closed decisions.
-4. **Plan the smallest change** that moves the metric. Write it as 3–6 bullet steps in a scratch file.
+   is this a known item? Do not re-fix fixed items or re-open closed decisions. Then look in `decisions-that-did-not-pay.md`
+   beside it: was this idea already tried?
+4. **Plan the smallest change** that moves the metric. Write it as 3–6 bullet steps in a scratch file, with one bet line:
+   *I expect X. If I see Y, I am wrong and stop. It costs Z minutes.* Put the step most likely to fail first.
 5. **Edit** one step. Keep existing style, names and evidence fields.
 6. **Validate** (commands below). Red → fix or revert; never commit red.
 7. **Measure** on real data when possible (`shorts_intelligence status`, the funnel command in
@@ -46,9 +53,10 @@ automation/), `shorts-cut-quality`, `shorts-publish-path`, `content-quality-play
 .venv/Scripts/python.exe -m pytest tests/ -q --ignore=tests/test_face_detect.py      # unit tests
 .venv/Scripts/python.exe dry_run.py https://youtu.be/test --skip-download --skip-transcribe  # pipeline dry run
 .venv/Scripts/python.exe -m pytest tests/<file>.py -q                                 # focused loop while editing
+.venv/Scripts/python.exe -m pytest tests/ -q --ignore=tests/test_face_detect.py -m "not slow"  # after a step: skips the 43 slow tests
 .venv/Scripts/python.exe -m shorts_intelligence status                                # real outcomes
 ```
-Both of the first two must pass before a commit (root `AGENTS.md`). Never touch `face_os/`.
+Both of the first two must pass before a commit (root `AGENTS.md`): once, at the end, not after every edit. Times: `tests/README.md`. Never touch `../face-os`.
 
 ## 4. Quality bar for anything a viewer sees
 

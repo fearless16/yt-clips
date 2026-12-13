@@ -42,7 +42,7 @@ def test_programmatic_learn_only_uses_canonical_sync(monkeypatch):
     import automation.seo.analytics as analytics
 
     calls = []
-    monkeypatch.setattr(orchestrator, "_CONFIG", {"paths": {}, "download": {}})
+    monkeypatch.setattr(orchestrator, "load_config", lambda: {"paths": {}, "download": {}})
     monkeypatch.setattr(
         analytics,
         "sync_clip_performance_from_youtube",

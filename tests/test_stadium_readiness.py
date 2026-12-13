@@ -7,8 +7,10 @@ from unittest.mock import MagicMock, Mock
 
 import pytest
 
-from automation.cricket_gameplay import STADIUM_COMPOSITION, load_library
+from automation.compositions import STADIUM_COMPOSITION
+from automation.cricket_gameplay import load_library
 from tests.test_stadium_pipeline import fixture_library
+from utils.config import load_config
 
 
 def test_real_portrait_resume_is_not_misclassified_by_stadium_default(tmp_path, monkeypatch):
@@ -22,7 +24,7 @@ def test_real_portrait_resume_is_not_misclassified_by_stadium_default(tmp_path, 
         "export_config": {"composition": STADIUM_COMPOSITION}}))
     config = {"paths": {key: str(tmp_path / key) for key in ("shorts", "input", "transcripts", "highlights")},
               "export": {"composition": STADIUM_COMPOSITION}, "thumbnail": {"enabled": False}}
-    monkeypatch.setattr(orchestrator, "_CONFIG", config)
+    monkeypatch.setattr(orchestrator, "load_config", lambda: config)
     monkeypatch.setattr("shorts_intelligence.bridge.shadow_status", lambda *_: {})
     result = orchestrator.run("https://youtu.be/test", skip_download=True, skip_transcribe=True,
         skip_highlight=True, skip_export=True, skip_seo=True, existing_exports_dir=str(batch))
@@ -85,7 +87,7 @@ def test_bad_coverage_ceiling_is_not_silently_coerced(seconds):
 def test_range_too_short_holds_before_browser_or_download(tmp_path, monkeypatch):
     from automation import orchestrator
     manifest, _ = fixture_library(tmp_path)
-    monkeypatch.setattr(orchestrator, "_CONFIG", {
+    monkeypatch.setattr(orchestrator, "load_config", lambda: {
         "export": {"composition": STADIUM_COMPOSITION, "gameplay_manifest": str(manifest)},
         "clip_selection": {"output_max_duration": 38}})
     monkeypatch.setattr("automation.gameplay_export._duration", lambda *_: 8)
@@ -121,7 +123,7 @@ def test_direct_batch_insufficient_coverage_stops_before_analysis_or_asr(tmp_pat
     monkeypatch.setattr("automation.gameplay_export._duration", lambda *_: 8)
     monkeypatch.setattr("automation.stadium_export.validate_gameplay_crop", lambda *_: [240,128,1440,810])
     monkeypatch.setattr("automation.stadium_layout._check_caption_browser", lambda: None)
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
     analyze = Mock(side_effect=AssertionError("Must check coverage first"))
     align = Mock(side_effect=AssertionError("Must not spend on ASR"))
     monkeypatch.setattr(export, "analyze_clip", analyze)
@@ -144,8 +146,8 @@ def test_coverage_hold_preserves_sibling_and_reviewed_reserve_recovery(tmp_path,
     monkeypatch.setattr("automation.gameplay_export._duration", lambda *_: 8)
     monkeypatch.setattr("automation.stadium_export.validate_gameplay_crop", lambda *_: [240,128,1440,810])
     monkeypatch.setattr("automation.stadium_layout._check_caption_browser", lambda: None)
-    monkeypatch.setitem(export.cfg, "paths", {**export.cfg["paths"], "shorts": str(tmp_path / "shorts")})
-    monkeypatch.setitem(export.cfg["export"], "max_workers", 1)
+    monkeypatch.setitem(load_config(), "paths", {**load_config()["paths"], "shorts": str(tmp_path / "shorts")})
+    monkeypatch.setitem(load_config()["export"], "max_workers", 1)
     analyzed = []
     rendered = []
 
@@ -160,9 +162,9 @@ def test_coverage_hold_preserves_sibling_and_reviewed_reserve_recovery(tmp_path,
 
     monkeypatch.setattr(export, "analyze_clip", analyze)
     monkeypatch.setattr(export, "export_clip", render)
-    monkeypatch.setattr(export, "_get_best_encoder", lambda: "libx264")
-    monkeypatch.setattr(export, "_caption_options", lambda *_: ({}, False, False))
-    monkeypatch.setattr(export, "_validate_av_sync", lambda *_: True)
+    monkeypatch.setattr(export, "get_best_encoder", lambda: "libx264")
+    monkeypatch.setattr(export, "caption_options", lambda *_: ({}, False, False))
+    monkeypatch.setattr(export, "validate_av_sync", lambda *_: True)
     highlights = {
         "too_long": {"start": 0, "end": 10, "text": "India cricket"},
         "sibling": {"start": 20, "end": 22, "text": "India cricket"},

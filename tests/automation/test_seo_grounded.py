@@ -14,8 +14,10 @@ class FakeAI:
     def __init__(self, *answers):
         self.answers = list(answers)
         self.prompts = []
+        self.calls = []
 
     def generate_json(self, prompt, system, **kwargs):
+        self.calls.append(kwargs)
         self.prompts.append(json.loads(prompt))
         answer = self.answers.pop(0)
         if isinstance(answer, Exception):
@@ -88,7 +90,7 @@ def test_legacy_marker_always_resolves_and_receipts_are_never_repackaged(ai, tmp
 
 def test_template_upgrades_when_the_provider_returns(ai, tmp_path):
     ai(RuntimeError("down"))
-    seo.generate_seo_for_exported_clip("clip1", TRANSCRIPT, str(tmp_path), TITLE)
+    seo.write_metadata(str(tmp_path), "clip1", seo.build_metadata("clip1", TRANSCRIPT, TITLE))
     ai(RuntimeError("still down"))
     assert seo.retry_failed_seo(str(tmp_path)) == {"recovered": 0, "total": 1}
     ai(good())
@@ -108,7 +110,7 @@ def test_template_metadata_needs_the_owner_in_release_review(ai, tmp_path):
         "schema_version": 1, "source_path": str(source), "source_start": 1.0, "source_end": 20.0,
         "completeness": {"status": "PASS", "method": "text_only", "reason": "ok", "source_range": [1.0, 20.0]}})
     ai(RuntimeError("down"))
-    seo.generate_seo_for_exported_clip("clip1", TRANSCRIPT, str(tmp_path), TITLE)
+    seo.write_metadata(str(tmp_path), "clip1", seo.build_metadata("clip1", TRANSCRIPT, TITLE))
     payload = prepare_review(clip, source, mode="auto")
     assert payload["checks"]["metadata_valid"]["status"] == "NEEDS_OWNER"
     assert payload["approval"] is None and release_status(clip)[0] == "REVIEW"
@@ -222,3 +224,11 @@ def test_an_unreadable_answer_gets_one_more_try(ai):
                                                         ("Pankha helicopter lagta hai", "Pankha Awaaz")), votes(1, True, False))
     meta = seo.build_metadata("clip1", FAN, "Live")
     assert meta["seo_method"] == "llm" and meta["title"] == "Ye pankha hai ya helicopter?" and len(fake.prompts) == 3
+    # The same request at temperature 0 would be cut again, so the second one goes without thinking.
+    assert [call.get("thinking") for call in fake.calls[:2]] == [None, False]
+
+
+def test_a_correction_retry_keeps_thinking(ai):
+    fake = ai(good(title="Dhoni ka six dekho bhai"), good())
+    assert seo.build_metadata("clip1", TRANSCRIPT, TITLE)["seo_method"] == "llm"
+    assert [call.get("thinking") for call in fake.calls] == [None, None]

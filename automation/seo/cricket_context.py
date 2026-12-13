@@ -60,7 +60,6 @@ CRICKET_SPELLING_CORRECTIONS = {
     "samson": "Sanju Samson",
     "parag": "Riyan Parag",
     "boult": "Trent Boult",
-    "chahal": "Yuzvendra Chahal",
 
     # Phonetic Hinglish variants — whisper language=hi emits pure phonetic
     # spellings ('kriketa', 'viketa', 'maicha') that the cricket gate and
@@ -359,13 +358,6 @@ _STRONG_HINDI_CRICKET_TERMS = {
     "रन रेट", "टेस्ट मैच", "टी20", "वनडे",
 }
 
-_NON_PLAYER_NAME_PHRASES = {
-    "team india", "india coach", "world cup", "test match", "super kings",
-    "royal challengers", "rajasthan royals", "mumbai indians",
-    "sunrisers hyderabad", "delhi capitals", "punjab kings",
-    "gujarat titans", "latest news", "match highlights", "cricket shorts",
-}
-
 # Scoreboard abbreviations seen in stream titles/captions, mapped to the
 # canonical team names used across grounding and SEO.
 _TEAM_ABBREVIATIONS = {
@@ -376,90 +368,6 @@ _TEAM_ABBREVIATIONS = {
 }
 
 
-def discover_grounded_player_names(
-    source_text: str,
-    current_search_texts: Iterable[str],
-) -> List[str]:
-    """Discover non-static players confirmed by current query-specific results.
-
-    A name is admitted when it appears in the source plus one current result,
-    or independently in at least two current results. This lets aliases such as
-    ``Cheeku`` resolve through live search evidence without trusting one title.
-    """
-    source_low = str(source_text or "").casefold()
-    counts: Dict[str, int] = defaultdict(int)
-    display: Dict[str, str] = {}
-    generic_tokens = {
-        "live", "match", "test", "day", "score", "cricket", "today",
-        "highlights", "commentary", "stream", "analysis", "discussion",
-        "kya", "ka", "ki", "ke", "mein", "se", "aur", "hai", "raha",
-        "runs", "run", "rate", "ahead", "short", "shorts", "boundary",
-        "boundaries", "tez", "wahi", "phir", "har", "baar", "purana",
-        "khilaf", "sahi", "wali", "fan", "reaction", "explained",
-        "stadium", "pitch", "secret", "chhupa",
-        "liye", "mushkil", "pak", "eng", "bowling", "batting", "wicket",
-        "captaincy", "captain", "coach", "four", "six", "lead", "pressure",
-        "world", "cup", "start", "bada", "mod", "door", "sach",
-        "domination", "khatam", "sawal",
-    }
-    team_names = {team.casefold() for team in CRICKET_TEAMS}
-    pattern = re.compile(r"\b[A-Z][a-z]{2,}\s+[A-Z][A-Za-z.'-]{2,}\b")
-    for text in current_search_texts:
-        in_result = set()
-        for match in pattern.findall(str(text or "")):
-            clean = re.sub(r"\s+", " ", match).strip(" .'\"")
-            key = clean.casefold()
-            tokens = set(re.findall(r"[a-z]+", key))
-            if (
-                key in _NON_PLAYER_NAME_PHRASES
-                or key in team_names
-                or tokens & generic_tokens
-                or key in in_result
-            ):
-                continue
-            in_result.add(key)
-            display.setdefault(key, clean)
-            counts[key] += 1
-    grounded = [
-        display[key]
-        for key, count in counts.items()
-        if count >= 2 or (count >= 1 and key in source_low)
-    ]
-    return sorted(grounded, key=lambda name: (-counts[name.casefold()], name))
-
-
-def discover_grounded_player_aliases(
-    source_text: str,
-    current_search_texts: Iterable[str],
-    player_names: Iterable[str],
-) -> Dict[str, str]:
-    """Link source nicknames only when current results co-mention a player."""
-    stop = {
-        "india", "cricket", "coach", "mentor", "match", "team", "player",
-        "banao", "bana", "highlights", "shorts", "latest", "today",
-    }
-    source_tokens = {
-        token.casefold()
-        for token in re.findall(r"[A-Za-z][A-Za-z'-]+", source_text or "")
-        if len(token) >= 4 and token.casefold() not in stop
-    }
-    alias_targets: Dict[str, Set[str]] = defaultdict(set)
-    result_lows = [str(text or "").casefold() for text in current_search_texts]
-    for player in player_names:
-        player_key = str(player).casefold()
-        player_tokens = set(re.findall(r"[a-z]+", player_key))
-        for alias in source_tokens - player_tokens:
-            if any(
-                player_key in result
-                and re.search(r"\b" + re.escape(alias) + r"\b", result)
-                for result in result_lows
-            ):
-                alias_targets[alias].add(str(player))
-    return {
-        alias: next(iter(targets))
-        for alias, targets in alias_targets.items()
-        if len(targets) == 1
-    }
 _WEAK_CRICKET_TERMS = {"shot", "coach", "captain", "team", "target", "chase"}
 
 

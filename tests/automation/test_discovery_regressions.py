@@ -16,7 +16,6 @@ from utils.devanagari import to_roman
 def test_cricket_discussion_and_comedy_reach_discovery(text):
     roman = to_roman(text)
     assert is_cricket_content(roman)
-    assert pipeline._has_dense_cricket_evidence(roman)
     windows = pipeline._build_livestream_windows([
         {"start": 0, "end": 18, "text": roman}], 10, 38)
     assert windows

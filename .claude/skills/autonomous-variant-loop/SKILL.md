@@ -22,15 +22,20 @@ rules — at near-zero AI cost, using the local Qwen4 only where text judgement 
 7. **Propose, never self-edit**: if the evals show a weight or rule should change, write
    `docs/research/proposals/<date>-<topic>.md` with the evidence and the exact diff. A human (or an Opus/Sonnet
    session that has loaded the guardrails) applies it. The loop NEVER edits `shorts-automation-guardrails`,
-   `face_os/`, `config.yaml` publish/upload sections, or its own eval cases.
+   `config.yaml` publish/upload sections, or its own eval cases.
 
-## Weight changes (A4: no threshold by intuition)
+## Weight changes (A7: no threshold by intuition)
 Weights live in `automation/ranker/weights.json`, versioned (`w1`, `w2`...). A new version is accepted only if
 `python tools/rank_variants.py --eval` agreement does not fall AND reaches >= 0.7 on owner-labelled pairs before the first switch.
 
 ## Cost and speed
 - Qwen4 serves ONE request at a time: queue everything through one gate; never fan out LLM calls in threads for speed.
 - Deterministic CPU work (frame picking, HTML render, metrics) runs in parallel processes (<= 2 for covers).
+
+## When the loop must stop
+- Two proposals in a row without a gain larger than the seed spread (A15): stop tuning that part and write what was ruled out.
+- The variants look alike or the ranker cannot separate them (within 0.02): more variants will not help; change the input.
+- A proposal that only raises a proxy score (ranker, eval) and names no viewer effect is not written.
 
 ## Output requirements (pin-point)
 - Per clip: `_cover_rank.json` (schema in `thumbnail-design`), plus `ranking.method` always set.

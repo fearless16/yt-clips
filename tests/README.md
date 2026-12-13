@@ -7,9 +7,42 @@ Run the current suite from the repository root:
 .venv\Scripts\python.exe dry_run.py https://youtu.be/test --skip-download --skip-transcribe
 ```
 
-Skip list: the root `conftest.py` never collects `face_os/` (its suite is separate; set
-`RUN_FACE_OS_TESTS=1` only when working on face_os itself). Face OS was excluded
-from this cleanup; its files and configuration were not changed.
+Fake failures go to `logs/tests.log`, never to `logs/pipeline.log`.
+
+## Which tests are expensive (measured 2026-12-13 on this PC)
+
+| What | Command | Time | Run it |
+|---|---|---|---|
+| One test file | `pytest tests/<file>.py -q` | 1-50 s | while editing |
+| Fast tests, 1486 | `pytest tests/ -q --ignore=tests/test_face_detect.py -m "not slow"` | 29 s | after a step |
+| Slow tests, 43 | the same with `-m slow` | about 93 s | with the full suite |
+| Full suite, 1529 | the same without `-m` | 125-140 s | once, before a commit |
+| Dry run | `dry_run.py https://youtu.be/test --skip-download --skip-transcribe` | 2 s | once, before a commit |
+| LLM eval (Qwen4) | `tools/eval_edit_plan.py --planner llm` | 16 min (42 calls) | only after a change to the edit-plan prompt, rules or model |
+| Real run, no upload | `-m automation.cli "<url>" --skip-download --source-scoped --skip-instagram` | 15 min 38 s when the long-form edit exists, 20 min 12 s when it must be made (long-form 9 min 40 s; its render is 40 s faster since, the full run was not timed again) | only when the owner says yes |
+
+Put `.venv\Scripts\python.exe` in front (`-m pytest` for the tests). The first four need no GPU, network or LLM. The LLM eval and
+the real run need Qwen4; loading it takes about 17 s.
+
+After a change to the rules only (not the prompt), score the recorded answers again: `tools/eval_edit_plan.py --replay <run folder>`
+takes seconds and needs no model. It stops when the prompt has changed. `--baseline <run folder>` compares with an older run; a
+difference under 0.3 is noise (the same prompt gave 1.02 and 0.83). A run where the model failed says INVALID and ends with exit code 1.
+
+A test that took 1 s or more has `@pytest.mark.slow`. They draw real covers, captions or video with Chromium and ffmpeg, or wait
+for a timeout. Slowest files:
+
+| File | Seconds | Run it after a change to |
+|---|---|---|
+| `automation/test_thumbs_engine.py` | 49 | cover templates, cutout, cover engine |
+| `automation/test_ranker.py` | 11 | cover ranking, weights |
+| `test_dry_run_safety.py` | 8 | `dry_run.py`, `automation/dryrun/` |
+| `test_stadium_pipeline.py` | 6 | stadium layout |
+| `test_stock_gameplay.py` | 6 | stock gameplay |
+| `test_cricket_gameplay.py` | 4 | gameplay layout |
+| `automation/test_broll_cards.py` | 4 | B-roll cards |
+| `automation/test_marker_caption.py` | 4 | captions |
+
+Mark a new test that takes 1 s or more. List the times again with `--durations=45`.
 
 ## Cleanup (completed 2026-11-03)
 

@@ -265,6 +265,7 @@ def test_finish_is_unchanged_when_broll_is_off_or_gameplay(tmp_path, qc_pass):
     assert evidence["broll"]["status"] == "none" and evidence["broll"]["reason"]
 
 
+@pytest.mark.slow
 def test_render_card_png_and_evidence_shape(tmp_path):
     words = W("ek ladka tha jisne 1.2 laakh ki salary chhod di")
     event, evidence = cards.attach_card(words, 4.0, {"kinds": ["stat", "quote"]}, PANELS, tmp_path, seed="clip1")

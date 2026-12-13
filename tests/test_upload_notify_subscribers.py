@@ -1,21 +1,15 @@
-import pytest
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock
 import upload
 import json
+from utils.config import load_config
 
 def test_upload_respects_notify_subscribers_config(monkeypatch, tmp_path):
-    monkeypatch.setitem(upload.cfg, "release_review", {"required": False})
-    monkeypatch.setitem(upload.cfg, "thumbnail", {"enabled": False})
+    monkeypatch.setitem(load_config(), "release_review", {"required": False})
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": False})
     monkeypatch.setattr("time.sleep", lambda x: None)
     
-    original_cfg_get = upload.cfg.get
-    def mock_cfg_get(key, default=None):
-        if key == "youtube":
-            return {"notify_subscribers": False}
-        return original_cfg_get(key, default)
-        
-    monkeypatch.setattr(upload.cfg, "get", mock_cfg_get)
-    
+    monkeypatch.setitem(load_config(), "youtube", {**load_config()["youtube"], "notify_subscribers": False})
+
     mock_youtube = MagicMock()
     mock_insert = MagicMock()
     # next_chunk returns (status, response)

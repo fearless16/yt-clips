@@ -86,7 +86,7 @@ Review: no code changed. Rehaul on 2026-11-27: see **Fix log** at the end. Statu
 ## C11. LOW. Duration rules contradict each other. FIXED 2026-11-27
 - `highlight.target_duration: 15` against output 10–38 s. Proposals are allowed up to 44 s (`editorial_planner.py:177`), but alignment requires 10–38 s. An LLM-chosen 40 s complete thought is accepted, then held.
 
-## C12. LOW (process). Plan sprawl. ROOT FIXED 2026-12-07 (4 root plans moved to `docs/archive/`)
+## C12. LOW (process). Plan sprawl. ROOT FIXED 2026-12-07 (4 root plans moved to `docs/archive/`, deleted 2026-12-13; git keeps the text)
 - The repo root has 4 review/strategy docs (about 1400 lines) and `docs/` has 12 more. Earlier sessions added gates and docs, but nothing reached a receipt (A8).
 
 ---
@@ -200,8 +200,8 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
     (-p 4 also 24 s); small garbled names.
   - Now ROCm is first and turbo leads both prefs.
   - Still on CPU: `speech_alignment` (faster-whisper medium int8; CTranslate2 has no
-    ROCm on Windows), and the gameplay/stadium export (libx264 by design: x264 quality per
-    bit over AMF, layout untouched). Logged, not changed.
+    ROCm on Windows), and the Shorts export (libx264: measured 2026-12-13, AMF takes 1.3 s instead of
+    1.4 s for a 12 s Short at the same VMAF, with a 34 % bigger file). The long-form is encoded by AMF.
 - **Caption language:** Data API and youtube-transcript-api preferred English tracks. On a
   Hindi stream that is a translation or mis-tagged ASR. Now the configured
   `transcription.language` goes first. All 3 cached real transcripts are `youtube_api`
@@ -364,7 +364,7 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
 
 ---
 
-## Fix log 2026-12-07: junk removal (plan `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`, Phase 1)
+## Fix log 2026-12-07: junk removal (Phase 1)
 - **Evidence:** AST import reachability from the real entry points, dead-config grep, theatre-telemetry check (A5/A11).
 - **Removed modules:** `automation/{colab,kaggle,env,worker,packaging_design}.py`, `automation/providers/`, `automation/memory/`,
   `automation/instagram/integration.py`, `seo/analytics.Analytics`, the `Orchestrator` class and stage 9a/9d,
@@ -374,11 +374,11 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
 - **Repair found by the dry run:** `post_edit._duration` parsed bare ffprobe text; it now reads JSON, which also works under the dry-run stub. Before this, stage 9 Long-form failed in the dry run.
 - **Guard:** `tests/test_removed_junk.py` fails if a removed path returns or any `*.py` imports a removed module.
 - **North star unchanged** (deleting code does not ship Shorts): funnel `mp4=41 meta=15 review=15 receipts=2 seo_failed=1`.
-- **Still open, owner decision:** D4–D5 in the plan (Instagram, default composition = C6). D1–D3 (CUDA premium stack, `--mode` enhancement, hook overlay + its A5 audit) deleted 2026-12-07.
+- **Still open, owner decision:** D5 in the plan (default composition = C6). D4: the Instagram code stays (owner, 2026-12-13). D1–D3 (CUDA premium stack, `--mode` enhancement, hook overlay + its A5 audit) deleted 2026-12-07.
 
 ## Fix log 2026-12-07: Phase 1b bug hunt
 
-Evidence: one read-only agent over the pipeline and the Phase 1 diff; every finding re-read against the code. Details and table: `docs/PIPELINE_CLEANUP_PLAN-2026-12.md` Phase 1b.
+Evidence: one read-only agent over the pipeline and the Phase 1 diff; every finding re-read against the code. Details: git history of `docs/PIPELINE_CLEANUP_PLAN-2026-12.md`, Phase 1b.
 - **C7 re-opened and fixed.** `--source-scoped` (always on in `run_pipeline.bat`) narrowed `occupied_publish_times` to one stream's folder, so two streams stacked at 19:00. `source_runtime` now keeps `paths.shorts_root`; scheduling reads reservations from it. The Thursday shift ran after the collision filter and produced duplicate `publish_at`; `avoid_days` is now `skip_days` inside `scheduler.generate_schedule`, `automation/scheduling.py` and dead `priority_days` deleted.
 - **In-pipeline editing never shipped an effect.** The `alimiter` sample-peak limit let SFX reach −0.08 dBTP after AAC (QC ceiling −1 dBTP), so `finish_clip` failed QC and threw away the pause trim too. Now a 4× oversampled limiter (measured −3.17 dBTP, QC PASS on a real clip) and a trim-only fallback when effects fail.
 - **Smaller:** finish timeline returned after replace (B4); long-form keyed per file for QUICK runs + atomic write (B5); dead `quality_score` slot ranking removed (B6, A5); UTF-8 config reads (B7); `_duration` carries the ffprobe error (B8, A13); `_qc.json` refreshed after finishing (B9).
@@ -442,3 +442,50 @@ Evidence: one read-only agent over the pipeline and the Phase 1 diff; every find
   (`automation/seo/seo.py`). The title was also cut before its length was judged, so half a title could pass. Owner taste,
   not a measured view gain.
 - **North star:** not moved by this change itself.
+
+## Fix log 2026-12-12: four review findings on c120ea7
+- **Slur filter missed other spellings** (`language_check.py`): ड़ as one codepoint (130 of 1,544 in saved transcripts), ड without
+  its dot, "behen chod" as two words, "chootiya". Text and stems are now folded to one spelling. The player Chamari
+  Athapaththu is no longer a slur. On 170,986 saved words the hits are the same 6 as before: nothing new is held.
+- **False newspaper headlines** (`broll/newspaper.py`): a toss win showed INDIA WINS!, "Sri Lanka lag raha hai" LANKA LAGA DI!,
+  "captain ... Bangladesh" KAUN HAI CAPTAIN?. On 170,225 saved words two cues are gone, both false (one a real toss line);
+  the 4 real "lanka laga" lines stay. The loose cue "update" / "official" (a phone update) is still open.
+- **SEO second try was the same request** (`seo/seo.py`): at temperature 0 it would be cut again. After an unreadable answer the
+  next try goes without thinking. Checked with a fake client only.
+- **Recovered clips skipped the slur check** (`editorial_planner._recover_speech_rejections`): now the same `require_clean` as
+  the normal path. It is the existing check on a path that lacked it, not a new gate (A1).
+- **Closed 2026-12-13:** the edit-plan prompt asked for up to 4 stock photos, the code keeps 2. The prompt now says 2.
+- **North star:** not moved. No real run, no upload.
+
+## Fix log 2026-12-12: long-form reaches Premiere for the first time
+- **Asked for, never built:** the owner wanted long-form finished in Premiere; no code wrote anything Premiere could open and
+  every local OpenCode agent was denied its tools. Now each long-form render also writes `premiere.xml`
+  (`automation/longform/premiere.py`) and the agent `.opencode/agents/premiere-editor.md` may use a short list of tools.
+- **Seen on the real app (Premiere 26.0):** the local Qwen4 agent pinged it and imported OKbKAHzigC4; the project it made has
+  18 video clips, 36 audio clips and the right media path. `import_fcp_xml` ignores the project path: it leaves an empty
+  folder there and opens `%TEMP%\premiere.prproj`, so the agent now does `save_project_as` next. A second run did
+  that: saved to `output/premiere/`, read back 18 clips, 18 markers, 671.77 s, no missing media.
+- **BLOCKED, not our code:** Premiere closes itself about 152 s after launch (22:42:01 to 22:44:33, 22:48:42 to 22:51:14, and most
+  November runs the same, before this work existed). Its logs say no Adobe account is signed in. The likely cause is the licence
+  check; not proven. No edit and no export has been made in Premiere. Exit: the owner gets a working, signed-in licence, then
+  repeat import, one edit, export, check. Until then long-form ships from ffmpeg.
+- **North star:** not moved. Long-form upload is not built either.
+
+## Fix log 2026-12-13: a slur reached a caption and a long-form edit
+- **Found by the first real run after the refactor** (OKbKAHzigC4, not uploaded): one Short says and shows a caste slur.
+  Every check passed: the transcript cue with the slur overlaps the cut in time but was not a chosen cue, and Whisper misheard the word.
+  Captions are written from the transcript words of the final cut, and nothing read that text.
+- **Repair** (`editorial_planner._drop_banned_text`): the existing `require_clean` now reads that text, on the normal, the recovered
+  and the fallback path. Not a new gate (A1). On the run's 3 saved cuts it leaves out exactly that one.
+- **Same slur in the long-form edit of 2026-12-12:** it was made before the word check, and each later run kept it as "exists".
+  `stages/finish._longform_slur` reads the saved plan again; such an edit stays on disk and a new one is made.
+- **Rule:** check the text that is published, not only the text it was chosen from. A new check must also read results already on disk.
+- **North star:** not moved. No upload.
+- **FIXED: the long-form could say an abuse that the captions leave out.** Second real run of 2026-12-13 (edit `20261213_152139`,
+  not uploaded): the text check passed, but Whisper hears "chutiyon" at 244.9 s (source 2686.5 s). The YouTube cue there is
+  "फिर यह को लेके": YouTube drops the word and leaves no mark, so no check on captions can find it. Heard in 3 of 3 large-v3-turbo
+  passes; `small` writes "चुत्यों", which the word list does not match either. Shorts are safer: their cut is also read by Whisper.
+  Fix: `automation/longform/audio_check.py` listens to every part while it is rendered: 2 passes, then up to 3 rounds over the
+  speech no pass wrote words for (unheard: 66.7 s after the passes, 1.6 s at the end). The whole sentence is cut, the part is
+  encoded and heard again. It found a second abuse nobody knew of ("Gurnoor Brar aur Gill"). Edit `20261213_184500`: both gone.
+  `render.json` -> `audio_check` is the evidence; when Whisper cannot listen, there is no long-form.

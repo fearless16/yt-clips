@@ -83,5 +83,15 @@ Rules:
 - Use thinking for selection and review. Turn it off for mechanical transforms such as romanization and formatting.
 - When changing a prompt, run it on 3 real sources and record the before/after in the cancer register (A7). Prompt edits invalidate the cached answers for those sources.
 
+- Before you change a prompt, follow "Before you change a prompt" in `qwen4-structured-output`: read 3 failures first, measure
+  the spread on 3 seeds, stop after two tries without a clear gain.
+
+## 6b. Anti-patterns seen here
+- Polishing packaging (title wording, tags, publish hour) because it is easy. Section 1: no measured effect. The hook is the break.
+- Calling a clip good because its score, its gates or its tests are good. Nobody had watched it. Not viewed = UNVERIFIED.
+- Filling the quota: a weak clip exported because "we need 3 today". One strong clip beats three weak ones (section 1).
+- A short cover that hides who and why. A stranger must get it in one second (section 3b).
+- Making a rule out of one good or one bad video. Write it as a guess until `shorts_intelligence` supports it (A9).
+
 ## 7. Release review: 30 seconds per item
 Watch (or read the evidence for) the first 2 s and the last 2 s. Check that the cover promise appears, that title names exist in the transcript, and that there is no chat, logo or broadcaster still on the cover. Yes or no. Anything slower than that is a gate nobody will run (A3).

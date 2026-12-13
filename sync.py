@@ -18,15 +18,12 @@ import _fix_encoding  # noqa: F401 — force UTF-8 on Windows cp1252
 import argparse
 import os
 import shutil
-import time
 from pathlib import Path
 from typing import Optional, List
 
-from utils.config import load_config
 from utils.logger import get_logger
 
-cfg = load_config()
-log = get_logger("sync", cfg["logging"]["log_file"], cfg["logging"]["level"])
+log = get_logger("sync")
 
 
 def _upload_file(service, local_path: Path, parent_folder_id: str) -> str:
@@ -201,16 +198,6 @@ DB_FOLDER = "db"  # Google Drive subfolder for database files
 DB_FILES = ["shorts_intelligence.db"]
 
 
-def _drive_service():
-    """Get Drive API service, handling both API and filesystem modes."""
-    from utils.drive_auth import get_drive_service, FILESYSTEM_MODE
-    service = get_drive_service()
-    if not service:
-        log.warning("Drive API not available — DB persistence disabled")
-        return None, FILESYSTEM_MODE
-    return service, service if service != FILESYSTEM_MODE else FILESYSTEM_MODE
-
-
 def sync_db_to_drive() -> bool:
     """Upload the canonical Shorts Intelligence DB to Google Drive.
 
@@ -334,7 +321,6 @@ def restore_db_from_drive() -> bool:
         log.info("[db_restore] Downloading %s (%.1f KB)...", fname, file_size / 1024)
         request = service.files().get_media(fileId=file_id)
         from googleapiclient.http import MediaIoBaseDownload
-        import io
         with open(local_path, "wb") as f:
             downloader = MediaIoBaseDownload(f, request)
             done = False
@@ -383,7 +369,7 @@ def download_from_drive(
             src = colab_base / fname
             if src.exists():
                 shutil.copy2(src, dest / fname)
-                downloaded.append(str(dest / fname))
+                downloaded.append(dest / fname)
                 log.info("Copied %s from Drive mount", fname)
             else:
                 log.warning("File not found on Drive mount: %s", fname)
@@ -426,7 +412,6 @@ def download_from_drive(
         request = service.files().get_media(fileId=file_id)
 
         from googleapiclient.http import MediaIoBaseDownload
-        import io
 
         with open(local_path, "wb") as f:
             downloader = MediaIoBaseDownload(f, request)
