@@ -769,3 +769,21 @@ def test_resume_at_upload_reaches_publish(tmp_path, monkeypatch):
 
     assert result == "M1" and seen == ["ready"]
     rn._HOOKS.clear()
+
+
+def test_clips_of_one_batch_are_posted_separately(tmp_path, insta_enabled, clean_hooks):
+    """All clips share the batch folder: the first one's state and video were used for every clip."""
+    from automation.render.packaging import instagram_worker
+    posted = []
+    clean_hooks.register_stage_hook("run_evidence_stage", lambda *a, **k: None)
+    clean_hooks.register_stage_hook("run_caption_stage", lambda folder, transcript, *a: f"caption {transcript}")
+
+    def publish(video_path, caption, **kwargs):
+        posted.append((video_path.name, caption))
+        return {"media_id": f"m-{video_path.stem}"}
+    clean_hooks.register_stage_hook("publish", publish)
+    for name in ("clip1", "clip2"):
+        (tmp_path / f"{name}.mp4").write_bytes(b"v")
+    ids = [instagram_worker(n, {"text": n}, tmp_path / f"{n}.mp4", tmp_path, {}) for n in ("clip1", "clip2")]
+    assert ids == ["m-clip1", "m-clip2"]
+    assert posted == [("clip1.mp4", "caption clip1"), ("clip2.mp4", "caption clip2")]

@@ -339,7 +339,7 @@ class TestGenerateInstaMetadata:
             tmp_path, TRANSCRIPT, VIDEO_TITLE, "", force=True)
 
         expected = other["caption"].rstrip() + "\n\n" + \
-            " ".join(t.lstrip("#") for t in other["hashtags"])
+            " ".join(other["hashtags"])
         assert meta["caption"] == expected
         assert len(ai.prompts) == 1
 

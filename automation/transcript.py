@@ -318,7 +318,7 @@ def _fetch_via_ytdlp(video_id: str) -> dict | None:
         with tempfile.TemporaryDirectory(prefix="yt-clips-vtt-") as directory:
             base = Path(directory) / "captions"
             cmd = [
-                _find_ytdlp(), "--skip-download", "--write-auto-subs", "--sub-langs", "en,hi",
+                _find_ytdlp(), "--skip-download", "--write-auto-subs", "--sub-langs", "hi,en",
                 "--remote-components", "ejs:github",
                 "-o", str(base), f"https://www.youtube.com/watch?v={video_id}",
             ]
@@ -332,7 +332,8 @@ def _fetch_via_ytdlp(video_id: str) -> dict | None:
             result = subprocess.run(cmd, capture_output=True, text=True, timeout=120, env=env)
             if result.returncode:
                 return None
-            for path in sorted(Path(directory).glob("captions*.vtt")):
+            # The streams are Hindi: the English track is a machine translation of it.
+            for path in sorted(Path(directory).glob("captions*.vtt"), key=lambda p: (".hi" not in p.suffixes, p.name)):
                 segments = _parse_vtt(path.read_text(encoding="utf-8", errors="replace"))
                 if segments:
                     language = path.stem.rsplit(".", 1)[-1] if "." in path.stem else "unknown"

@@ -82,7 +82,7 @@ def sync_to_drive(
 
     Args:
         folder_path: Specific folder to sync (e.g., 'shorts/2026-05-03_093000')
-        sync_all:    If True, sync all folders under shorts/
+        sync_all:    Kept for callers; without folder_path every exported run is synced
         dry_run:     If True, only log what would be uploaded
     """
     if dry_run:
@@ -91,29 +91,12 @@ def sync_to_drive(
 
     if folder_path:
         folders = [Path(folder_path)]
-    elif sync_all or not folder_path:
-        if not shorts_dir.exists():
-            log.error("No shorts/ directory found. Run the pipeline first.")
-            return []
-        # Find all date-stamped folders
-        folders = sorted(
-            [d for d in shorts_dir.iterdir() if d.is_dir()],
-            key=lambda d: d.name,
-        )
-        if not folders:
-            log.error("No export folders found in shorts/")
-            return []
     else:
-        # Sync the most recent folder
-        if not shorts_dir.exists():
-            log.error("No shorts/ directory found.")
+        # shorts/<video id>/<run>/ today, shorts/<run>/ in older exports.
+        folders = sorted({video.parent for pattern in ("*/*.mp4", "*/*/*.mp4") for video in shorts_dir.glob(pattern)})
+        if not folders:
+            log.error("No exported videos found in shorts/. Run the pipeline first.")
             return []
-        folders = sorted(
-            [d for d in shorts_dir.iterdir() if d.is_dir()],
-            key=lambda d: d.name,
-        )
-        if folders:
-            folders = [folders[-1]]  # Most recent only
 
     # Authenticate via shared module
     from utils.drive_auth import get_drive_service, find_or_create_folder, FILESYSTEM_MODE

@@ -206,3 +206,11 @@ def test_indiya_does_not_corrupt_inside_words():
     from automation.seo.cricket_context import correct_cricket_spelling
 
     assert correct_cricket_spelling("Indianapolis") == "Indianapolis"
+
+
+def test_other_people_and_plain_words_do_not_become_players():
+    from automation.seo.cricket_context import correct_cricket_spelling as fix
+    for text in ("Rahul Dravid", "Rohit Shetty", "Rana ne maara", "Sky is limit"):
+        assert fix(text) == text
+    assert fix("rana banaye") == "run banaye"       # the romaniser's spelling of रन
+    assert fix("Rahul ne maara") == "KL Rahul ne maara"

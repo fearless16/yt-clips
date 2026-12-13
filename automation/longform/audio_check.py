@@ -36,6 +36,7 @@ WINDOW = 30.0              # Whisper's decoder window
 SPLIT = 2                  # stretches per pass: SPLIT x PASSES whisper-cli run side by side
 THREADS = 2                # per whisper-cli: the work is on the GPU, the CPU is busy with the render
 RETRIES = 3                # rounds over the stretches no pass has written words for
+UNHEARD_LIMIT = 10.0       # more speech than this without words: the owner must listen (real edit: 1.6 s)
 AROUND_HOLE = 1.0          # sound kept on each side of such a stretch
 LONGEST_SENTENCE = 6.0     # search this far on each side of the word for the pause around its sentence
 WORD_ROOM = 0.25           # Whisper's word times are this loose
@@ -110,18 +111,17 @@ def find_abuse(pieces, scratch):
         jobs = []
         for shift in PASSES:
             for start, end in stretches(begins, total):
-                # A moved window starts inside the stretch before, so every second is heard in every
-                # pass. Only the first stretch has nothing before it and loses its first seconds.
-                at = start if not shift else start + shift - WINDOW if start >= WINDOW else shift
-                if at < end:
-                    jobs.append((at, end))
+                # A moved window starts before the stretch, so every second is heard in every pass.
+                # Before the first stretch there is only silence: _listen puts it there.
+                jobs.append((start + shift - WINDOW if shift else start, end))
         hits, words = [], []
         for (at, _), part in zip(jobs, _listen(sound, jobs, Path(folder))):
-            if not part:
-                raise whisper_cpp.WhisperCppError("Whisper heard no words in the long-form sound")
-            part = [{**w, "start": w["start"] + at, "end": w["end"] + at} for w in part]
+            part = [{**w, "start": max(0.0, w["start"] + at), "end": w["end"] + at} for w in part
+                    if w["end"] + at > 0]
             hits += banned_in_words(part)
             words += part
+        if not words:   # one empty stretch is normal (it may hold only silence), all of them is a failure
+            raise whisper_cpp.WhisperCppError("Whisper heard no words in the long-form sound")
         levels = loudness(sound)
         for number in range(RETRIES):
             missed = unheard_stretches(words, levels)
@@ -171,12 +171,14 @@ def _listen_to_holes(sound, missed, scratch, number):
 
 
 def _listen(sound, jobs, scratch):
-    """The timed words of each (start, end) of `sound`, all at the same time when the GPU is free."""
+    """The timed words of each (start, end) of `sound`, all at the same time when the GPU is free.
+    A start below zero means that many seconds of silence before the sound."""
     def one(number):
         start, end = jobs[number]
         audio = scratch / f"stretch{number}.wav"
-        subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", f"{start:.3f}", "-t", f"{end - start:.3f}",
-                        "-i", str(sound), "-c:a", "pcm_s16le", str(audio)], check=True, capture_output=True, timeout=300)
+        begin, silence = max(0.0, start), ["-af", f"adelay={round(-start * 1000)}:all=1"] if start < 0 else []
+        subprocess.run(["ffmpeg", "-nostdin", "-y", "-v", "error", "-ss", f"{begin:.3f}", "-t", f"{end - begin:.3f}",
+                        "-i", str(sound), *silence, "-c:a", "pcm_s16le", str(audio)], check=True, capture_output=True, timeout=300)
         heard = whisper_cpp.run_whisper_cli(audio, model_name=MODEL, language="hi", scratch=scratch,
                                             threads=THREADS, timeout=1800)["segments"]
         return [w for s in heard for w in s.get("words") or []]

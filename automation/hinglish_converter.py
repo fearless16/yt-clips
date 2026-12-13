@@ -11,6 +11,8 @@ robust rule-based phonetic fallback if LLM is unavailable.
 import logging
 import re
 
+from utils.devanagari import to_display_roman
+
 log = logging.getLogger("hinglish_converter")
 
 # Common cricket & conversational Hindi terms mapped for clean, standard Hinglish
@@ -51,84 +53,22 @@ COMMON_TERMS = {
 }
 
 # Devanagari to Roman phonetic mapping table for offline fallback
-_CONSONANTS = {
-    'क': 'k', 'ख': 'kh', 'ग': 'g', 'घ': 'gh', 'ङ': 'ng',
-    'च': 'ch', 'छ': 'chh', 'ज': 'j', 'झ': 'jh', 'ञ': 'ny',
-    'ट': 't', 'ठ': 'th', 'ड': 'd', 'ढ': 'dh', 'ण': 'n',
-    'त': 't', 'थ': 'th', 'द': 'd', 'ध': 'dh', 'न': 'n',
-    'प': 'p', 'फ': 'ph', 'ब': 'b', 'भ': 'bh', 'म': 'm',
-    'य': 'y', 'र': 'r', 'ल': 'l', 'व': 'v', 'श': 'sh',
-    'ष': 'sh', 'स': 's', 'ह': 'h', 'क़': 'q', 'ख़': 'kh',
-    'ग़': 'gh', 'ज़': 'z', 'ड़': 'r', 'ढ़': 'rh', 'फ़': 'f'
-}
-
-_VOWELS = {
-    'अ': 'a', 'आ': 'aa', 'इ': 'i', 'ई': 'ee', 'उ': 'u',
-    'ऊ': 'oo', 'ऋ': 'ri', 'ए': 'e', 'ऐ': 'ai', 'ओ': 'o',
-    'औ': 'au', 'अं': 'an', 'अः': 'ah'
-}
-
-_MATRAS = {
-    'ा': 'a', 'ि': 'i', 'ी': 'ee', 'ु': 'u', 'ू': 'oo',
-    'ृ': 'ri', 'े': 'e', 'ै': 'ai', 'ो': 'o', 'ौ': 'au',
-    'ं': 'n', 'ँ': 'n', 'ः': 'h', '्': ''
-}
+_PUNCTUATION = "।॥.,!?;:\"'()[]-…"
+_BARE_END = re.compile("[क-ह]़?$")
 
 
 def rule_based_transliterate(text: str) -> str:
-    """Fast, deterministic Devanagari to Hinglish transliteration fallback."""
-    if not text:
-        return ""
-
-    # Replace known vocabulary first
-    words = text.split()
-    converted_words = []
-    for w in words:
-        clean_w = re.sub(r'[^\w\s]', '', w)
-        if clean_w in COMMON_TERMS:
-            converted_words.append(COMMON_TERMS[clean_w])
+    """Readable Roman text without an LLM: known words first, the rest from utils.devanagari."""
+    words = []
+    for word in str(text or "").split():
+        bare = word.strip(_PUNCTUATION)
+        known = COMMON_TERMS.get(bare)
+        if known is not None:
+            words.append(word.replace(bare, known).replace("।", "."))
             continue
-
-        res = []
-        i = 0
-        n = len(w)
-        while i < n:
-            ch = w[i]
-            # Check nukta combinations
-            if i + 1 < n and w[i + 1] == '़':
-                combo = ch + '़'
-                if combo in _CONSONANTS:
-                    ch = combo
-                    i += 1
-
-            if ch in _VOWELS:
-                res.append(_VOWELS[ch])
-            elif ch in _CONSONANTS:
-                cons = _CONSONANTS[ch]
-                # Look ahead for matra or halant
-                if i + 1 < n and w[i + 1] in _MATRAS:
-                    matra = _MATRAS[w[i + 1]]
-                    res.append(cons + matra)
-                    i += 1
-                elif i + 1 < n and w[i + 1] == '्':
-                    # Halant (half consonant)
-                    res.append(cons)
-                    i += 1
-                else:
-                    # Inherent 'a' if not at the end of word
-                    if i + 1 == n:
-                        res.append(cons)
-                    else:
-                        res.append(cons + 'a')
-            elif ch in _MATRAS:
-                res.append(_MATRAS[ch])
-            else:
-                res.append(ch)
-            i += 1
-
-        converted_words.append("".join(res))
-
-    out = " ".join(converted_words)
-    # Common post-cleanup
-    out = re.sub(r'(\w)\1{2,}', r'\1\1', out)
-    return out
+        roman = to_display_roman(word)
+        # Hindi does not speak the "a" of a last bare consonant: पंत is "pant", not "panta".
+        if _BARE_END.search(bare) and len(bare) > 1:
+            roman = re.sub(r"(?<=[a-z])a(?=[^a-z]*$)", "", roman)
+        words.append(roman)
+    return " ".join(words)

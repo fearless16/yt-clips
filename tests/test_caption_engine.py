@@ -104,3 +104,9 @@ def test_suite_never_points_the_hinglish_converter_at_the_live_server():
     from automation.caption_engine import convert_hindi_to_hinglish_llm
     api_url = convert_hindi_to_hinglish_llm.__defaults__[0]
     assert ":8081" not in api_url  # tests/conftest.py guard is active
+
+
+def test_the_rule_based_fallback_is_readable():
+    from automation.hinglish_converter import rule_based_transliterate
+    assert rule_based_transliterate("पंत और संजू 2026। मैच में विकेट, गेंदबाज!") == \
+        "pant aur sanjoo 2026. match men wicket, gendbaaz!"

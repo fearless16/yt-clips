@@ -217,6 +217,10 @@ def render_plan(source, plan, out_dir, *, preset="medium"):
         if not parts:
             raise RuntimeError("every part of the long-form has abuse in its sound")
         chapters = _join(parts, parts_dir, plan.get("title", ""), partial)
+    unheard = checked.get("unheard_seconds", 0.0)
+    status = "PASS" if unheard <= audio_check.UNHEARD_LIMIT else "LISTEN_YOURSELF"
+    if status != "PASS":
+        log.warning("Long-form: Whisper wrote no words for %.1f s of speech. Listen to the edit before publishing.", unheard)
     # Written under a temporary name until here: the orchestrator treats any longform.mp4 as done,
     # so a killed run must never leave a truncated or unheard file under the final name.
     os.replace(partial, final)
@@ -224,7 +228,7 @@ def render_plan(source, plan, out_dir, *, preset="medium"):
     (out_dir / "chapters.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     evidence = {"source": str(source), "title": plan.get("title"), "hook": plan.get("hook"),
                 "duration": round(pe._duration(final), 3), "parts": parts, "chapters": chapters,
-                "encoder": encoder, "audio_check": {**checked, "status": "PASS"},
+                "encoder": encoder, "audio_check": {**checked, "status": status},
                 "removed_seconds": round(sum(p["removed_seconds"] for p in parts), 2),
                 "music": "none added", "verification": "owner watch-through and rights review required"}
     (out_dir / "render.json").write_text(json.dumps(evidence, ensure_ascii=False, indent=1), encoding="utf-8")

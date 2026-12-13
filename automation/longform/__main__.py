@@ -3,7 +3,7 @@ r"""Make a long-form edit from one downloaded stream.
     .venv\Scripts\python.exe -m automation.longform VG3Egu-Ip5Y                 # plan + render
     .venv\Scripts\python.exe -m automation.longform VG3Egu-Ip5Y --plan-only     # LLM plan only
     .venv\Scripts\python.exe -m automation.longform VG3Egu-Ip5Y --plan longform/VG3Egu-Ip5Y/<edit>/plan.json --segments 2
-        (render only the first 2 segments of an existing plan: a cheap check)
+        (render only the first 2 segments of an existing plan: a cheap check, written to <edit>/first-2/)
 
 Output: longform/<source id>/<edit id>/ plan.json, longform.mp4, chapters.txt, render.json.
 """
@@ -39,7 +39,8 @@ def make_longform(source_id, *, minutes=(12, 14), plan_path=None, plan_only=Fals
     if plan_only:
         return {"plan": str(out_dir / "plan.json"), "segments": len(plan["segments"])}
     if segments:
-        plan = {**plan, "segments": plan["segments"][:segments]}
+        # Its own folder: a cheap check must never replace the full edit or count as one.
+        plan, out_dir = {**plan, "segments": plan["segments"][:segments]}, out_dir / f"first-{segments}"
     return render_plan(source, plan, out_dir, preset=preset)
 
 

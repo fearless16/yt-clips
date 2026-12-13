@@ -129,7 +129,7 @@ class ThumbnailGenerator:
             raise ValueError("Invalid source/range for cover")
         cover_text = str(metadata.get("cover_text") or "").strip()
         if not 1 <= len(cover_text.split()) <= COVER_MAX_WORDS:
-            raise ValueError("Cover text needs one to five deliberate words; review instead of guessing/truncating")
+            raise ValueError(f"Cover text needs one to {COVER_MAX_WORDS} deliberate words; review instead of guessing/truncating")
         # Full source frames, not the portrait crop: the crop often contains a
         # chat callout, and the analysis needs the whole frame to avoid it.
         count = int(self.config.get("candidate_frames", 16))

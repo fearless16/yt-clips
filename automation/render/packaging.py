@@ -15,19 +15,21 @@ from utils.logger import get_logger
 log = get_logger("export")
 
 
-def instagram_worker(clip_id, info, clip_dir, out_dir, seo_context):
-    """Publish one exported clip to Instagram (module-level for testability)."""
+def instagram_worker(clip_id, info, video_path, out_dir, seo_context):
+    """Publish one exported clip. All clips of a batch share ``out_dir``, so each keeps its state in its own folder."""
     try:
         from automation.instagram.runner import (
             process_instagram_for_clip,
             resolve_insta_transcript,
         )
+        clip_dir = Path(out_dir) / "instagram" / str(clip_id)
         transcript = resolve_insta_transcript(clip_dir, info)
         media_id = process_instagram_for_clip(
             clip_dir=clip_dir,
             transcript=transcript,
             video_title=(seo_context or {}).get("video_title", ""),
             video_description=(seo_context or {}).get("video_description", ""),
+            video_path=video_path,
         )
         if media_id:
             log.info("📲 Instagram Reel live: %s (%s)", clip_id, media_id)

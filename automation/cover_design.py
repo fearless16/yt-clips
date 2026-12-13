@@ -18,6 +18,7 @@ frame. Composition is not editorial approval.
 
 from PIL import Image, ImageChops, ImageDraw, ImageEnhance, ImageFilter, ImageFont, ImageOps
 
+from automation.artifacts import COVER_MAX_WORDS
 from automation.caption_design import caption_font
 
 DESIGN_VERSION = "spotlight-v2"
@@ -118,8 +119,8 @@ def compose_cover(source: Image.Image, crop: dict | None, text: str, face: list[
     """Compose the cover from `crop` (an overlay-free window) of `source`."""
     # Punctuation-only tokens ("=", "-") are SEO residue, not hook words.
     words = [word for word in text.upper().split() if any(ch.isalnum() for ch in word)]
-    if len(words) > 3 or (words and max(map(len, words)) > 24):
-        raise ValueError("Cover needs an honest hook of at most three short words")
+    if len(words) > COVER_MAX_WORDS or (words and max(map(len, words)) > 24):
+        raise ValueError(f"Cover needs an honest hook of at most {COVER_MAX_WORDS} short words")
     image = source.convert("RGB")
     if crop is not None:
         x, y, w, h = (int(crop[k]) for k in ("x", "y", "width", "height"))

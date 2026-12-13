@@ -70,7 +70,8 @@ def _hearing(monkeypatch, answers):
 def test_one_hit_in_any_pass_is_enough(tmp_path, monkeypatch):
     """Real case: the pass that started elsewhere skipped the sentence."""
     clean = _words((1, 2, "Rohit"))
-    moved = _words((25.0 - audio_check.PASSES[1], 25.4 - audio_check.PASSES[1], "चूतियों"))
+    early = audio_check.WINDOW - audio_check.PASSES[1]      # silence put before the moved pass
+    moved = _words((25.0 + early, 25.4 + early, "चूतियों"))
     pieces = _hearing(monkeypatch, [clean, moved, *[clean] * len(audio_check.PASSES)])
     heard = audio_check.find_abuse(pieces, tmp_path)
     assert heard["spans"] == {1: [(2.5, 6.0)]}      # second part begins at 21.0 in the joined sound
@@ -90,7 +91,7 @@ def test_every_second_is_listened_to_in_every_pass(tmp_path, monkeypatch):
 
     monkeypatch.setattr(audio_check, "_listen", listen)
     heard = audio_check.find_abuse([("s.mp4", 0.0, 100.0)] * 4, tmp_path)
-    assert asked == [(0.0, 202.0), (202.0, 404.0), (13.0, 202.0), (185.0, 404.0)]
+    assert asked == [(0.0, 202.0), (202.0, 404.0), (-17.0, 202.0), (185.0, 404.0)]
     assert heard["spans"] == {2: [(49.0, 53.0)]}
 
 
@@ -102,14 +103,21 @@ def test_speech_without_words_is_heard_again_alone(tmp_path, monkeypatch):
     monkeypatch.setattr(audio_check, "SPLIT", 1)
     monkeypatch.setattr(audio_check, "loudness", lambda path: levels)
     monkeypatch.setattr(audio_check, "quiet_runs", lambda _: [(29.0, 30.0), (34.0, 35.0)])
-    joined, answers = [], iter([[said, said], [_words((1.5, 2.0, "चूतिया"), *[(2 + i, 3 + i, "x") for i in range(40)])]])
+    joined = []
 
     def join(pieces, output):
         joined.append(pieces)
         return [0.0, 21.0][:len(pieces)]
 
     monkeypatch.setattr(audio_check, "join_sound", join)
-    monkeypatch.setattr(audio_check, "_listen", lambda sound, jobs, scratch: next(answers))
+
+    def listen(sound, jobs, scratch):
+        if len(joined) == 1:
+            return [[{**w, "start": w["start"] - at, "end": w["end"] - at} for w in said] for at, _ in jobs]
+        at = 30.0 - joined[1][0][1]                             # the abuse is at 30 s of the joined sound
+        return [_words((at, at + 0.5, "चूतिया"), *[(at + 0.5 + i, at + 1.5 + i, "x") for i in range(40)])]
+
+    monkeypatch.setattr(audio_check, "_listen", listen)
     heard = audio_check.find_abuse([("s.mp4", 0.0, 20.0), ("s.mp4", 50.0, 70.0)], tmp_path)
     (_, start, end), = joined[1]
     assert start <= 30.0 and end >= 34.0 and end - start < 30
@@ -137,6 +145,11 @@ def test_silence_from_whisper_is_not_a_pass(tmp_path, monkeypatch):
     pieces = _hearing(monkeypatch, [[], []])
     with pytest.raises(RuntimeError, match="no words"):
         audio_check.find_abuse(pieces, tmp_path)
+
+
+def test_one_empty_stretch_does_not_stop_the_edit(tmp_path, monkeypatch):
+    pieces = _hearing(monkeypatch, [[], _words((20.0, 21.0, "Rohit"))])
+    assert audio_check.find_abuse(pieces, tmp_path)["spans"] == {}
 
 
 # ---- the render -----------------------------------------------------------------------------
@@ -250,6 +263,11 @@ def test_an_edit_nobody_could_hear_is_not_delivered(tmp_path, studio, heard):
     with pytest.raises(RuntimeError, match="whisper"):
         render.render_plan("s.mp4", PLAN, tmp_path)
     assert not (tmp_path / "longform.mp4").exists() and not list((tmp_path / "parts").glob("*_raw.mp4"))
+
+
+def test_much_unheard_speech_is_not_called_a_pass(tmp_path, studio, monkeypatch):
+    monkeypatch.setattr(audio_check, "UNHEARD_LIMIT", -1.0)
+    assert render.render_plan("s.mp4", PLAN, tmp_path)["audio_check"]["status"] == "LISTEN_YOURSELF"
 
 
 def test_an_old_edit_that_was_never_listened_to_is_not_done(tmp_path):

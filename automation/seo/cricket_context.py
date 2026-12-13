@@ -196,6 +196,13 @@ for _phrase, _canonical in _HINDI_CRICKET_PHRASES.items():
     CRICKET_SPELLING_CORRECTIONS[_phrase] = _canonical
     CRICKET_SPELLING_CORRECTIONS[to_roman(_phrase).casefold()] = _canonical
 
+# Full names that share a first name with a player above. As whole phrases they win over the short
+# alias, so "Rahul Dravid" never becomes "KL Rahul Dravid".
+for _name in ("Rahul Dravid", "Rahul Tewatia", "Rahul Chahar", "Rahul Tripathi", "Rahul Gandhi", "Rohit Shetty",
+              "Rohit Paudel", "Abhishek Nayar", "Abhishek Porel", "Abhishek Bachchan", "Kuldeep Sen",
+              "Nitish Rana"):
+    CRICKET_SPELLING_CORRECTIONS[_name.lower()] = _name
+
 # Canonical player names for SEO tag enrichment
 CRICKET_PLAYERS: Set[str] = {
     "Yuvraj Singh",
@@ -324,6 +331,12 @@ def _static_corrections():
 
 def _substitute_alias(text: str, match: "re.Match", corrections: Dict[str, str]) -> str:
     alias = match.group(0)
+    target = corrections[alias.lower()]
+    # "rana" is how the romaniser writes रन (run), "Rana" is a surname; "SKY" is a player, "sky" is the sky.
+    if alias.istitle() and target.islower() and " " not in alias:
+        return alias
+    if alias.lower() == "sky" and alias != "SKY":
+        return alias
     if " " not in alias:
         prefix = text[max(0, match.start() - 32):match.start()]
         suffix = text[match.end():match.end() + 8]
@@ -337,7 +350,7 @@ def _substitute_alias(text: str, match: "re.Match", corrections: Dict[str, str])
         )
         if preceded_by_titlecase and followed_by_list_boundary:
             return alias
-    return corrections[alias.lower()]
+    return target
 
 
 _STRONG_CRICKET_TERMS = {

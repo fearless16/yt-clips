@@ -39,7 +39,7 @@ def test_cover_without_face_or_text_still_composes():
     assert image.size == CANVAS and evidence["text_bounds"] is None
 
 
-@pytest.mark.parametrize("text", ["one two three four", "x" * 60])
+@pytest.mark.parametrize("text", ["one two three four five six seven", "x" * 60])
 def test_cover_rejects_long_copy_instead_of_truncating(text):
     with pytest.raises(ValueError):
         compose_cover(source(), None, text)

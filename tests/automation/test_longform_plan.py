@@ -178,3 +178,11 @@ def test_an_old_edit_with_a_slur_is_not_reused(tmp_path):
     for start, end, found in ((0, 10, None), (20, 40, None), (0, 40, "चांडाल")):
         plan.write_text(json.dumps({"segments": [{"start": start, "end": end}]}), encoding="utf-8")
         assert _longform_slur(tmp_path / "longform.mp4", transcript) == found
+
+
+def test_an_old_edit_with_a_broken_plan_does_not_stop_a_new_one(tmp_path):
+    from automation.stages.finish import _longform_slur
+    transcript = tmp_path / "video.json"
+    transcript.write_text('{"segments": []}', encoding="utf-8")
+    (tmp_path / "plan.json").write_text('{"segm', encoding="utf-8")
+    assert "nobody can read" in _longform_slur(tmp_path / "longform.mp4", transcript)

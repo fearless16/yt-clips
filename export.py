@@ -671,7 +671,7 @@ def _render_and_package(batch: _Batch, clips: list, target: int, generate_seo: b
                     seo_tasks.append((seo_pool.submit(seo_worker, clip_id, info, seo_context, gate),
                                       clip_id, info, time.monotonic()))
                 if insta_pool is not None:
-                    insta_tasks.append(insta_pool.submit(instagram_worker, clip_id, info, Path(path).parent,
+                    insta_tasks.append(insta_pool.submit(instagram_worker, clip_id, info, Path(path),
                                                          batch.out_dir, seo_context))
             except Exception as e:
                 log.error("[%s] Export error: %s", clip_id, e)

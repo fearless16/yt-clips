@@ -111,6 +111,8 @@ def _find_clip_video(clip_dir: Path) -> Path:
     videos = sorted(clip_dir.glob("*.mp4"))
     if not videos:
         raise FileNotFoundError(f"no .mp4 in {clip_dir}")
+    if len(videos) > 1:
+        raise ValueError(f"{len(videos)} videos in {clip_dir}: refusing to guess which one to post")
     return videos[0]
 
 
@@ -145,8 +147,12 @@ def _upload_timing() -> tuple[float, float]:
 
 def process_instagram_for_clip(clip_dir: Path, transcript: str,
                                video_title: str, video_description: str,
-                               *, force: bool = False):
-    """Run the IG stage machine for one clip. Returns media_id or None."""
+                               *, force: bool = False, video_path=None):
+    """Run the IG stage machine for one clip. Returns media_id or None.
+
+    ``clip_dir`` holds this clip's state, caption and marker and must belong to this clip alone.
+    ``video_path`` is remembered for retries; without it the only .mp4 in ``clip_dir`` is used.
+    """
     clip_dir = Path(clip_dir)
     if not force and _skip_requested():
         return None
@@ -156,6 +162,8 @@ def process_instagram_for_clip(clip_dir: Path, transcript: str,
         return state["media_id"]
 
     attempts = int(state.get("attempts", 0)) + 1
+    video_path = video_path or state.get("video_path")
+    remembered = {"video_path": str(video_path)} if video_path else {}
     caption = state.get("caption")
     checkpoint = state.get("stage") or ""
     active = checkpoint or "EVIDENCE"
@@ -163,7 +171,7 @@ def process_instagram_for_clip(clip_dir: Path, transcript: str,
     def _save(stage_name: str, **extra) -> None:
         nonlocal checkpoint
         checkpoint = stage_name
-        _write_state(clip_dir, stage_name, attempts, **extra)
+        _write_state(clip_dir, stage_name, attempts, **{**remembered, **extra})
 
     try:
         if checkpoint not in ("EVIDENCE", "CAPTION", "UPLOAD", "DONE"):
@@ -191,7 +199,7 @@ def process_instagram_for_clip(clip_dir: Path, transcript: str,
         active = "UPLOAD"
         _save("UPLOAD", caption=caption)
 
-        video_path = _find_clip_video(clip_dir)
+        video_path = Path(video_path) if video_path else _find_clip_video(clip_dir)
         from utils.config import load_config
         if load_config().get("release_review", {}).get("required", False):
             from automation.release_review import require_ready
@@ -247,7 +255,7 @@ def process_instagram_for_clip(clip_dir: Path, transcript: str,
         stage_label = getattr(exc, "stage", "") or active
         _write_failed_marker(clip_dir, transcript, video_title,
                              video_description, stage=stage_label, error=error)
-        _write_state(clip_dir, checkpoint, attempts, last_error=error)
+        _write_state(clip_dir, checkpoint, attempts, last_error=error, **remembered)
         return None
 
 

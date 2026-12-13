@@ -43,7 +43,7 @@ def _was_listened_to(video: Path) -> bool:
     """Captions leave some abuse out, so only an edit whose sound was checked counts as done."""
     try:
         made = json.loads((video.parent / "render.json").read_text(encoding="utf-8"))
-        heard = made["audio_check"]["status"] == "PASS"
+        heard = made["audio_check"]["status"] in ("PASS", "LISTEN_YOURSELF")
     except (OSError, ValueError, KeyError, TypeError):
         heard = False
     if not heard:
@@ -57,7 +57,10 @@ def _longform_slur(video: Path, transcript) -> str | None:
     plan_path = video.parent / "plan.json"
     if not plan_path.exists() or not transcript or not Path(transcript).exists():
         return None
-    word = banned_in_plan(json.loads(plan_path.read_text(encoding="utf-8")), load_cues(transcript))
+    try:
+        word = banned_in_plan(json.loads(plan_path.read_text(encoding="utf-8")), load_cues(transcript))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        word = f"a plan.json nobody can read ({exc!r})"
     if word:
         log.warning("[stage9] %s must not be published, it contains: %s. Making a new edit.", video, word)
     return word

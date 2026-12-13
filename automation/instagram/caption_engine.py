@@ -261,7 +261,7 @@ def _validate_and_scrub(candidate, evidence_pack, transcript, video_title,
         norm = _norm_tag(tag)
         if norm and norm not in seen_tags:
             seen_tags.add(norm)
-            valid_tags.append(tag.lstrip('#'))
+            valid_tags.append("#" + str(tag).strip().lstrip("#"))
     topped_up = []
     target = min(HASHTAG_COUNT, len(allowed))
     if len(valid_tags) < target:
