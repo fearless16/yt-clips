@@ -32,6 +32,15 @@ class ErrorCategory:
 # May work a moment later on the same provider.
 _TRANSIENT = {ErrorCategory.RATE_LIMIT, ErrorCategory.TIMEOUT, ErrorCategory.SERVER_ERROR}
 
+# Qwen4 model card sampling, keyed by thinking on/off. A caller's own temperature wins
+# (verbatim fixes ask for 0). Thinking must not run greedy: the card warns it loops,
+# and here it ran SEO out of tokens. The card's non-thinking presence_penalty 1.5 is
+# left out: it punishes every repeated JSON key.
+QWEN4_SAMPLING = {
+    True: {"temperature": 1.0, "top_p": 0.95, "top_k": 20, "presence_penalty": 0.0},
+    False: {"temperature": 0.7, "top_p": 0.8, "top_k": 20},
+}
+
 
 class JSONResponseError(ValueError):
     """Bounded final-answer evidence, never the provider's private reasoning."""
@@ -274,11 +283,16 @@ class AIClient:
         options, kwargs = {}, {}
         if provider == "local":
             options = {"timeout": self.local_timeout, "max_retries": 0}
-            kwargs = {"extra_body": {"chat_template_kwargs": {"enable_thinking": self.local_thinking}}}
+            card = QWEN4_SAMPLING[bool(self.local_thinking)]
+            kwargs = {"extra_body": {"chat_template_kwargs": {"enable_thinking": self.local_thinking},
+                                     "top_k": card["top_k"]},
+                      "temperature": card["temperature"], "top_p": card["top_p"]}
+        else:
+            kwargs = {"temperature": 0.7}
         start = time.monotonic()
         with OpenAI(api_key=key, base_url=base_url, **options) as client:
             response = client.chat.completions.create(
-                model=model, messages=self._messages(prompt, system_instruction), temperature=0.7,
+                model=model, messages=self._messages(prompt, system_instruction),
                 max_tokens=4096 if provider == "groq" else 8192, **kwargs)
         duration_ms = int((time.monotonic() - start) * 1000)
         tokens = getattr(getattr(response, "usage", None), "total_tokens", 0)
@@ -389,6 +403,12 @@ class AIClient:
             # thinking flag, then ai.local_thinking, decides.
             think = bool(reasoning_effort) or (self.local_thinking if thinking is None else thinking)
             kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": think}}
+            card = QWEN4_SAMPLING[bool(think)]
+            kwargs.setdefault("temperature", card["temperature"])
+            kwargs["top_p"] = card["top_p"]
+            kwargs["extra_body"]["top_k"] = card["top_k"]
+            if "presence_penalty" in card:
+                kwargs["presence_penalty"] = card["presence_penalty"]
             if schema is not None:
                 kwargs["response_format"] = {"type": "json_schema", "json_schema": {
                     "name": "answer", "strict": True, "schema": schema}}

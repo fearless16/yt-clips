@@ -161,11 +161,10 @@ def _check_centre(clip: Path, edit: dict, cfg: dict) -> None:
 
 def count_ai_requests(requests: list) -> dict:
     """How many requests asked for high thinking, and how many were a boundary review."""
-    local_thinking = {"chat_template_kwargs": {"enable_thinking": True}}
     cloud_thinking = {"thinking": {"type": "enabled"}}
-    return {
+    return {  # a local request also carries sampling (top_k) and a thinking budget beside the switch
         "editorial_high_requests": sum(
-            r["extra_body"] == local_thinking
+            (r["extra_body"] or {}).get("chat_template_kwargs") == {"enable_thinking": True}
             or (r["reasoning_effort"] == "high" and r["extra_body"] == cloud_thinking) for r in requests),
         "boundary_review_requests": sum(r.get("stage") == "boundary_review" for r in requests),
     }

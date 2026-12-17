@@ -226,7 +226,7 @@ ai:
   llm_gate:
     enabled: true
     seed: derived               # derived = sha256(source|clip|stage)[:8] (D2); an integer forces one seed
-    temperature: 0
+    temperature: null           # null = Qwen4 model card per call (utils/ai_client.QWEN4_SAMPLING); 0 runs thinking greedy and it loops
     cache: true
     cache_dir: ".llm-cache"
   # Run preflight (utils/local_llm.py): when llama-swap does not answer, start it

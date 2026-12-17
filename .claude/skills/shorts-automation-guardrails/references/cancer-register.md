@@ -452,6 +452,10 @@ Evidence: one read-only agent over the pipeline and the Phase 1 diff; every find
   the 4 real "lanka laga" lines stay. The loose cue "update" / "official" (a phone update) is still open.
 - **SEO second try was the same request** (`seo/seo.py`): at temperature 0 it would be cut again. After an unreadable answer the
   next try goes without thinking. Checked with a fake client only.
+- **Thinking ran greedy** (`ai.llm_gate.temperature: 0`, 2026-12-17): SEO thought at temperature 0, which the Qwen
+  model card forbids (it loops); 7 of 195 local JSON calls that day hit `max_tokens`, around SEO. Now local calls get
+  the card's sampling (`utils/ai_client.QWEN4_SAMPLING`, also the server defaults in `llama-swap.yaml`). Checked
+  with fake clients only; the drop in cut answers is not measured on a real run yet.
 - **Recovered clips skipped the slur check** (`editorial_planner._recover_speech_rejections`): now the same `require_clean` as
   the normal path. It is the existing check on a path that lacked it, not a new gate (A1).
 - **Closed 2026-12-13:** the edit-plan prompt asked for up to 4 stock photos, the code keeps 2. The prompt now says 2.

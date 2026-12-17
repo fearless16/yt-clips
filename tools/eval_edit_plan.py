@@ -71,7 +71,7 @@ def stock_for(case, photos):
     return add_cards(photos, case["words"], band=PANELS["page"])[0]  # as post_edit does
 
 
-def run(cases, planner, ai=None, thinking=True, sample=0, temperature=0.3):
+def run(cases, planner, ai=None, thinking=True, sample=0, temperature=None):
     photos, results = fx.load_stock_index(), []
     for case in cases:
         started, evidence = time.monotonic(), {}
@@ -147,7 +147,8 @@ def main():
     parser.add_argument("--model", help="override ai.model for this run")
     parser.add_argument("--only", help="comma-separated case ids")
     parser.add_argument("--no-thinking", action="store_true")
-    parser.add_argument("--temperature", type=float, default=0.3, help="LLM only; production uses 0.3")
+    parser.add_argument("--temperature", type=float, default=None,
+                        help="LLM only; production sends none = Qwen4 model card (utils/ai_client.QWEN4_SAMPLING)")
     parser.add_argument("--samples", type=int, default=3,
                         help="LLM only: answers per case, each with its own seed (the same seed repeats itself)")
     parser.add_argument("--replay", help="folder of an earlier LLM run: score its recorded answers, no model call")
@@ -170,7 +171,7 @@ def main():
             ai._provider = args.provider
         if args.model:
             ai._model = args.model
-        label = f"llm {ai._provider}/{ai._model}{' no-thinking' if args.no_thinking else ''} t={args.temperature:g}"
+        label = f"llm {ai._provider}/{ai._model}{' no-thinking' if args.no_thinking else ''} t={'card' if args.temperature is None else f'{args.temperature:g}'}"
         ai = Recorder(ai)
     results, scores = [], []
     for sample in range(max(1, args.samples) if args.planner == "llm" else 1):

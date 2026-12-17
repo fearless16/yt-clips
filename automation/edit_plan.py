@@ -186,7 +186,7 @@ def check_plan(plan, words, duration, stock, *, seed="", **limits):
     return events, rejected + skipped
 
 
-def plan_with_llm(words, duration, stock, *, ai=None, seed="", thinking=True, temperature=0.3):
+def plan_with_llm(words, duration, stock, *, ai=None, seed="", thinking=True, temperature=None):
     """(events, evidence). The LLM picks moments; code checks and places them.
 
     An answer nobody can read is asked for once more; a pick that breaks a rule is only dropped."""

@@ -159,10 +159,10 @@ def test_settings_defaults_and_disable():
 
 # ── generate_json hook: default behaviour unchanged ─────────────────────────────
 
-def test_without_a_scope_no_seed_or_temperature_is_added(monkeypatch):
+def test_without_a_scope_no_seed_is_added(monkeypatch):
     log, _ = _fake_openai(monkeypatch)
     _ai().generate_json("p")
-    assert "seed" not in log[0]["kwargs"] and "temperature" not in log[0]["kwargs"]
+    assert "seed" not in log[0]["kwargs"]
     assert log[0]["timeout"] >= _ai().local_timeout  # old behaviour: local timeout floor
 
 

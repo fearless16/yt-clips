@@ -62,7 +62,7 @@ def test_strict_json_goes_to_llama_swap_with_thinking_for_high_effort(monkeypatc
     assert init["base_url"] == ai.local_base_url
     assert request["model"] == "qwen4-35b-a3b"
     assert request["response_format"] == {"type": "json_object"}
-    assert request["extra_body"] == {"chat_template_kwargs": {"enable_thinking": True}}
+    assert request["extra_body"] == {"chat_template_kwargs": {"enable_thinking": True}, "top_k": 20}
     assert "reasoning_effort" not in request  # DeepSeek-only parameter
     assert init["timeout"] >= ai.local_timeout
 
@@ -72,10 +72,26 @@ def test_local_thinking_budget_is_sent_only_when_thinking(monkeypatch):
     ai = _client()
     ai.generate_json("p", reasoning_effort="high", thinking_budget=8192)
     assert calls[1]["extra_body"] == {"chat_template_kwargs": {"enable_thinking": True},
-                                      "thinking_budget_tokens": 8192}
+                                      "thinking_budget_tokens": 8192, "top_k": 20}
     calls.clear()
     ai.generate_json("p", thinking=False, thinking_budget=8192)
-    assert calls[1]["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}}
+    assert calls[1]["extra_body"] == {"chat_template_kwargs": {"enable_thinking": False}, "top_k": 20}
+
+
+# Qwen4 model card: thinking 1.0/0.95/20, no greedy (it loops and runs out of tokens);
+# non-thinking 0.7/0.8/20. The card's presence_penalty 1.5 is left out: JSON repeats its keys.
+@pytest.mark.parametrize("call, sent", [
+    ({"reasoning_effort": "high"}, {"temperature": 1.0, "top_p": 0.95, "presence_penalty": 0.0}),
+    ({"thinking": False}, {"temperature": 0.7, "top_p": 0.8}),
+    ({"thinking": False, "temperature": 0}, {"temperature": 0, "top_p": 0.8}),  # verbatim fixes stay greedy
+])
+def test_local_json_sampling_follows_the_qwen4_card(monkeypatch, call, sent):
+    calls = _fake_openai(monkeypatch)
+    _client().generate_json("p", **call)
+    request = calls[1]
+    assert {key: request.get(key) for key in sent} == sent
+    assert request["extra_body"]["top_k"] == 20
+    assert ("presence_penalty" in request) == ("presence_penalty" in sent)
 
 
 def test_text_generation_uses_local_only(monkeypatch):

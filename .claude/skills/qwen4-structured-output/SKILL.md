@@ -41,8 +41,12 @@ description: Exact rules for getting reliable, parseable output from the local Q
    schema + retry on two seeds. The same plain prompt scored 0.59 on a third seed, so these gaps are within noise.
    An unreadable answer gets ONE retry. Thinking counts against `max_tokens`: 4096 cut title answers, use 8192. Then a
    recorded `Held(reason)` — never a silent default (guardrails A13).
-5. Temperature: 0 for extraction/ranking/SEO; the repo default for creative hooks. If a `seed` is sent,
-   record it in the evidence JSON.
+5. Sampling: send no temperature and `generate_json` sends the Qwen4 model card for local calls
+   (`utils/ai_client.QWEN4_SAMPLING`): thinking 1.0 / top_p 0.95 / top_k 20, non-thinking 0.7 / 0.8 / 20.
+   Never run thinking greedy (temperature 0): the card warns it loops, and on 2026-12-17 SEO hit `max_tokens`
+   that way. Temperature 0 only for a verbatim fix with thinking off (`transcript_fix`). The card's
+   non-thinking presence_penalty 1.5 is left out: it punishes every repeated JSON key. The seed keeps a
+   sampled answer repeatable; if a `seed` is sent, record it in the evidence JSON.
 6. Time budgets start when the request leaves the queue, not when it is submitted. Never leave an
    orphaned in-flight request (a timed-out call keeps the single slot busy for up to 1200 s).
 7. Cache by digest of (model file, system, prompt, params, seed). A timeout is never cached.

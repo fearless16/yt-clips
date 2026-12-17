@@ -35,7 +35,7 @@ from typing import Any, Callable, Optional
 PRIORITY_CAPTIONS = 0
 PRIORITY_SEO = 1
 PRIORITY_EDIT_PLAN = 2
-DEFAULTS = {"enabled": True, "seed": "derived", "temperature": 0.0,
+DEFAULTS = {"enabled": True, "seed": "derived", "temperature": None,
             "cache": True, "cache_dir": ".llm-cache"}
 
 

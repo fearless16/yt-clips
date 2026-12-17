@@ -224,7 +224,7 @@ def test_an_unreadable_answer_gets_one_more_try(ai):
                                                         ("Pankha helicopter lagta hai", "Pankha Awaaz")), votes(1, True, False))
     meta = seo.build_metadata("clip1", FAN, "Live")
     assert meta["seo_method"] == "llm" and meta["title"] == "Ye pankha hai ya helicopter?" and len(fake.prompts) == 3
-    # The same request at temperature 0 would be cut again, so the second one goes without thinking.
+    # The same seeded request would be cut again, so the second one goes without thinking.
     assert [call.get("thinking") for call in fake.calls[:2]] == [None, False]
 
 
