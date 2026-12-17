@@ -95,6 +95,27 @@ def test_training_rows_exclude_non_cricket_and_unknown(tmp_path):
         assert [row["video_id"] for row in store.training_rows()] == ["c"]
 
 
+def test_training_rows_skip_snapshots_without_analytics(tmp_path):
+    def snapshot(video_id, day, **values):
+        return PerformanceSnapshot(
+            video_id=video_id, captured_at=f"2026-08-{day}T08:00:00+00:00", views=100, **values,
+        )
+
+    with ShortsStore(tmp_path / "db.sqlite", channel_id=CHANNEL_ID) as store:
+        for video_id in ("new", "real_zero", "gap"):
+            store.upsert_short(_short(video_id), domain_status="cricket", domain_reason="test")
+        store.add_snapshot(snapshot("new", 20))
+        store.add_snapshot(snapshot("real_zero", 20, raw={"engagedViews": 0}))
+        store.add_snapshot(snapshot("gap", 20, engaged_views=50, raw={"engagedViews": 50}))
+        store.add_snapshot(snapshot("gap", 21))
+
+        rows = {row["video_id"]: row["engaged_views"] for row in store.training_rows()}
+        assert rows == {"real_zero": 0, "gap": 50}
+
+        store.add_snapshot(snapshot("new", 22, engaged_views=40, raw={"engagedViews": 40}))
+        assert "new" in {row["video_id"] for row in store.training_rows()}
+
+
 def test_batch_ingestion_is_atomic(tmp_path):
     with ShortsStore(tmp_path / "db.sqlite", channel_id=CHANNEL_ID) as store:
         wrong = _short("wrong")

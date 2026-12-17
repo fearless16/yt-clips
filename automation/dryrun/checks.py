@@ -16,7 +16,6 @@ log = logging.getLogger("dry_run")
 REQUIRED_CONFIG_KEYS = [
     ("ai", "retry_base_delay_seconds"),
     ("ai", "retry_max_delay_seconds"),
-    ("ai", "race_tier_timeout_seconds"),
     ("youtube", "upload_chunk_size_mb"),
 ]
 

@@ -3,24 +3,15 @@
 import io
 import json
 import logging
-import re
 from pathlib import Path
 from types import SimpleNamespace
 
-from automation.dryrun.fixtures import SEGMENTS, SEO_JSON
+from automation.dryrun.fixtures import SEGMENTS
 
 log = logging.getLogger("dry_run")
 
 
-def generate_fastest_first(self, prompt="", system_instruction=None,
-                           prefer_provider=None, prefer_model=None):
-    log.debug("  [FAKE AI] generate_fastest_first (prompt=%.60s...)",
-             prompt.replace("\n", " ")[:60])
-    return SEO_JSON
-
-
-def generate_text(self, prompt="", system_instruction=None,
-                  prefer_model=None, prefer_provider=None, **options):
+def generate_text(self, prompt="", system_instruction=None):
     log.debug("  [FAKE AI] generate_text (prompt=%.60s...)",
              prompt.replace("\n", " ")[:60])
     if "candidate_id" in prompt:
@@ -33,23 +24,6 @@ def generate_text(self, prompt="", system_instruction=None,
             "notes": {"overall_quality": "high"},
         })
     return "Kohli hit a six. Bumrah bowled a yorker. Amazing catch."
-
-
-def generate_seo_text(self, prompt="", system_instruction=None, reasoning_effort=None):
-    log.debug("  [FAKE AI] generate_seo_text (prompt=%.60s...)",
-             prompt.replace("\n", " ")[:60])
-    match = re.search(r"COMPLETE CLIP TRANSCRIPT:\s*(.*?)\n\nAPPROVED", prompt, re.DOTALL)
-    script = match.group(1).strip() if match else "Kohli hits a six over the boundary."
-    title = "Kohli hits a massive six" if "kohli" in script.lower() or "coaly" in script.lower() else script.split(".")[0][:60]
-    return json.dumps({"title": title, "description": script + "\n\nIndependent cricket commentary and analysis, not official match footage.",
-                       "cover_text": "KOHLI SIX" if "kohli" in title.lower() else "CRICKET MOMENT",
-                       "hashtags": ["#Shorts", "#Cricket"], "tags": ["cricket commentary"],
-                       "search_terms": [], "primary_search_terms": []})
-
-
-def generate_image(self, prompt="", **kwargs):
-    log.debug("  [FAKE AI] generate_image (prompt=%.60s...)", prompt[:60])
-    return b"JPEG" * 1024
 
 
 def _discovery(payload: dict) -> dict:

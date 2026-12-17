@@ -2,7 +2,7 @@
 import pytest
 
 from automation.artifacts import atomic_json
-from automation.release_review import (approve, create_review, prepare_review, reject, release_status,
+from automation.release_review import (approve, prepare_review, reject, release_status,
                                        reset, review_path, sha256)
 from utils.config import load_config
 
@@ -36,8 +36,6 @@ def test_manual_mode_needs_exactly_one_owner_decision(package):
     assert release_status(clip) == ("REVIEW", ["Awaiting owner decision"])
     approve(clip, "Owner")
     assert release_status(clip) == ("READY", [])
-    with pytest.raises(FileExistsError):
-        create_review(clip, source)
 
 
 def test_auto_tier_releases_clean_clips_without_hand_typed_evidence(package):

@@ -20,6 +20,7 @@ from automation.cricket_gameplay import (load_render_library, select_gameplay,
 
 
 def _duration(path):
+    """Length of the picture (not of the container, see post_edit._duration)."""
     result = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0",
         "-show_entries", "stream=duration", "-of", "json", str(path)],
         check=True, capture_output=True, text=True, timeout=20)

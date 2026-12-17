@@ -45,7 +45,7 @@ class ThumbnailGenerator:
         self._cover_evidence_path = None
 
     def generate_for_clip(self, video_path: str, metadata_path: str, output_path: str):
-        """Generates a thumbnail for a given clip using AI if available."""
+        """Cover for one clip: from its source range, or a frame of the clip with a title."""
         log.info("[%s] Generating cover", Path(video_path).stem)
         log.debug("Cover input=%s metadata=%s output=%s", video_path, metadata_path, output_path)
         
@@ -60,18 +60,6 @@ class ThumbnailGenerator:
         if self.config.get("require_source_frame", False):
             raise ValueError("Source-bound edit manifest missing; refusing a captioned export-frame cover")
         
-        # ─── Option 1: AI Generation (Nano Banana Pro) ─────────────────────────
-        if self.config.get("use_ai", False):
-            from utils.ai_client import AIClient
-            ai = AIClient()
-            prompt = f"Cricket action shot: {title}. High contrast, 4K, professional YouTube Short style."
-            success = ai.generate_image(prompt, output_path)
-            if success:
-                log.info("AI Thumbnail (Nano Banana Pro) saved to %s", output_path)
-                return True
-            log.warning("AI Thumbnail generation failed, falling back to frame extraction.")
-
-        # ─── Option 2: Frame Extraction + Pillow (Fallback) ────────────────────
         # 1. Extract a frame (using ffmpeg)
         try:
             scratch = Path(load_config().get("paths", {}).get("temp", "temp"))

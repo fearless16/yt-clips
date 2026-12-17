@@ -30,7 +30,7 @@ def reply(content, finish="stop"):
 def test_json_requests_native_format_on_exact_configured_route(route):
     ai, sdk, create = route
     create.return_value = reply('{"selected": []}')
-    original = ai._provider, ai._model, ai._reasoning_effort
+    original = ai._provider, ai._model
     assert json.loads(ai.generate_json("Return JSON", "Review only source evidence")) == {"selected": []}
     kwargs = create.call_args.kwargs
     assert kwargs["response_format"] == {"type": "json_object"}
@@ -38,7 +38,7 @@ def test_json_requests_native_format_on_exact_configured_route(route):
     assert kwargs["reasoning_effort"] == "low"
     assert kwargs["max_tokens"] == 16384
     assert sdk.call_args.kwargs["max_retries"] == 0  # Arbiter owns its retry budget.
-    assert (ai._provider, ai._model, ai._reasoning_effort) == original
+    assert (ai._provider, ai._model) == original
 
 
 @pytest.mark.parametrize("content,finish", [

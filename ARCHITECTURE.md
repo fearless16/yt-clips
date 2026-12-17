@@ -51,7 +51,7 @@ CUDA-only premium analyzer/renderer and super-resolution were removed on
 | Font files | `utils/fonts.py` | `BUNDLED`, `EFFECTS`, `missing()` |
 | Dry run | `dry_run.py`, `automation/dryrun/` | fakes for media, network and AI; checks; report |
 | Structured logging | `utils/logger.py` | `get_logger()`, `run_phase()`, `new_run_id()` |
-| LLM orchestration | `utils/ai_client.py` | `AIClient.generate_text()`, `generate_fastest_first()` |
+| LLM orchestration | `utils/ai_client.py` | `AIClient.generate_json()` (pipeline), `generate_text()` (Instagram, with failover) |
 | Resilience primitives | `utils/resilience.py` | `CircuitBreaker` |
 | SEO generation | `automation/seo/seo.py` | `generate_clip_seo()`, `process_all_seo()` |
 | Cricket facts | `automation/seo/cricket_context.py` | `correct_cricket_spelling()`, `find_canonical_entities()` |
@@ -66,11 +66,11 @@ CUDA-only premium analyzer/renderer and super-resolution were removed on
   `stage, status, phase, phase_index, phase_total, run_id, duration_ms,
   error_type, metadata`; failures are logged at the site with `exc_info` (full
   traceback) instead of a bare warning at exit.
-- **LLM orchestration:** `generate_fastest_first()` now routes every candidate
-  through the shared token-bucket + circuit-breaker, honors HTTP 429
-  `Retry-After` (per-provider cooldown), and keeps slow-but-valid responses
-  (tier deadline instead of a 5 s `result()` timeout). On total failure it
-  returns empty so callers **escalate**, never silently degrade.
+- **LLM orchestration:** `generate_json()` uses only the configured provider.
+  `generate_text()` walks the configured fallbacks through the shared token
+  bucket and circuit breaker, honors HTTP 429 `Retry-After` (per-provider
+  cooldown) and raises when every provider failed, so callers **escalate**,
+  never silently degrade.
 - **SEO (escalate-not-degrade):** no generic/template fallback. On unparseable
   output it retries with a stricter JSON-only prompt via the failover chain;
   if still failing the clip is **queued**

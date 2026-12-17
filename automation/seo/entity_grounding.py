@@ -108,7 +108,6 @@ def audit_written_copy_llm(
                 description=str(description or "")[:4500],
             ),
             system_instruction=_AUDIT_SYSTEM,
-            prefer_model="deepseek-v4-pro",
         )
         audit = _parse_audit(response)
         if audit["unsupported_entities"] or audit["supported_topics"]:

@@ -401,7 +401,11 @@ class ShortsStore:
         }
 
     def training_rows(self) -> list[dict[str, Any]]:
-        """Return latest cricket-only outcomes with deterministic features."""
+        """Return latest measured cricket-only outcomes with deterministic features.
+
+        YouTube Analytics has no row for a Short until a few days after upload.
+        Its snapshot then stores zeros that mean "unknown", so it is not an outcome.
+        """
         rows = self._conn.execute(
             """SELECT s.*, p.*, pf.features_json AS production_features_json
                FROM shorts s
@@ -411,6 +415,8 @@ class ShortsStore:
                  AND p.id=(
                      SELECT p2.id FROM performance_snapshots p2
                      WHERE p2.video_id=s.video_id
+                       AND (p2.engaged_views > 0
+                            OR json_extract(p2.raw_json, '$.engagedViews') IS NOT NULL)
                      ORDER BY p2.captured_at DESC, p2.id DESC LIMIT 1
                  )
                ORDER BY s.video_id"""

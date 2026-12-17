@@ -1,5 +1,6 @@
 """Small, shared contracts for publication artifacts (not an outcome store)."""
 
+import hashlib
 import json
 import os
 import re
@@ -11,6 +12,12 @@ def validate_clip_id(clip_id: str) -> str:
     if not isinstance(clip_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", clip_id):
         raise ValueError("Unsafe clip ID")
     return clip_id
+
+
+def sha256(path) -> str:
+    """Hash of a file, read in chunks (sources are many GB)."""
+    with Path(path).open("rb") as handle:
+        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def atomic_json(path: Path, payload: dict) -> None:

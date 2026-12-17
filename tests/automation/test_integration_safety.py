@@ -322,7 +322,7 @@ def test_legacy_cover_extraction_owns_its_scratch(tmp_path, monkeypatch, failure
     import thumbnail
     from PIL import Image
 
-    monkeypatch.setitem(load_config(), "thumbnail", {"use_ai": False, "require_source_frame": False})
+    monkeypatch.setitem(load_config(), "thumbnail", {"require_source_frame": False})
     scratch = tmp_path / "scratch"
     monkeypatch.setitem(load_config()["paths"], "temp", str(scratch))
     clip = tmp_path / "clip.mp4"

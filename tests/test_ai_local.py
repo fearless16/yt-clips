@@ -2,7 +2,6 @@
 
 import json
 from types import SimpleNamespace
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -42,7 +41,7 @@ def _fake_openai(monkeypatch, content='{"ok": true}', finish="stop"):
 def test_local_needs_no_key_and_never_fails_over_when_fallbacks_empty():
     ai = _client()
     ai.deepseek_api_key = "would-burn-credits"
-    assert ai._get_failover_chain("local") == ["local"]
+    assert ai._get_failover_chain() == ["local"]
     assert ai._provider_enabled("local")
     assert not ai._provider_enabled("deepseek")
 
@@ -50,7 +49,7 @@ def test_local_needs_no_key_and_never_fails_over_when_fallbacks_empty():
 def test_configured_fallbacks_are_respected():
     ai = _client(fallbacks=["deepseek"])
     ai.deepseek_api_key = "k"
-    assert ai._get_failover_chain("local") == ["local", "deepseek"]
+    assert ai._get_failover_chain() == ["local", "deepseek"]
     assert ai._provider_enabled("deepseek")
 
 
@@ -82,19 +81,9 @@ def test_local_thinking_budget_is_sent_only_when_thinking(monkeypatch):
 def test_text_generation_uses_local_only(monkeypatch):
     calls = _fake_openai(monkeypatch, content="hello")
     ai = _client()
-    ai.generate_ollama = MagicMock(side_effect=AssertionError("ollama must not run"))
     assert ai.generate_text("hi") == "hello"
-    assert ai.get_used_provider() == "local"
+    assert ai._last_provider == "local"
     assert calls[1]["model"] == "qwen4-35b-a3b"
-
-
-def test_seo_prefers_local_route_first(monkeypatch):
-    _fake_openai(monkeypatch, content="title")
-    ai = _client()
-    ai.deepseek_api_key = None
-    ai.opencode_api_key = None
-    assert ai.generate_seo_text("x") == "title"
-    assert ai.get_used_provider() == "local"
 
 
 def test_incomplete_local_json_is_an_error_not_a_partial_answer(monkeypatch):

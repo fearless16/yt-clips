@@ -117,6 +117,7 @@ def cut_command(source, output, keeps, *, crf=18, preset="medium", sizes=None, r
 
 
 def _duration(path):
+    """Length of the whole file, picture and sound."""
     out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration",
                           "-of", "json", str(path)], capture_output=True, text=True, timeout=60)
     try:

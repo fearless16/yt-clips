@@ -11,21 +11,21 @@ from utils.config import load_config
 
 
 def test_gameplay_marker_cannot_downgrade_release_checks(tmp_path):
-    from automation.release_review import required_checks, _artifacts
+    from automation.release_review import is_gameplay, _gameplay_artifacts
     clip = tmp_path / "clip.mp4"
     clip.with_name("clip_edit.json").write_text('{"composition":"portrait-caption-v1"}')
     clip.with_name("clip_gameplay.json").write_text("{}")
-    assert "gameplay_rights_and_attribution" in required_checks(clip)
+    assert is_gameplay(clip)
     with pytest.raises(ValueError, match="[Gg]ameplay"):
-        _artifacts(clip, tmp_path / "source.mp4")
+        _gameplay_artifacts(clip, local_draft=False)
 
 
 def test_nested_gameplay_evidence_cannot_downgrade_release_checks(tmp_path):
-    from automation.release_review import required_checks
+    from automation.release_review import is_gameplay
     clip = tmp_path / "clip.mp4"
     clip.with_name("clip_edit.json").write_text(json.dumps({
         "composition": "portrait-caption-v1", "gameplay_layout": {}}))
-    assert "gameplay_rights_and_attribution" in required_checks(clip)
+    assert is_gameplay(clip)
 
 
 @pytest.mark.parametrize("contents", ["[]", "null", "not json"])

@@ -261,10 +261,6 @@ ai:
   # Cloud failover after the configured provider. [] = local only, so an
   # exhausted DeepSeek balance never burns a call per request.
   fallback_providers: []
-  # Provider chain priority:
-  # 1. OpenCode Go: mimo-v2.5-pro
-  # 2. OpenCode Go: deepseek-v4-pro
-  # 3. NVIDIA: llama-3.3-nemotron-super-49b-v1
   # Per-error cooldown durations (seconds). Set 0 for defaults.
   cooldown_seconds:
     auth_failure: 7200           # 2 hours
@@ -279,20 +275,12 @@ ai:
   # ── LLM orchestration resilience (feat/llm-orchestration) ──────────────────
   retry_base_delay_seconds: 2.0         # Backoff before the failover retry round (transient/429/5xx only)
   retry_max_delay_seconds: 30.0         # Cap on backoff delay
-  race_tier_timeout_seconds: 45.0       # Per-tier deadline for fastest-first racing (keeps slow-but-valid responses)
-  # Token-bucket rate limiting is applied PER provider:model (not per provider),
-  # so racing several models of one provider in a tier no longer drains a single
-  # shared bucket. Tune for your providers' free-tier request limits.
-  rate_limit:
-    capacity: 30                        # Burst size per provider:model bucket
-    refill_per_sec: 0.5                 # Sustained refill (0.5/s ≈ 30 req/min per model)
 
 # ── Thumbnail Automation ──────────────────────────────────────────────────────
 thumbnail:
   require_source_frame: true           # never use an already-captioned export frame
   add_logo: false                      # source branding may already be present
   enabled: true
-  use_ai: false                     # Set to true for AI image generation (Nano Banana 2)
   template_path: "channel_logo.png"  # Use logo as a watermark/element
   font_path: ""                      # Empty → auto-detect per-OS (Windows/macOS/Linux)
   font_size: 120

@@ -1,11 +1,11 @@
 import json
+import logging
 import os
+import random
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor, as_completed, FIRST_COMPLETED, wait
-from typing import Dict, List, Optional
+from typing import List, Optional
 
-import requests
 from dotenv import load_dotenv
 from openai import OpenAI
 
@@ -27,6 +27,10 @@ class ErrorCategory:
     SERVER_ERROR = "server_error"
     AUTH_FAILURE = "auth_failure"
     UNKNOWN = "unknown"
+
+
+# May work a moment later on the same provider.
+_TRANSIENT = {ErrorCategory.RATE_LIMIT, ErrorCategory.TIMEOUT, ErrorCategory.SERVER_ERROR}
 
 
 class JSONResponseError(ValueError):
@@ -92,6 +96,12 @@ def classify_error(exc: Exception) -> str:
 
 
 class AIClient:
+    """One OpenAI-compatible client for every route.
+
+    ``generate_json`` is the strict route of the pipeline (configured provider only).
+    ``generate_text`` is free text with the configured failover; Instagram uses it.
+    """
+
     _shared_lock = threading.Lock()
     _provider_failures = {}
     _provider_cooldown_until = {}
@@ -117,20 +127,14 @@ class AIClient:
     # an empty list means "configured provider only" (e.g. local with no credits).
     DEFAULT_FAILOVER = ["deepseek", "opencode", "openrouter", "nvidia", "groq"]
 
-    # Per-provider rate limit overrides. Groq has strict TPM limits.
+    # Token bucket per provider: (burst size, refill per second).
     PROVIDER_RATE_LIMITS = {
-        "opencode": {"capacity": 30.0, "refill_per_sec": 0.5},
-        "openrouter": {"capacity": 10.0, "refill_per_sec": 0.15},  # free tier, conservative
-        "nvidia": {"capacity": 30.0, "refill_per_sec": 0.5},
-        "groq": {"capacity": 10.0, "refill_per_sec": 0.15},  # ~6K TPM limit
-        "deepseek": {"capacity": 30.0, "refill_per_sec": 0.5},
-        "local": {"capacity": 1000.0, "refill_per_sec": 100.0},  # own hardware, serialised by llama-swap
-    }
-
-    # Per-model timeouts (seconds) for non-blocking race.
-    # qwen3.7-max is slow (~20-120s); others return in 1-10s.
-    MODEL_TIMEOUTS = {
-        "qwen3.7-max": 180.0,
+        "opencode": (30.0, 0.5),
+        "openrouter": (10.0, 0.15),  # free tier, conservative
+        "nvidia": (30.0, 0.5),
+        "groq": (10.0, 0.15),        # ~6K TPM limit
+        "deepseek": (30.0, 0.5),
+        "local": (1000.0, 100.0),    # own hardware, serialised by llama-swap
     }
 
     def __init__(self):
@@ -138,56 +142,38 @@ class AIClient:
         self.nvidia_base_url = os.getenv("NVIDIA_BASE_URL", "https://integrate.api.nvidia.com/v1")
         self.opencode_api_key = os.getenv("OPENCODE_ZEN_API_KEY") or os.getenv("OPENCODE_API_KEY")
         self.opencode_base_url = os.getenv("OPENCODE_ZEN_BASE_URL", "https://opencode.ai/zen/go/v1")
+        self.openrouter_api_key = os.getenv("OPENROUTER_API_KEY")
+        self.openrouter_base_url = "https://openrouter.ai/api/v1"
         self.groq_api_key = os.getenv("GROQ_API_KEY")
         self.groq_base_url = os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
         self.deepseek_api_key = os.getenv("DEEPSEEK_API_KEY")
         self.deepseek_base_url = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com/v1")
-        self.ollama_url = "http://localhost:11434/api/generate"
         ai_cfg = load_config().get("ai", {})
         self.local_base_url = os.getenv("LOCAL_LLM_BASE_URL", ai_cfg.get("local_base_url", "http://127.0.0.1:8081/v1"))
         self.local_api_key = os.getenv("LOCAL_LLM_API_KEY", "local")  # llama-swap ignores it
-        self.local_model = ai_cfg.get("local_model", "qwen4-35b-a3b")
         self.local_thinking = bool(ai_cfg.get("local_thinking", True))
         self.local_timeout = float(ai_cfg.get("local_timeout_seconds", 600))
         fallbacks = ai_cfg.get("fallback_providers")
         self._fallbacks = list(self.DEFAULT_FAILOVER if fallbacks is None else fallbacks)
         self._provider = ai_cfg.get("provider", "opencode")
         self._model = ai_cfg.get("model", "mimo-v2.5-pro")
-        self._last_provider = None
-        self._last_model = None
-        self._reasoning_effort: Optional[str] = None  # "low" | "medium" | "high" | None
+        self._last_provider = self._last_model = None  # the route that answered last (SEO evidence)
 
-    @staticmethod
-    def _bucket_key(provider: str, model: Optional[str] = None) -> str:
-        return f"{provider}:{model}" if model else provider
-
-    @classmethod
-    def _rate_limit_cfg(cls, provider: str = None) -> tuple:
-        """Get rate limit config for a provider. Uses per-provider overrides if available."""
-        if provider and provider in cls.PROVIDER_RATE_LIMITS:
-            rl = cls.PROVIDER_RATE_LIMITS[provider]
-            return float(rl.get("capacity", 30.0)), float(rl.get("refill_per_sec", 0.5))
-        rl = load_config().get("ai", {}).get("rate_limit", {})
-        capacity = float(rl.get("capacity", 30.0))
-        refill = float(rl.get("refill_per_sec", 0.5))
-        return capacity, refill
+    # --- Rate limit, cooldown, circuit breaker (shared by every client) ---
 
     @classmethod
     def _check_and_consume_token(cls, provider: str, model: Optional[str] = None) -> bool:
-        key = cls._bucket_key(provider, model)
-        capacity, refill_rate = cls._rate_limit_cfg(provider)
+        key = f"{provider}:{model}" if model else provider
+        capacity, refill_rate = cls.PROVIDER_RATE_LIMITS[provider]
         with cls._shared_lock:
             now = time.time()
             cooldown = cls._provider_cooldown_until.get(provider, 0.0)
             if cooldown > now:
                 log.debug("Token gate: provider %s in cooldown for %.1fs", provider, cooldown - now)
                 return False
-            bucket = cls._provider_token_buckets.get(key)
-            if bucket is None:
-                bucket = {"capacity": capacity, "tokens": capacity, "last_update": now, "refill_rate": refill_rate}
-                cls._provider_token_buckets[key] = bucket
+            bucket = cls._provider_token_buckets.setdefault(key, {"tokens": capacity, "last_update": now})
             elapsed = now - bucket["last_update"]
-            bucket["tokens"] = min(bucket["capacity"], bucket["tokens"] + elapsed * bucket["refill_rate"])
+            bucket["tokens"] = min(capacity, bucket["tokens"] + elapsed * refill_rate)
             bucket["last_update"] = now
             if bucket["tokens"] >= 1.0:
                 bucket["tokens"] -= 1.0
@@ -202,60 +188,47 @@ class AIClient:
             cls._provider_cooldown_until[provider] = 0.0
 
     @classmethod
+    def _set_cooldown(cls, provider: str, seconds: float):
+        with cls._shared_lock:
+            cls._provider_cooldown_until[provider] = time.time() + seconds
+
+    @classmethod
     def _record_failure(cls, provider: str):
+        ai_cfg = load_config().get("ai", {})
+        max_fails = int(ai_cfg.get("circuit_breaker_max_failures", 10))
+        cb_cooldown = float(ai_cfg.get("circuit_breaker_cooldown_seconds", 600))
         with cls._shared_lock:
             cls._provider_failures[provider] = cls._provider_failures.get(provider, 0) + 1
-            ai_cfg = load_config().get("ai", {})
-            max_fails = int(ai_cfg.get("circuit_breaker_max_failures", 10))
-            cb_cooldown = float(ai_cfg.get("circuit_breaker_cooldown_seconds", 600))
-            if cls._provider_failures[provider] >= max_fails:
-                cls._provider_cooldown_until[provider] = time.time() + cb_cooldown
-                log.warning("Provider %s hit circuit breaker (%d failures)! Cooldown for %.0fs.",
-                            provider, max_fails, cb_cooldown)
+            if cls._provider_failures[provider] < max_fails:
+                return
+            cls._provider_cooldown_until[provider] = time.time() + cb_cooldown
+        log.warning("Provider %s hit circuit breaker (%d failures)! Cooldown for %.0fs.",
+                    provider, max_fails, cb_cooldown)
+
+    # Cooldown when `ai.cooldown_seconds` has none for the error.
+    _DEFAULT_COOLDOWN = {
+        ErrorCategory.AUTH_FAILURE: 3600, ErrorCategory.QUOTA_EXHAUSTED: 3600,
+        ErrorCategory.MODEL_NOT_FOUND: 120, ErrorCategory.TIMEOUT: 30, ErrorCategory.SERVER_ERROR: 30,
+        ErrorCategory.RATE_LIMIT: 30,
+    }
 
     @classmethod
-    def _cooldown_seconds(cls, category: str) -> float:
-        ai_cfg = load_config().get("ai", {})
-        cooldowns = ai_cfg.get("cooldown_seconds", {})
-        return float(cooldowns.get(category, 0))
-
-    @classmethod
-    def _note_provider_error(cls, provider: str, exc: Exception, default_cooldown: float = 30.0):
-        cat = classify_error(exc)
-        cd = cls._cooldown_seconds(cat)
-        if cat == ErrorCategory.AUTH_FAILURE:
-            wait = cd or 3600
+    def _note_provider_error(cls, provider: str, exc: Exception):
+        category = classify_error(exc)
+        if category == ErrorCategory.UNKNOWN:
+            return
+        configured = load_config().get("ai", {}).get("cooldown_seconds", {}).get(category, 0)
+        seconds = float(configured) or cls._DEFAULT_COOLDOWN[category]
+        if category == ErrorCategory.RATE_LIMIT:
+            # Backoff: 2x the time left at each consecutive 429, capped at 5 min.
+            # Rate limits do NOT count toward the circuit breaker.
             with cls._shared_lock:
-                cls._provider_cooldown_until[provider] = time.time() + wait
-            log.error("Provider %s auth failure - marking unavailable for %.0fs", provider, wait)
-            cls._record_failure(provider)
-        elif cat == ErrorCategory.QUOTA_EXHAUSTED:
-            wait = cd or 3600
-            with cls._shared_lock:
-                cls._provider_cooldown_until[provider] = time.time() + wait
-            log.warning("Provider %s quota exhausted - cooldown %.0fs", provider, wait)
-            cls._record_failure(provider)
-        elif cat == ErrorCategory.RATE_LIMIT:
-            retry_after = _extract_retry_after(exc) or cd or default_cooldown
-            # Exponential backoff: 2x each consecutive 429, capped at 5 min
-            with cls._shared_lock:
-                prev_cd = cls._provider_cooldown_until.get(provider, 0.0)
-                prev_remaining = max(0, prev_cd - time.time())
-                wait_s = max(retry_after, min(prev_remaining * 2, 300.0))
-                cls._provider_cooldown_until[provider] = time.time() + wait_s
-            log.warning("Provider %s rate-limited (429) - cooling down %.0fs", provider, wait_s)
-            # Rate limits do NOT count toward circuit breaker
-        elif cat == ErrorCategory.MODEL_NOT_FOUND:
-            wait = cd or 120
-            with cls._shared_lock:
-                cls._provider_cooldown_until[provider] = time.time() + wait
-            log.warning("Provider %s model not found - cooldown %.0fs", provider, wait)
-            cls._record_failure(provider)
-        elif cat in (ErrorCategory.TIMEOUT, ErrorCategory.SERVER_ERROR):
-            wait = cd or 30
-            with cls._shared_lock:
-                cls._provider_cooldown_until[provider] = time.time() + wait
-            log.warning("Provider %s transient error (%s) - cooldown %.0fs", provider, cat, wait)
+                left = max(0.0, cls._provider_cooldown_until.get(provider, 0.0) - time.time())
+            seconds = max(_extract_retry_after(exc) or seconds, min(left * 2, 300.0))
+        cls._set_cooldown(provider, seconds)
+        log.log(logging.ERROR if category == ErrorCategory.AUTH_FAILURE else logging.WARNING,
+                "Provider %s: %s - cooldown %.0fs", provider, category, seconds)
+        if category != ErrorCategory.RATE_LIMIT:
             cls._record_failure(provider)
 
     @classmethod
@@ -263,165 +236,99 @@ class AIClient:
         with cls._shared_lock:
             return cls._provider_cooldown_until.get(provider, 0.0) > time.time()
 
-    def _get_failover_chain(self, start_provider: str) -> List[str]:
-        fallbacks = getattr(self, "_fallbacks", self.DEFAULT_FAILOVER)
-        chain = [p for p in fallbacks if p != start_provider]
-        return [start_provider] + chain
+    # --- Routing ---
+
+    def _route(self, provider: str) -> tuple:
+        """(API key, base URL) of a provider."""
+        if provider not in self.PROVIDER_MODELS:
+            raise ValueError(f"Unknown provider {provider}")
+        return getattr(self, f"{provider}_api_key"), getattr(self, f"{provider}_base_url")
 
     def _provider_enabled(self, provider: str) -> bool:
-        """Configured route or a configured fallback, and its credential exists."""
-        if provider != getattr(self, "_provider", None) and                 provider not in getattr(self, "_fallbacks", self.DEFAULT_FAILOVER):
-            return False
-        keys = {"opencode": "opencode_api_key", "nvidia": "nvidia_api_key",
-                "groq": "groq_api_key", "deepseek": "deepseek_api_key"}
-        if provider in ("local", "openrouter"):
-            return True
-        return bool(getattr(self, keys.get(provider, ""), None))
+        """In the failover chain, known, and with a credential."""
+        return (provider in self._get_failover_chain() and provider in self.PROVIDER_MODELS
+                and bool(self._route(provider)[0]))
 
-    def _select_model_for_provider(self, provider: str, prefer_model: Optional[str] = None) -> str:
-        models = self.PROVIDER_MODELS.get(provider, [])
-        if not models:
+    def _get_failover_chain(self) -> List[str]:
+        return [self._provider] + [p for p in self._fallbacks if p != self._provider]
+
+    def _model_for(self, provider: str) -> str:
+        """The configured model on its own route; any known model of a fallback route."""
+        models = self.PROVIDER_MODELS[provider]
+        if provider == self._provider or self._model in models:
             return self._model
-        if prefer_model and prefer_model in models:
-            return prefer_model
-        if self._model in models:
-            return self._model
-        import random as _random
-        return _random.choice(models)
+        return random.choice(models)
 
-    def _call_provider(self, provider: str, prompt: str, system_instruction: Optional[str] = None,
-                       prefer_model: Optional[str] = None, reasoning_effort: Optional[str] = None) -> str:
-        old_provider = self._provider
-        old_model = self._model
-        old_reasoning = self._reasoning_effort
-        chosen_model = self._select_model_for_provider(provider, prefer_model=prefer_model)
-        self._provider = provider
-        self._model = chosen_model
-        if reasoning_effort:
-            self._reasoning_effort = reasoning_effort
-        log.debug("Routing call to %s/%s", provider, chosen_model)
-        try:
-            if provider == "opencode":
-                return self.generate_opencode(prompt, system_instruction)
-            elif provider == "openrouter":
-                return self.generate_openrouter(prompt, system_instruction)
-            elif provider == "nvidia":
-                return self.generate_nvidia(prompt, system_instruction)
-            elif provider == "groq":
-                return self.generate_groq(prompt, system_instruction)
-            elif provider == "deepseek":
-                return self.generate_deepseek(prompt, system_instruction)
-            elif provider == "local":
-                return self.generate_local(prompt, system_instruction)
-            else:
-                raise ValueError(f"Unknown provider {provider}")
-        finally:
-            self._provider = old_provider
-            self._model = old_model
-            self._reasoning_effort = old_reasoning
+    @staticmethod
+    def _messages(prompt: str, system_instruction: Optional[str]) -> List[dict]:
+        system = [{"role": "system", "content": system_instruction}] if system_instruction else []
+        return system + [{"role": "user", "content": prompt}]
 
-    def _log_cost(self, provider: str, model: str, input_chars: int, output_chars: int):
-        in_tokens = input_chars // 4
-        out_tokens = output_chars // 4
-        rates = {
-            "opencode": {"in": 0.0, "out": 0.0},
-            "openrouter": {"in": 0.0, "out": 0.0},
-            "nvidia": {"in": 0.07, "out": 0.07},
-            "ollama": {"in": 0.0, "out": 0.0},
-            "local": {"in": 0.0, "out": 0.0},
-        }
-        rate = rates.get(provider, {"in": 0.50, "out": 0.50})
-        cost = (in_tokens * rate["in"] + out_tokens * rate["out"]) / 1_000_000
-        log.debug("LLM cost: %s/%s input=%d output=%d est=$%.6f",
-                 provider, model, in_tokens, out_tokens, cost,
-                 extra={"stage": "llm_cost", "metadata": {"provider": provider, "model": model, "cost": cost}})
+    # --- Free text ---
 
-    def generate_text(self, prompt: str, system_instruction: Optional[str] = None,
-                      prefer_model: Optional[str] = None,
-                      prefer_provider: Optional[str] = None) -> str:
-        """Text generation with error-classified failover.
+    def _complete(self, provider: str, prompt: str, system_instruction: Optional[str] = None) -> str:
+        """One text call on one provider."""
+        key, base_url = self._route(provider)
+        model = self._model_for(provider)
+        self._last_provider, self._last_model = provider, model
+        options, kwargs = {}, {}
+        if provider == "local":
+            options = {"timeout": self.local_timeout, "max_retries": 0}
+            kwargs = {"extra_body": {"chat_template_kwargs": {"enable_thinking": self.local_thinking}}}
+        start = time.monotonic()
+        with OpenAI(api_key=key, base_url=base_url, **options) as client:
+            response = client.chat.completions.create(
+                model=model, messages=self._messages(prompt, system_instruction), temperature=0.7,
+                max_tokens=4096 if provider == "groq" else 8192, **kwargs)
+        duration_ms = int((time.monotonic() - start) * 1000)
+        tokens = getattr(getattr(response, "usage", None), "total_tokens", 0)
+        log.info("LLM: %s/%s (%dms, %d tokens)", provider, model, duration_ms, tokens,
+                 extra={"stage": "llm_generate", "duration_ms": duration_ms,
+                        "metadata": {"provider": provider, "model": model, "tokens": tokens}})
+        choice = response.choices[0]
+        text = choice.message.content
+        if not text and provider == "opencode":  # some of its models answer only there
+            text = getattr(choice.message, "reasoning_content", None)
+        if not (text or "").strip():
+            raise ValueError(f"{provider}/{model} returned empty (finish_reason={choice.finish_reason})")
+        return text.strip()
 
-        Error handling policy (hardcoded):
-        - 429: respect Retry-After, retry same provider
-        - quota/billing: mark unavailable, next provider
-        - model not found: next compatible model/provider
-        - timeout/server: retry once then fallback
-        - auth: fail fast, no retry
+    def generate_text(self, prompt: str, system_instruction: Optional[str] = None) -> str:
+        """Text on the configured provider, then on the configured fallbacks.
+
+        Two rounds. A provider that fails gets the cooldown of its error class, so the
+        second round only meets the ones that may work now. Only auth failures: stop at once.
         """
         ai_cfg = load_config().get("ai", {})
-        base_delay = float(ai_cfg.get("retry_base_delay_seconds", 2.0))
-        max_delay = float(ai_cfg.get("retry_max_delay_seconds", 30.0))
-
-        chain = self._get_failover_chain(prefer_provider or self._provider)
-
-        available_chain = [p for p in chain if self._provider_enabled(p)]
-
-        errors = []
-        retryable_seen = False
-        fatal_seen = False
-        for provider in available_chain:
-            if not self._check_and_consume_token(provider):
-                log.info("Skipping provider %s (rate-limited or circuit-breaker cooldown)", provider)
-                continue
-
-            try:
-                res = self._call_provider(provider, prompt, system_instruction, prefer_model=prefer_model)
-                if res:
-                    self._record_success(provider)
-                    self._log_cost(provider, self.get_used_model(), len(prompt) + len(system_instruction or ""), len(res))
-                    log.info("LLM ok via %s/%s (primary round)", provider, self.get_used_model())
-                    return res
-            except Exception as e:
-                cat = classify_error(e)
-                retryable_seen = retryable_seen or cat in (ErrorCategory.RATE_LIMIT, ErrorCategory.TIMEOUT, ErrorCategory.SERVER_ERROR)
-                if cat == ErrorCategory.AUTH_FAILURE:
-                    fatal_seen = True
-                    log.error("Auth failure on %s — will not retry this provider", provider)
-                self._note_provider_error(provider, e)
-                log.warning("Provider %s failed (%s): %s", provider, cat, e)
-                errors.append(f"{provider} [{cat}]: {e}")
-
-        # If only auth failures occurred, fail fast — no backoff, no retry round
-        if fatal_seen and not retryable_seen:
-            raise RuntimeError(f"Auth failures detected — stopping. Errors: {'; '.join(errors)}")
-
-        # Backoff once before retry round, only if failures were transient
-        if retryable_seen:
-            delay = min(max_delay, base_delay)
-            log.info("Transient LLM errors - backing off %.1fs before retry round", delay)
-            time.sleep(delay)
-
-        # Retry round: ignore token bucket but still respect provider cooldowns
-        for provider in available_chain:
-            try:
-                if self._in_cooldown(provider):
-                    log.info("Retry round: skipping %s (still in cooldown)", provider)
+        chain = [p for p in self._get_failover_chain() if self._provider_enabled(p)]
+        errors, categories = [], set()
+        for retry in (False, True):
+            if retry:
+                if ErrorCategory.AUTH_FAILURE in categories and not categories & _TRANSIENT:
+                    raise RuntimeError(f"Auth failures detected — stopping. Errors: {'; '.join(errors)}")
+                if categories & _TRANSIENT:
+                    delay = min(float(ai_cfg.get("retry_max_delay_seconds", 30.0)),
+                                float(ai_cfg.get("retry_base_delay_seconds", 2.0)))
+                    log.info("Transient LLM errors - backing off %.1fs before retry round", delay)
+                    time.sleep(delay)
+            for provider in chain:
+                # The retry round ignores the token bucket but still respects cooldowns.
+                if self._in_cooldown(provider) if retry else not self._check_and_consume_token(provider):
+                    log.info("Skipping provider %s (rate-limited or in cooldown)", provider)
                     continue
-                res = self._call_provider(provider, prompt, system_instruction, prefer_model=prefer_model)
-                if res:
+                try:
+                    text = self._complete(provider, prompt, system_instruction)
                     self._record_success(provider)
-                    self._log_cost(provider, self.get_used_model(), len(prompt) + len(system_instruction or ""), len(res))
-                    log.info("LLM ok via %s/%s (retry round)", provider, self.get_used_model())
-                    return res
-            except Exception as e:
-                cat = classify_error(e)
-                if cat == ErrorCategory.AUTH_FAILURE:
-                    log.error("Auth failure on %s retry — skipping", provider)
-                    continue
-                self._note_provider_error(provider, e)
-                log.warning("Provider %s failed on retry (%s): %s", provider, cat, e)
-                errors.append(f"{provider} (retry) [{cat}]: {e}")
-
-        # Local fallback
-        try:
-            log.info("All primary LLM providers failed, attempting Ollama...")
-            res = self.generate_ollama(prompt, system_instruction)
-            if res:
-                return res
-        except Exception as e:
-            errors.append(f"ollama: {e}")
-
+                    return text
+                except Exception as e:
+                    category = classify_error(e)
+                    categories.add(category)
+                    self._note_provider_error(provider, e)
+                    log.warning("Provider %s failed (%s): %s", provider, category, e)
+                    errors.append(f"{provider} [{category}]: {e}")
         raise RuntimeError(f"All LLM providers failed. Errors: {'; '.join(errors)}")
+
+    # --- Strict JSON ---
 
     def generate_json(self, prompt: str, system_instruction: Optional[str] = None, *,
                       reasoning_effort: Optional[str] = None, max_tokens: int = 16384,
@@ -449,27 +356,14 @@ class AIClient:
         substitute reasoning_content for an incomplete or empty final answer.
         """
         provider, model = self._provider, self._model
-        routes = {
-            "deepseek": (self.deepseek_api_key, self.deepseek_base_url),
-            "opencode": (self.opencode_api_key, self.opencode_base_url),
-            "openrouter": (os.getenv("OPENROUTER_API_KEY"), "https://openrouter.ai/api/v1"),
-            "nvidia": (self.nvidia_api_key, self.nvidia_base_url),
-            "groq": (self.groq_api_key, self.groq_base_url),
-            "local": (self.local_api_key, self.local_base_url),
-        }
-        if provider not in routes:
-            raise ValueError(f"Strict JSON is unsupported for configured provider {provider}")
-        key, base_url = routes[provider]
+        key, base_url = self._route(provider)
         if not key:
             raise ValueError(f"{provider} API key required for strict JSON")
         if not self._check_and_consume_token(provider, model):
             raise RuntimeError(f"{provider}/{model} is rate-limited or in cooldown")
-        messages = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
+        self._last_provider, self._last_model = provider, model
         kwargs = {
-            "model": model, "messages": messages,
+            "model": model, "messages": self._messages(prompt, system_instruction),
             "response_format": {"type": "json_object"}, "max_tokens": max_tokens,
         }
         from utils import llm_gate
@@ -504,7 +398,6 @@ class AIClient:
             timeout = max(timeout, self.local_timeout)
         else:
             caller_timeout = timeout
-        self._last_provider, self._last_model = provider, model
 
         def _send(request_timeout: float) -> str:
             start = time.monotonic()
@@ -534,419 +427,3 @@ class AIClient:
         params = {k: v for k, v in kwargs.items() if k not in ("messages", "model")}
         return gate_scope.call(model=model, system=system_instruction, prompt=prompt, params=params,
                                send=_send, default_budget_s=caller_timeout)
-
-    def _all_models(self, prefer_provider: Optional[str] = None,
-                    prefer_model: Optional[str] = None) -> List[tuple]:
-        import random as _random
-        models = []
-        for p, ms in self.PROVIDER_MODELS.items():
-            if p == "opencode" and not self.opencode_api_key:
-                continue
-            if p == "nvidia" and not self.nvidia_api_key:
-                continue
-            if p == "groq" and not self.groq_api_key:
-                continue
-            for m in ms:
-                models.append((p, m))
-        _random.shuffle(models)
-        if prefer_provider:
-            preferred = [x for x in models if x[0] == prefer_provider]
-            others = [x for x in models if x[0] != prefer_provider]
-            models = preferred + others
-        if prefer_model:
-            exact = [x for x in models if x[1] == prefer_model]
-            rest = [x for x in models if x[1] != prefer_model]
-            models = exact + rest
-        return models
-
-    def generate_fastest_first(self, prompt: str, system_instruction: Optional[str] = None,
-                               prefer_provider: Optional[str] = None,
-                               prefer_model: Optional[str] = None) -> str:
-        all_models = self._all_models(prefer_provider=prefer_provider, prefer_model=prefer_model)
-        runnable = [(p, m) for p, m in all_models if self._check_and_consume_token(p, m)]
-        if not runnable:
-            log.info("Racer: no API-keyed providers available - falling back to Ollama")
-            return self.generate_ollama(prompt, system_instruction)
-
-        def make_call(p, m):
-            thread_client = AIClient()
-            thread_client._provider = p
-            thread_client._model = m
-            fn = getattr(thread_client, f"generate_{p}")
-            return fn(prompt, system_instruction)
-
-        log.info("Racer: racing %d models simultaneously: %s",
-                 len(runnable), ", ".join(f"{p}/{m}" for p, m in runnable))
-
-        default_timeout = float(load_config().get("ai", {}).get("race_tier_timeout_seconds", 45.0))
-        deadline = time.monotonic() + max(
-            self.MODEL_TIMEOUTS.get(m, default_timeout) for _, m in runnable
-        )
-
-        with ThreadPoolExecutor(max_workers=len(runnable)) as exc:
-            fut_map = {exc.submit(make_call, p, m): (p, m) for p, m in runnable}
-            pending = set(fut_map)
-            while pending:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    break
-                done, pending = wait(pending, timeout=remaining, return_when=FIRST_COMPLETED)
-                if not done:
-                    continue
-                for fut in done:
-                    p, m = fut_map[fut]
-                    try:
-                        text = fut.result()
-                    except Exception as e:
-                        self._note_provider_error(p, e)
-                        log.warning("Racer %s/%s failed: %s", p, m, e)
-                        continue
-                    if text and text.strip() and "API key missing" not in text:
-                        self._record_success(p)
-                        self._last_provider = p
-                        self._last_model = m
-                        log.info("Racer winner: %s/%s", p, m)
-                        for f in pending:
-                            f.cancel()
-                        return text.strip()
-            for f in pending:
-                f.cancel()
-
-        log.warning("Racer: all available models failed or timed out")
-        return ""
-
-    # --- OPENCODE GO ---
-
-    def generate_opencode(self, prompt: str, system_instruction: Optional[str] = None) -> str:
-        """Generate via OpenCode Go (mimo-v2.5-pro primary, $0 with Go subscription)."""
-        if not self.opencode_api_key:
-            raise ValueError("OpenCode Zen API key missing")
-        client = OpenAI(api_key=self.opencode_api_key, base_url=self.opencode_base_url)
-        messages = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
-        self._last_provider = "opencode"
-        self._last_model = self._model
-        t0 = time.monotonic()
-        
-        # O1/O3 models and deepseek reasoning models support reasoning_effort
-        kwargs = {
-            "model": self._model,
-            "messages": messages,
-            "temperature": 0.7,
-            "max_tokens": 8192,
-        }
-        if self._reasoning_effort:
-            kwargs["reasoning_effort"] = self._reasoning_effort
-            # Reasoning models often require temperature=1 or do not support it
-            if "o1" in self._model or "o3" in self._model:
-                kwargs.pop("temperature", None)
-            
-        response = client.chat.completions.create(**kwargs)
-        duration_ms = int((time.monotonic() - t0) * 1000)
-        tokens = getattr(response.usage, "total_tokens", 0) if getattr(response, "usage", None) else 0
-        log.info("LLM: opencode/%s (%dms, %d tokens)", self._model, duration_ms, tokens,
-                 extra={"stage": "llm_generate", "duration_ms": duration_ms,
-                        "metadata": {"provider": "opencode", "model": self._model, "tokens": tokens}})
-        content = response.choices[0].message.content
-        # Some reasoning models put output in reasoning_content only
-        if not content and hasattr(response.choices[0].message, "reasoning_content"):
-            reasoning = response.choices[0].message.reasoning_content
-            if reasoning:
-                content = reasoning
-        if content is None:
-            raise ValueError(f"OpenCode returned empty (finish_reason={response.choices[0].finish_reason})")
-        return content.strip()
-
-    # --- OpenRouter (free tier fallback) ---
-
-    def generate_openrouter(self, prompt: str, system_instruction: Optional[str] = None) -> str:
-        """Generate via OpenRouter (free tier models). Always available as last-resort fallback."""
-        api_key = os.environ.get("OPENROUTER_API_KEY", "")
-        client = OpenAI(api_key=api_key, base_url="https://openrouter.ai/api/v1")
-        messages = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
-        self._last_provider = "openrouter"
-        self._last_model = self._model
-        t0 = time.monotonic()
-        response = client.chat.completions.create(
-            model=self._model, messages=messages, temperature=0.7, max_tokens=8192,
-        )
-        duration_ms = int((time.monotonic() - t0) * 1000)
-        tokens = getattr(response.usage, "total_tokens", 0) if getattr(response, "usage", None) else 0
-        log.info("LLM: openrouter/%s (%dms, %d tokens)", self._model, duration_ms, tokens,
-                 extra={"stage": "llm_generate", "duration_ms": duration_ms,
-                        "metadata": {"provider": "openrouter", "model": self._model, "tokens": tokens}})
-        content = response.choices[0].message.content
-        if content is None:
-            raise ValueError(f"OpenRouter returned empty (finish_reason={response.choices[0].finish_reason})")
-        return content.strip()
-
-    # --- NVIDIA ---
-
-    def generate_nvidia(self, prompt: str, system_instruction: Optional[str] = None) -> str:
-        if not self.nvidia_api_key:
-            raise ValueError("NVIDIA API key missing")
-        client = OpenAI(api_key=self.nvidia_api_key, base_url=self.nvidia_base_url)
-        messages = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
-        self._last_provider = "nvidia"
-        self._last_model = self._model
-        t0 = time.monotonic()
-        response = client.chat.completions.create(
-            model=self._model, messages=messages, temperature=0.7, max_tokens=8192,
-        )
-        duration_ms = int((time.monotonic() - t0) * 1000)
-        tokens = getattr(response.usage, "total_tokens", 0) if getattr(response, "usage", None) else 0
-        log.info("LLM: nvidia/%s (%dms, %d tokens)", self._model, duration_ms, tokens,
-                 extra={"stage": "llm_generate", "duration_ms": duration_ms,
-                        "metadata": {"provider": "nvidia", "model": self._model, "tokens": tokens}})
-        content = response.choices[0].message.content
-        if content is None:
-            raise ValueError(f"NVIDIA returned empty (finish_reason={response.choices[0].finish_reason})")
-        return content.strip()
-
-    # --- GROQ ---
-
-    def generate_groq(self, prompt: str, system_instruction: Optional[str] = None) -> str:
-        """Generate via Groq (fast inference, strict TPM limits).
-
-        Groq has ~6K TPM on free tier. Rate limit is handled by the
-        per-provider token bucket (capacity=10, refill=0.15/s).
-        """
-        if not self.groq_api_key:
-            raise ValueError("Groq API key missing")
-        client = OpenAI(api_key=self.groq_api_key, base_url=self.groq_base_url)
-        messages = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
-        self._last_provider = "groq"
-        self._last_model = self._model
-        t0 = time.monotonic()
-        response = client.chat.completions.create(
-            model=self._model, messages=messages, temperature=0.7, max_tokens=4096,
-        )
-        duration_ms = int((time.monotonic() - t0) * 1000)
-        tokens = getattr(response.usage, "total_tokens", 0) if getattr(response, "usage", None) else 0
-        log.info("LLM: groq/%s (%dms, %d tokens)", self._model, duration_ms, tokens,
-                 extra={"stage": "llm_generate", "duration_ms": duration_ms,
-                        "metadata": {"provider": "groq", "model": self._model, "tokens": tokens}})
-        content = response.choices[0].message.content
-        if content is None:
-            raise ValueError(f"Groq returned empty (finish_reason={response.choices[0].finish_reason})")
-        return content.strip()
-
-    # --- DeepSeek ---
-
-    def generate_deepseek(self, prompt: str, system_instruction: Optional[str] = None) -> str:
-        if not self.deepseek_api_key:
-            raise ValueError("DeepSeek API key missing")
-        client = OpenAI(api_key=self.deepseek_api_key, base_url=self.deepseek_base_url)
-        messages = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
-        self._last_provider = "deepseek"
-        self._last_model = self._model
-        api_model = self._model
-        t0 = time.monotonic()
-        response = client.chat.completions.create(
-            model=api_model, messages=messages, temperature=0.7, max_tokens=8192,
-        )
-        duration_ms = int((time.monotonic() - t0) * 1000)
-        tokens = getattr(response.usage, "total_tokens", 0) if getattr(response, "usage", None) else 0
-        log.info("LLM: deepseek/%s (%dms, %d tokens)", self._model, duration_ms, tokens,
-                 extra={"stage": "llm_generate", "duration_ms": duration_ms,
-                        "metadata": {"provider": "deepseek", "model": self._model, "tokens": tokens}})
-        content = response.choices[0].message.content
-        if content is None:
-            raise ValueError(f"DeepSeek returned empty (finish_reason={response.choices[0].finish_reason})")
-        return content.strip()
-
-    # --- Local (llama-swap / llama.cpp) ---
-
-    def generate_local(self, prompt: str, system_instruction: Optional[str] = None) -> str:
-        client = OpenAI(api_key=self.local_api_key, base_url=self.local_base_url,
-                        timeout=self.local_timeout, max_retries=0)
-        messages = []
-        if system_instruction:
-            messages.append({"role": "system", "content": system_instruction})
-        messages.append({"role": "user", "content": prompt})
-        model = self._model if self._model in self.PROVIDER_MODELS["local"] else self.local_model
-        self._last_provider, self._last_model = "local", model
-        t0 = time.monotonic()
-        response = client.chat.completions.create(
-            model=model, messages=messages, temperature=0.7, max_tokens=8192,
-            extra_body={"chat_template_kwargs": {"enable_thinking": self.local_thinking}},
-        )
-        duration_ms = int((time.monotonic() - t0) * 1000)
-        tokens = getattr(response.usage, "total_tokens", 0) if getattr(response, "usage", None) else 0
-        log.info("LLM: local/%s (%dms, %d tokens)", model, duration_ms, tokens,
-                 extra={"stage": "llm_generate", "duration_ms": duration_ms,
-                        "metadata": {"provider": "local", "model": model, "tokens": tokens}})
-        content = response.choices[0].message.content
-        if not content:
-            raise ValueError(f"Local model returned empty (finish_reason={response.choices[0].finish_reason})")
-        return content.strip()
-
-    def get_used_provider(self) -> str:
-        return self._last_provider or self._provider
-
-    def get_used_model(self) -> str:
-        return self._last_model or self._model
-
-    def get_available_providers(self) -> Dict:
-        available = {}
-        if self.opencode_api_key:
-            available["opencode"] = self.PROVIDER_MODELS["opencode"]
-        available["openrouter"] = self.PROVIDER_MODELS["openrouter"]  # always available
-        if self.nvidia_api_key:
-            available["nvidia"] = self.PROVIDER_MODELS["nvidia"]
-        if self.groq_api_key:
-            available["groq"] = self.PROVIDER_MODELS["groq"]
-        if self.deepseek_api_key:
-            available["deepseek"] = self.PROVIDER_MODELS["deepseek"]
-        if self._provider_enabled("local"):
-            available["local"] = self.PROVIDER_MODELS["local"]
-        return available
-
-    # --- SEO-SPECIFIC (restricted to OpenCode Go) ---
-
-    # Models trusted for SEO, in priority order.
-    # nvidia/groq produce generic low-quality SEO — NEVER used.
-    # qwen3.7-max excluded: returns 401 "not supported for format oa-compat"
-    SEO_PREFERRED_MODELS = [
-        ("deepseek", "deepseek-v4-pro"),
-        ("opencode", "mimo-v2.5-pro"),
-        ("opencode", "deepseek-v4-pro"),
-    ]
-
-    def generate_seo_text(self, prompt: str, system_instruction: Optional[str] = None, reasoning_effort: Optional[str] = None) -> str:
-        """Generate text for SEO using ONLY OpenCode Go models.
-
-        Priority: qwen3.7-max → mimo-v2.5-pro → deepseek-v4-pro.
-        Never falls back to nvidia, groq, or ollama — bad SEO is worse
-        than retrying later.
-
-        Raises:
-            RuntimeError: If all OpenCode Go models fail.
-        """
-        preferred = list(self.SEO_PREFERRED_MODELS)
-        if getattr(self, "_provider", None) == "local":
-            preferred.insert(0, ("local", self._model))
-        available = [(provider, model) for provider, model in preferred
-                     if provider in ("local", "deepseek", "opencode") and self._provider_enabled(provider)]
-        if not available:
-            raise RuntimeError("No SEO route: ai.provider=local or a DeepSeek/OpenCode API key required")
-        call_options = {"reasoning_effort": reasoning_effort} if reasoning_effort else {}
-
-        errors = []
-        for provider, model in available:
-            if self._in_cooldown(provider):
-                log.info("SEO: skipping %s/%s (cooldown)", provider, model)
-                continue
-            if not self._check_and_consume_token(provider, model):
-                log.info("SEO: skipping %s/%s (rate-limited)", provider, model)
-                continue
-            try:
-                res = self._call_provider(provider, prompt, system_instruction,
-                                          prefer_model=model, **call_options)
-                if res and res.strip():
-                    self._record_success(provider)
-                    self._last_provider = provider
-                    self._last_model = model
-                    self._log_cost(provider, model,
-                                   len(prompt) + len(system_instruction or ""),
-                                   len(res))
-                    log.info("SEO LLM ok via %s/%s", provider, model)
-                    return res.strip()
-            except Exception as e:
-                self._note_provider_error(provider, e)
-                log.warning("SEO: %s/%s failed: %s", provider, model, e)
-                errors.append(f"{provider}/{model}: {e}")
-
-        # Retry round (ignore token bucket, respect cooldowns)
-        for provider, model in available:
-            if self._in_cooldown(provider):
-                continue
-            try:
-                log.info("SEO Retry: %s/%s", provider, model)
-                res = self._call_provider(provider, prompt, system_instruction,
-                                          prefer_model=model, **call_options)
-                if res and res.strip():
-                    self._record_success(provider)
-                    self._last_provider = provider
-                    self._last_model = model
-                    log.info("SEO LLM ok via %s/%s (retry)", provider, model)
-                    return res.strip()
-            except Exception as e:
-                self._note_provider_error(provider, e)
-                errors.append(f"{provider}/{model} (retry): {e}")
-
-        raise RuntimeError(
-            f"SEO generation failed — all models exhausted. "
-            f"Errors: {'; '.join(errors)}"
-        )
-
-    def generate_image(self, prompt: str, output_path: str) -> bool:
-        return False
-
-    # --- OLLAMA ---
-
-    def generate_ollama(self, prompt: str, system_instruction: Optional[str] = None) -> str:
-        full_prompt = prompt
-        if system_instruction:
-            full_prompt = f"System: {system_instruction}\n\nUser: {prompt}"
-        payload = {"model": "llama3.2", "prompt": full_prompt, "stream": False}
-        try:
-            response = requests.post(self.ollama_url, json=payload, timeout=120)
-            response.raise_for_status()
-            data = response.json()
-            return data.get("response", "").strip()
-        except requests.ConnectionError:
-            raise ConnectionError("Ollama connection refused")
-        except requests.Timeout:
-            raise TimeoutError("Ollama request timed out (>120s)")
-        except requests.HTTPError as e:
-            raise RuntimeError(f"Ollama HTTP error: {e}")
-        except Exception as e:
-            raise RuntimeError(f"Ollama error: {e}")
-
-    # --- PARALLEL TEST ---
-
-    def compare_models(self, prompt: str, system_instruction: Optional[str] = None) -> Dict:
-        providers = {
-            "nvidia": lambda: self.generate_nvidia(prompt, system_instruction),
-            "ollama": lambda: self.generate_ollama(prompt, system_instruction),
-        }
-        results = {}
-        with ThreadPoolExecutor(max_workers=len(providers)) as executor:
-            futures = {executor.submit(fn): name for name, fn in providers.items()}
-            for future in as_completed(futures):
-                name = futures[future]
-                try:
-                    output = future.result()
-                    results[name] = {"success": True, "response": output}
-                except Exception as e:
-                    results[name] = {"success": False, "error": str(e)}
-        return results
-
-
-if __name__ == "__main__":
-    ai = AIClient()
-    prompt = "Explain black holes in simple words"
-    results = ai.compare_models(prompt)
-    for provider, data in results.items():
-        print("\n" + "=" * 80)
-        print(f"PROVIDER: {provider.upper()}")
-        print("=" * 80)
-        if data["success"]:
-            print(data["response"])
-        else:
-            print("ERROR:", data["error"])

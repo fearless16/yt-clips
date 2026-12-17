@@ -250,7 +250,7 @@ def test_missing_recording_stops_before_paid_work(monkeypatch):
 
 def test_gameplay_review_cannot_reuse_portrait_checks_or_ignore_withdrawal(tmp_path):
     from automation.cricket_gameplay import load_library, select_gameplay, credit_text
-    from automation.release_review import _artifacts, required_checks
+    from automation.release_review import _gameplay_artifacts, is_gameplay
     from PIL import Image
     manifest, payload = library(tmp_path)
     selected = select_gameplay(load_library(manifest), 3, "moment")
@@ -262,14 +262,14 @@ def test_gameplay_review_cannot_reuse_portrait_checks_or_ignore_withdrawal(tmp_p
     (tmp_path/"clip_qc.json").write_text("{}")
     (tmp_path/"clip_metadata.json").write_text(json.dumps({"title": "fixture", "description": credit_text(selected)}))
     (tmp_path/"clip_gameplay.json").write_text(json.dumps({"selection": selected, "media_sha256": digest(clip)}))
-    assert "gameplay_rights_and_attribution" in required_checks(clip)
-    artifacts = _artifacts(clip, source)
-    assert {"gameplay", "gameplay_manifest", "gameplay_recording", "gameplay_publisher_permission",
+    assert is_gameplay(clip)
+    artifacts = _gameplay_artifacts(clip, local_draft=False)
+    assert {"gameplay_manifest", "gameplay_recording", "gameplay_publisher_permission",
             "gameplay_recording_permission"} <= artifacts.keys()
     payload["assets"][0]["status"] = "WITHDRAWN"
     manifest.write_text(json.dumps(payload), encoding="utf-8")
     with pytest.raises(ValueError, match="APPROVED"):
-        _artifacts(clip, source)
+        _gameplay_artifacts(clip, local_draft=False)
 
 
 def test_generated_metadata_includes_gameplay_credit_before_review(monkeypatch, tmp_path):
@@ -289,7 +289,7 @@ def test_generated_metadata_includes_gameplay_credit_before_review(monkeypatch, 
 def test_real_two_moment_batch_routes_through_renderer_qc_and_sidecars(tmp_path, monkeypatch):
     import export
     from automation.cricket_gameplay import count_distinct_exports
-    from automation.release_review import required_checks
+    from automation.release_review import is_gameplay
     source, gameplay = tmp_path/"source.mp4", tmp_path/"game.mp4"
     for path, pattern, frequency in ((source, "testsrc2=s=640x360:r=30:d=10", 440),
                                      (gameplay, "testsrc2=s=640x360:r=30:d=10", 1200)):
@@ -325,5 +325,5 @@ def test_real_two_moment_batch_routes_through_renderer_qc_and_sidecars(tmp_path,
         edit = json.loads(clip.with_name(clip.stem+"_edit.json").read_text())
         assert edit["composition"] == "cricket-gameplay-split-v1"
         assert edit["timeline"][0]["speed"] == 1
-        assert "gameplay_rights_and_attribution" in required_checks(clip)
+        assert is_gameplay(clip)
         assert not clip.with_name(clip.stem+"_review.json").exists()  # never forge owner approval

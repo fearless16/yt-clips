@@ -3,7 +3,7 @@
 import sys
 import time
 from pathlib import Path
-from unittest.mock import patch, MagicMock
+from unittest.mock import MagicMock
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -113,46 +113,3 @@ class TestExponentialBackoff:
         # Both should have set cooldowns
         cd1 = AIClient._provider_cooldown_until.get("opencode", 0)
         assert cd1 > time.time(), "Cooldown should be set after 429"
-
-
-class TestSEOModelRotation:
-    """SEO should rotate through models, not hammer the same one."""
-
-    def test_seo_tries_multiple_models(self):
-        """generate_seo_text should attempt different models on retry."""
-        from utils.ai_client import AIClient
-
-        models_tried = []
-
-        def mock_call(provider, prompt, system_instruction, prefer_model=None):
-            models_tried.append(prefer_model)
-            raise Exception("mocked failure")
-
-        client = AIClient.__new__(AIClient)
-        client.opencode_api_key = "test"
-        client.nvidia_api_key = None
-        client.groq_api_key = None
-        client._provider = "opencode"
-        client._model = "qwen3.7-max"
-
-        AIClient._provider_failures = {}
-        AIClient._provider_cooldown_until = {}
-
-        # Patch _call_provider and _in_cooldown
-        with patch.object(AIClient, '_call_provider', side_effect=mock_call), \
-             patch.object(AIClient, '_in_cooldown', return_value=False), \
-             patch.object(AIClient, '_check_and_consume_token', return_value=True):
-            try:
-                client.generate_seo_text("test prompt", "system")
-            except RuntimeError:
-                pass  # Expected - all models fail
-
-        # Should have tried both SEO preferred models
-        assert len(models_tried) >= 2, (
-            f"Expected at least 2 model attempts, got {len(models_tried)}: {models_tried}"
-        )
-        # Should have different models
-        unique_models = set(models_tried)
-        assert len(unique_models) >= 2, (
-            f"Expected at least 2 unique models, got {unique_models}"
-        )

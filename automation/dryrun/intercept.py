@@ -36,10 +36,7 @@ def intercept_externals(video_path: str, calls: StubCalls | None = None):
 
     patches = [
         # AI providers
-        patch("utils.ai_client.AIClient.generate_fastest_first", fake_ai.generate_fastest_first),
         patch("utils.ai_client.AIClient.generate_text", fake_ai.generate_text),
-        patch("utils.ai_client.AIClient.generate_seo_text", fake_ai.generate_seo_text),
-        patch("utils.ai_client.AIClient.generate_image", fake_ai.generate_image),
         patch("utils.ai_client.OpenAI", lambda **_kw: fake_ai.FakeOpenAI(calls.ai_requests)),
         patch("utils.local_llm.ensure_ready", lambda cfg: None),  # no llama-swap in a dry run
         patch("utils.local_llm.release", lambda cfg: False),

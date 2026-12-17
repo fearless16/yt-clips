@@ -6,7 +6,6 @@ Tests verify:
 - SEO quality validation catches low-effort output
 - Removed generic SEOGenerator cannot return
 """
-from unittest.mock import patch
 
 
 
@@ -23,7 +22,7 @@ class TestGroqProvider:
         from utils.ai_client import AIClient
         ai = AIClient()
         ai._fallbacks = list(AIClient.DEFAULT_FAILOVER)  # config may set [] (local-only)
-        chain = ai._get_failover_chain("opencode")
+        chain = ai._get_failover_chain()
         assert "groq" in chain
 
     def test_groq_has_tpm_rate_limit(self):
@@ -31,21 +30,9 @@ class TestGroqProvider:
         from utils.ai_client import AIClient
         ai = AIClient()
         # Groq should have a lower token bucket capacity
-        groq_capacity = ai.PROVIDER_RATE_LIMITS.get("groq", {}).get("capacity")
+        groq_capacity = ai.PROVIDER_RATE_LIMITS["groq"][0]
         assert groq_capacity is not None
         assert groq_capacity <= 15  # Much lower than default 30
-
-    @patch.dict("os.environ", {"GROQ_API_KEY": "test-key"})
-    def test_groq_appears_in_all_models(self):
-        from utils.ai_client import AIClient
-        ai = AIClient()
-        ai.groq_api_key = "test-key"
-        models = ai._all_models()
-        groq_models = [m for p, m in models if p == "groq"]
-        assert len(groq_models) > 0
-
-
-
 
 class TestSEOGeneratorClassRemoved:
     """The old generic wrapper cannot be reintroduced."""

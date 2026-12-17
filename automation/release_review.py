@@ -26,21 +26,13 @@ import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from automation.artifacts import atomic_json, read_metadata
+from automation.artifacts import atomic_json, read_metadata, sha256
 
 
 SCHEMA_VERSION = 2
-MACHINE_CHECKS = ("full_decode", "metadata_valid", "complete_meaning", "source_range", "speech_alignment")
-GAMEPLAY_CHECKS = ("gameplay_rights_and_attribution",)
 # Completeness methods that are not editorial judgement: only a human may release them.
 OWNER_ONLY_METHODS = frozenset({"heuristic_fallback"})
 MODES = ("manual", "auto")
-
-
-def sha256(path: Path) -> str:
-    with Path(path).open("rb") as handle:
-        digest = hashlib.file_digest(handle, "sha256")
-    return digest.hexdigest()
 
 
 def review_path(clip: Path) -> Path:
@@ -68,10 +60,6 @@ def is_gameplay(clip: Path) -> bool:
     export_config = edit.get("export_config") if isinstance(edit.get("export_config"), dict) else {}
     composition = edit.get("composition") or export_config.get("composition")
     return composition in GAMEPLAY_COMPOSITIONS or edit.get("gameplay_layout") is not None
-
-
-def required_checks(clip: Path) -> tuple:
-    return MACHINE_CHECKS + (GAMEPLAY_CHECKS if is_gameplay(clip) else ())
 
 
 def _gameplay_artifacts(clip: Path, *, local_draft: bool) -> dict:
@@ -170,15 +158,6 @@ def _hashes(paths: dict) -> dict:
     return {name: {"path": str(Path(p).resolve()),
                    "sha256": (_source_sha256(p) if name == "source" else sha256(p)) if Path(p).is_file() else None}
             for name, p in paths.items()}
-
-
-def _artifacts(clip: Path, source: Path, *, local_draft: bool = False) -> dict:
-    """Strict hash map of every reviewed artifact; raises ValueError on invalid gameplay rights."""
-    clip, source = Path(clip).resolve(), Path(source).resolve()
-    paths = _base_paths(clip, source)
-    if is_gameplay(clip):
-        paths.update(_gameplay_artifacts(clip, local_draft=local_draft))
-    return _hashes(paths)
 
 
 def _build(clip: Path, source: Path) -> dict:
@@ -311,16 +290,6 @@ def prepare_review(clip: Path, source: Path | None = None, *, mode: str = "manua
                                "approved_at": datetime.now(timezone.utc).isoformat()}
         atomic_json(path, payload)
     return payload
-
-
-def create_review(clip: Path, source: Path) -> dict:
-    """Write a new manual review draft; refuse to replace an existing file."""
-    path = review_path(Path(clip).resolve())
-    if path.exists():
-        raise FileExistsError(f"Review already exists (use reset to rebuild): {path}")
-    if read_metadata(Path(clip)) is None:
-        raise ValueError("Valid, non-failed metadata is required before review")
-    return prepare_review(clip, source)
 
 
 def _errors(clip: Path, payload: dict) -> list[str]:

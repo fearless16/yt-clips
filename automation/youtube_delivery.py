@@ -19,7 +19,7 @@ import numpy as np
 import requests
 from PIL import Image
 
-from automation.artifacts import atomic_json
+from automation.artifacts import atomic_json, sha256
 
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
 THUMBNAIL_SIZES = ("shortsAspectRatio", "maxres", "standard", "high", "medium", "default")
@@ -33,11 +33,6 @@ class DeliveryIncompleteError(RuntimeError):
     def __init__(self, video_id, reason):
         self.video_id = video_id
         super().__init__(f"Delivery incomplete (video_id={video_id or 'unknown'}): {reason}")
-
-
-def sha256(path):
-    with Path(path).open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def thumbnail_path(video):

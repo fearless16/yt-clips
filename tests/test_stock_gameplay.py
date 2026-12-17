@@ -170,7 +170,7 @@ def test_enabled_stock_holds_changed_delivery_evidence(tmp_path, changed):
 
 def test_enabled_stock_rights_are_machine_verified_then_owner_approved(tmp_path):
     from PIL import Image
-    from automation.release_review import create_review, release_status, _artifacts, approve
+    from automation.release_review import prepare_review, release_status, approve
     manifest, _ = stock_library(tmp_path)
     selected = select_gameplay(load_render_library(manifest), 15, "source:1")
     clip, source = tmp_path / "clip.mp4", tmp_path / "source.mp4"
@@ -185,8 +185,7 @@ def test_enabled_stock_rights_are_machine_verified_then_owner_approved(tmp_path)
     clip.with_name("clip_edit.json").write_text(json.dumps({
         "source_path": str(source), "source_start": 0, "source_end": 15,
         "completeness": {"status": "PASS", "method": "text_only", "reason": "synthetic"}}))
-    draft = create_review(clip, source)
-    assert draft["artifacts"] == _artifacts(clip, source)
+    draft = prepare_review(clip, source)
     assert "gameplay_license_evidence" in draft["artifacts"]
     # Licence, manifest hash and on-description credit are verified, not hand-typed.
     assert draft["checks"]["gameplay_rights_and_attribution"]["status"] == "PASS"
@@ -399,7 +398,7 @@ def test_approved_libraries_keep_the_existing_route(tmp_path):
 
 def test_local_review_draft_can_be_created_but_not_released(tmp_path):
     from PIL import Image
-    from automation.release_review import create_review, release_status, _artifacts
+    from automation.release_review import prepare_review, release_status, _gameplay_artifacts
     manifest, _ = review_library(tmp_path)
     selected = select_gameplay(load_render_library(manifest), 15, "source:1")
     clip, source = tmp_path / "clip.mp4", tmp_path / "source.mp4"
@@ -409,7 +408,7 @@ def test_local_review_draft_can_be_created_but_not_released(tmp_path):
     clip.with_name("clip_metadata.json").write_text(json.dumps({"title": "Test", "description": credit_text(selected)}))
     clip.with_name("clip_qc.json").write_text(json.dumps({"status": "PASS", "media_sha256": sha256(clip)}))
     clip.with_name("clip_gameplay.json").write_text(json.dumps({"selection": selected, "media_sha256": sha256(clip)}))
-    draft = create_review(clip, source)
+    draft = prepare_review(clip, source)
     assert "gameplay_license_evidence" in draft["artifacts"]
     assert "gameplay_publisher_permission" not in draft["artifacts"]
     # A review-only library can be drafted but its rights check FAILs for delivery.
@@ -417,7 +416,7 @@ def test_local_review_draft_can_be_created_but_not_released(tmp_path):
     assert check["status"] == "FAIL" and "draft rendering only" in check["evidence"]
     assert release_status(clip)[0] != "READY"
     with pytest.raises(ValueError, match="draft rendering only"):
-        _artifacts(clip, source)
+        _gameplay_artifacts(clip, local_draft=False)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="Real FFmpeg required")

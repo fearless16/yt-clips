@@ -14,14 +14,11 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import urlparse
 
+from automation.artifacts import sha256
+
 RC24_DISCLAIMER = ("This video is subject to the Game’s Terms of Service and was not "
                    "endorsed or sponsored by KRAFTON, Inc.")
 EA_DISCLAIMER = "This project is not endorsed by or affiliated with EA or its licensors."
-
-
-def sha256(path):
-    with Path(path).open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
 
 
 def _text(value, name):

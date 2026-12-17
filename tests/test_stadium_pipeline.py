@@ -179,10 +179,10 @@ def test_unknown_profile_cannot_silently_fall_back(monkeypatch):
 
 
 def test_missing_edit_cannot_hide_gameplay_release_checks(tmp_path):
-    from automation.release_review import required_checks
+    from automation.release_review import is_gameplay
     clip = tmp_path/"clip.mp4"
     clip.with_name("clip_gameplay.json").write_text(json.dumps({"composition":STADIUM_COMPOSITION}))
-    assert "gameplay_rights_and_attribution" in required_checks(clip)
+    assert is_gameplay(clip)
 
 
 def test_explicit_portrait_override_is_forwarded(monkeypatch,tmp_path):
@@ -247,7 +247,7 @@ def test_default_dry_run_really_exercises_stadium_evidence():
 def test_real_two_moment_production_batch_crops_panels_audio_qc_and_release(tmp_path,monkeypatch):
     import export
     from automation.cricket_gameplay import count_distinct_exports
-    from automation.release_review import required_checks, _artifacts
+    from automation.release_review import is_gameplay, _gameplay_artifacts
     from automation.stadium_layout import preflight_assets
     source,game = tmp_path/"source.mp4",tmp_path/"game.mp4"
     patterns = [(source,"color=c=red:s=640x360:r=30:d=8",440),
@@ -282,7 +282,7 @@ def test_real_two_moment_production_batch_crops_panels_audio_qc_and_release(tmp_
         assert json.loads(clip.with_name(clip.stem+"_qc.json").read_text())["status"] == "PASS"
         edit = json.loads(clip.with_name(clip.stem+"_edit.json").read_text())
         assert edit["composition"] == STADIUM_COMPOSITION and edit["timeline"][0]["speed"] == 1
-        assert "gameplay_rights_and_attribution" in required_checks(clip)
+        assert is_gameplay(clip)
         assert not clip.with_name(clip.stem+"_review.json").exists()
         frame = subprocess.run(["ffmpeg","-v","error","-ss","1","-i",str(clip),"-frames:v","1",
             "-f","rawvideo","-pix_fmt","rgb24","-"],capture_output=True,check=True,timeout=20)
@@ -303,10 +303,10 @@ def test_real_two_moment_production_batch_crops_panels_audio_qc_and_release(tmp_
         clip.with_name(clip.stem+"_metadata.json").write_text(json.dumps({"title":"India cricket",
             "description":credit_text(evidence["selection"]),"cover_text":"INDIA CRICKET"}))
         Image.new("RGB",(360,640)).save(clip.with_name(clip.stem+"_thumb.jpg"))
-        bound = _artifacts(clip,source)
+        bound = _gameplay_artifacts(clip, local_draft=False)
         assert {"stadium_overlay","stadium_font","gameplay_manifest"} <= bound.keys()
         changed = copy.deepcopy(evidence)
         changed["design_assets"]["overlay"]["sha256"] = "0"*64
         clip.with_name(clip.stem+"_gameplay.json").write_text(json.dumps(changed))
         with pytest.raises(ValueError,match="artwork/font/crop"):
-            _artifacts(clip,source)
+            _gameplay_artifacts(clip, local_draft=False)
