@@ -28,10 +28,10 @@ description: Exact rules for getting reliable, parseable output from the local Q
 1. Route through `utils/ai_client.py` (`generate_json`). Do not hand-roll `requests` to port 8081.
 2. Short answers with no real choice (hooks, labels, reformatting): `enable_thinking=false` via
    `extra_body={"chat_template_kwargs":{"enable_thinking": False}}` + `response_format` json_schema (strict).
-   Reasoning-heavy planning (editorial discovery, long-form plan): thinking ON, `max_tokens` >= 16384.
+   Reasoning-heavy planning (editorial discovery): thinking ON, `max_tokens` >= 16384.
    Edit-plan picks (`edit_plan.plan_with_llm`): thinking ON with `max_tokens` 8192, and OFF only on the one retry.
 3. Pass `generate_json(..., schema=...)`: the local server enforces it while writing, so ids, styles and
-   tags outside the menu are impossible. Examples: `edit_plan.answer_schema`, `longform/plan.answer_schema`.
+   tags outside the menu are impossible. Examples: `edit_plan.answer_schema`.
    Every prompt contains: the task in one sentence, the exact JSON schema, ONE valid example, and the
    rule "output only that JSON". One task per call.
 4. Never trust a number the model returns. Recompute word counts, durations, indices, and "is this

@@ -1,4 +1,4 @@
-"""Compact standalone CLI for sync, status, and temporal evaluation."""
+"""Compact standalone CLI: sync pulls the shelf and its numbers, status reads the store."""
 
 from __future__ import annotations
 
@@ -7,8 +7,7 @@ import json
 from typing import Sequence
 
 from shorts_intelligence.config import RuntimeConfig
-from shorts_intelligence.learner import BayesianSegmentLearner
-from shorts_intelligence.service import ShortsIntelligence
+from shorts_intelligence.service import sync_shelf
 from shorts_intelligence.store import ShortsStore
 from shorts_intelligence.youtube_source import YouTubeShortsSource
 
@@ -16,7 +15,7 @@ from shorts_intelligence.youtube_source import YouTubeShortsSource
 def build_parser() -> argparse.ArgumentParser:
     """Build the command-line parser."""
     parser = argparse.ArgumentParser(prog="shorts-intelligence")
-    parser.add_argument("command", choices=("sync", "status", "evaluate"))
+    parser.add_argument("command", choices=("sync", "status"))
     parser.add_argument("--config", default="config.yaml")
     parser.add_argument("--pretty", action="store_true")
     return parser
@@ -30,23 +29,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         _print({"status": "disabled"}, args.pretty)
         return 0
     with ShortsStore(config.db_path, channel_id=config.channel_id) as store:
-        source = YouTubeShortsSource(config.source_config())
-        service = ShortsIntelligence(
-            store=store,
-            source=source,
-            learner=BayesianSegmentLearner(config.learner),
-        )
         if args.command == "sync":
-            result = service.sync_and_fit()
-        elif args.command == "evaluate":
-            from shorts_intelligence.evaluation import temporal_holdout
-
-            result = temporal_holdout(
-                store.training_rows(),
-                BayesianSegmentLearner(config.learner),
-            )
+            result = sync_shelf(store, YouTubeShortsSource(config.source_config()))
         else:
-            result = service.status()
+            result = {**store.summary(), "last_snapshot_at": store.last_snapshot_at(),
+                      "production_records": store.production_count()}
     _print(result, args.pretty)
     return 0
 

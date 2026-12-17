@@ -7,7 +7,6 @@ import pytest
 from automation.clip_selection import pipeline
 from shorts_intelligence.bridge import record_exported
 from shorts_intelligence.completeness import completeness_status, completeness_value, set_completeness
-from shorts_intelligence.policy import SelectionPolicy
 from shorts_intelligence.store import ShortsStore
 from utils.config import load_config
 
@@ -31,26 +30,6 @@ def response(complete=True):
     return {"selected": [{"candidate_id": 1, "score": 85, "complete_thought": complete,
                           "reason": "Kohli needs six to win; the retained six finishes the match."}],
             "rejected": []}
-
-
-
-
-@pytest.mark.parametrize("value", [None, "true", "false", 0, 1, [], {}])
-def test_unknown_or_truthy_garbage_never_earns_a_learning_bonus(value):
-    result = SelectionPolicy([], shadow_mode=False).evaluate(duration_seconds=15, complete_thought=value)
-    assert result.eligible is False
-    assert result.reason == "completeness_unverified"
-    assert result.applied_adjustment == 0
-
-
-
-
-
-
-
-
-
-
 
 
 

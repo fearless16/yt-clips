@@ -118,8 +118,7 @@ URL → Source-scoped download (yt-dlp + aria2c)
 - LLM arbiter ke paas candidate ka POORA script hota hai (150-char fragment
   nahi) — self-containedness isi se judge hoti hai.
 - Quality gate real hai: weak batch = zero clips, force-backfill nahi.
-- Learner (`shorts_intelligence.db`) sirf calibrated evidence use karta hai;
-  selection adjustments bounded hain (clip boundaries kabhi nahi badalte).
+- `shorts_intelligence.db` sirf YouTube numbers collect karta hai; selection pe koi asar nahi.
 
 ```bash
 .venv/Scripts/python.exe -m shorts_intelligence status   # model state
@@ -164,27 +163,13 @@ The report includes:
 - After-cropping quality analysis (sharpness, contrast, saturation, brightness drops)
 - Face position consistency across 30 sampled frames
 
-### Shorts Intelligence Dashboard
-
-Standalone report from the canonical cricket Shorts database.
+### Shorts Intelligence (YouTube numbers)
 
 ```bash
-# Generate analytics dashboard
-python automation/seo/analytics_report.py
-
-# Custom output path
-python automation/seo/analytics_report.py -o my_report.html
-
-# Open in browser
-python automation/seo/analytics_report.py --open
-
-# Explicitly sync the shelf + Analytics and refit (no source URL needed)
+# Pull the Shorts shelf + Analytics (no source URL needed)
 python -m automation.cli --learn
+python -m shorts_intelligence status
 ```
-
-Input: `shorts_intelligence.db` (exact channel Shorts shelf + YouTube Analytics)
-
-Output: `reports/analytics/analytics_report.html`
 
 ---
 

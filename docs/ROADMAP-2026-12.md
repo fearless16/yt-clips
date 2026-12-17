@@ -5,6 +5,7 @@ One plan for: Shorts that grow the channel, 12–15 min 16:9 long-form cut from 
 transcript-grounded metadata. Evidence: `docs/research/` (three reports, 2026-12-06). Defects and
 measurements: `.claude/skills/shorts-automation-guardrails/references/cancer-register.md`.
 Junk removal, quality TODOs and refactor order: `docs/REFACTOR-2026-12-13.md`.
+NEXT (owner, 2026-12-17): `docs/PLAN-2026-12-17.md`, the only active plan. Long-form and self-learning are deleted.
 
 Status legend: DONE · NEXT · LATER · DECIDE (owner decision needed).
 

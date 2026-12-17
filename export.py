@@ -612,6 +612,7 @@ def _render_clip(batch: _Batch, clip_id: str, start: float, end: float, info: di
         "complete_thought": info.get("complete_thought"),
         "completeness": info.get("completeness"),
         "semantic_review": info.get("semantic_review", "NOT CHECKED"),
+        "beats": info.get("beats"),
         "timeline": analysis.get("edit_timeline", []),
         # The cut's ASR words (checked against _speech.json); display_text
         # is what captions and SEO used (see _text.json for its source).

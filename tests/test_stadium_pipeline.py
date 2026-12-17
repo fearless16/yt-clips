@@ -191,7 +191,6 @@ def test_explicit_portrait_override_is_forwarded(monkeypatch,tmp_path):
         "paths":{"shorts":str(tmp_path)},"thumbnail":{"enabled":False}})
     render = Mock(return_value=[])
     monkeypatch.setattr("export.export_all",render)
-    monkeypatch.setattr("shorts_intelligence.bridge.shadow_status",lambda *_:{})
     result = orchestrator.run("https://youtu.be/test",skip_download=True,skip_transcribe=True,
         skip_highlight=True,skip_seo=True,composition="portrait-caption-v1")
     assert not result.failures

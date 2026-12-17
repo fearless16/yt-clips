@@ -1,5 +1,5 @@
 from shorts_intelligence.models import PerformanceSnapshot, ShortRecord
-from shorts_intelligence.service import ShortsIntelligence
+from shorts_intelligence.service import sync_shelf
 from shorts_intelligence.store import ShortsStore
 from shorts_intelligence.youtube_source import IngestionBatch
 
@@ -33,19 +33,31 @@ class _Source:
         return IngestionBatch(records, snapshots, shelf_count=40)
 
 
-def test_service_syncs_fits_and_returns_compact_report(tmp_path):
+def test_sync_collects_shelf_and_snapshots_and_fits_nothing(tmp_path):
     with ShortsStore(tmp_path / "db.sqlite", channel_id=CHANNEL_ID) as store:
-        service = ShortsIntelligence(store=store, source=_Source())
-
-        report = service.sync_and_fit(captured_at="2026-08-20T08:00:00+00:00")
+        report = sync_shelf(store, _Source(), captured_at="2026-08-20T08:00:00+00:00")
 
         assert report["catalog"] == 40
         assert report["cricket"] == 40
         assert report["snapshots_added"] == 40
-        assert report["model"]["observations"] == 40
-        assert report["model"]["recommendations"][0]["feature_value"] == "15_24"
-        assert set(report["model"]["recommendations"][0]) == {
-            "feature_name", "feature_value", "effect", "effect_low", "n", "confidence"
-        }
-        assert store.latest_model()["observations"] == 40
-        assert store.active_recommendations()[0]["feature_value"] == "15_24"
+        assert "model" not in report
+        assert store.last_snapshot_at() == "2026-08-20T08:00:00+00:00"
+        runs = store.ingestion_runs()
+        assert [run["status"] for run in runs] == ["ok"]
+        assert runs[0]["counters"]["snapshots_added"] == 40
+
+
+class _BrokenSource:
+    def fetch(self, *, captured_at=None):
+        raise RuntimeError("token expired")
+
+
+def test_failed_sync_is_logged_and_raised(tmp_path):
+    import pytest
+
+    with ShortsStore(tmp_path / "db.sqlite", channel_id=CHANNEL_ID) as store:
+        with pytest.raises(RuntimeError):
+            sync_shelf(store, _BrokenSource())
+        runs = store.ingestion_runs()
+        assert [run["status"] for run in runs] == ["failed"]
+        assert "token expired" in runs[0]["error"]

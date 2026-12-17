@@ -1,4 +1,4 @@
-"""Words that must never go out in a Short or the long-form edit: slurs against a caste, community,
+"""Words that must never go out in a Short: slurs against a caste, community,
 race or gender, and the strongest sexual abuse.
 
 Owner decision 2026-12-12, after a caste slur about a player reached the top pick of a real run.

@@ -1,6 +1,6 @@
 ---
 name: content-quality-playbook
-description: How to judge and produce quality for the cricket channel in yt-clips — what makes a Short survive the first 2 seconds, how to build a 12–15 min long-form recap from a stream, which thumbnail template fits which video, and how to write transcript-grounded metadata. Use when choosing clips or long-form segments, writing or reviewing prompts for the editorial/SEO LLM, designing cover templates, or reviewing outputs before release. Load local-model-operating-manual and shorts-automation-guardrails first.
+description: How to judge and produce quality for the cricket channel in yt-clips — what makes a Short survive the first 2 seconds, which thumbnail template fits which video, and how to write transcript-grounded metadata. Use when choosing clips, writing or reviewing prompts for the editorial/SEO LLM, designing cover templates, or reviewing outputs before release. Load local-model-operating-manual and shorts-automation-guardrails first.
 ---
 
 # Content quality playbook (Hindi cricket stream channel)
@@ -24,21 +24,11 @@ Plan and status: `docs/ROADMAP-2026-12.md`.
 5. **Duplicate test:** is another clip already about this event, today or in this batch? If so, keep the stronger one.
 6. **Series fit:** which recurring series is it (match reaction, banter, star news, explainer)? That picks the title stem and the cover template.
 
-## 3. The thought process for a long-form video (12–15 min, 16:9)
-Default format: **A, match reaction recap**, in chronological order. Use **C, weekly best moments**, on non-match days.
-1. **Arc first.** Read the whole transcript and list 8–12 beats in order: build-up, big events, turning point, result, verdict. Each beat is a cue range with a one-line reason.
-2. **Cold open (0:00–0:20):** the single biggest reaction, cut mid-peak, plus a one-line stakes caption. The Short that links here must promise this exact beat.
-3. **Beats of 60–120 s:** setup (10–15 s), event, reaction, then one line of the streamer's take. Cut banter with no payoff within 10 s. Put the second-strongest moment at about 60% of the runtime.
-4. **Verdict beat** near the end. Then 15–20 s of CTA to the next video in the series.
-5. **Each segment obeys the Short cut contract:** it starts on the claim, holds one thought and ends on the payoff. Reaction pauses are content; keep them.
-6. **Rights check per segment:** match footage is a minority of the runtime, ≤6 s contiguous, with broadcast audio ducked. Use the face-cam dominant. Use own graphics, never broadcaster logos or clean broadcast stills. For IPL, prefer face-cam only. If a beat needs more footage than this allows, drop the beat and record a Hold. Never use tricks such as mirroring or pitch-shifting.
-7. **Chapters:** one per beat, titled from that beat's own words, first at 00:00, each ≥10 s.
-
 ## 3b. Title and cover words: a stranger must get the point in one second
 Owner rule (2026-12-12, taste and clarity; NOT a measured gain, see section 1). "MI Support Nahi" was rejected: nobody knows who or why.
 1. Write the point first as one plain sentence: who or what, what he says about it, the condition.
 2. **Title:** one whole sentence, up to 60 characters, the way he would say it. Keep the person, the verb and "agar/toh/nahi". No report words ("wali baat", "pe taane").
-3. **Cover:** 3-6 short words, up to 30 characters, a small complete sentence that names who or what it is about. Never keywords side by side. It makes the same point as the title.
+3. **Cover:** 3-6 short words, up to 30 characters, a small complete sentence that names who or what it is about. Never keywords side by side. It makes the same point as the title. When the clip closes all four beats (`automation/beats.py`), the cover is the question its cue opens (the craving, e.g. "Kiska Birthday Hai Aaj?") and never answers it (owner 2026-12-17).
 4. Read only the title and cover. If you cannot say what the clip claims, rewrite them.
 Code: `automation/seo/seo.py` (`SYSTEM` writes 5 pairs, `CHECK` reads them like a stranger and picks the clearest title and the clearest cover separately, code limits the length). Do not copy old channel titles: 213 Shorts are too few to show which wording works.
 

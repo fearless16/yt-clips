@@ -15,7 +15,6 @@
 | Which clips, where they start and end | `shorts-cut-quality` | `automation/clip_selection/`, `editorial_planner.py`, `speech_alignment.py`, `clean_cuts.py` | `tests/automation/`, `-k "clean_cut or editorial"` |
 | Captions, effects, edit plan | `shorts-auto-edit` | `marker_caption.py`, `effects_layer.py`, `edit_plan.py`, `post_edit.py` | `-k "caption or effects or post_edit"` |
 | Covers | `thumbnail-design` | `automation/thumbs/`, `automation/ranker/` | `-k thumbs` |
-| Long-form edit | `content-quality-playbook` | `automation/longform/` (plan, audio check, render) | `-k longform` |
 | Titles, tags | `content-quality-playbook` | `automation/seo/` | `-k seo` |
 | Review, schedule, upload | `shorts-publish-path` | `release_review.py`, `upload.py`, `scheduler.py` | `-k "release or upload or schedul"` |
 | A prompt or LLM call | `qwen4-structured-output` | `utils/ai_client.py`, `utils/local_llm.py` | the test of the caller |
@@ -37,8 +36,8 @@ Every job in `automation/` also needs `shorts-automation-guardrails`.
 - Covers: `thumbnail.engine: thumbs-v1` cuts the host out of a stream frame into one of 5 templates
   (`automation/thumbs/templates/`; load skill `thumbnail-design` before changing one).
 - Editing runs inside the pipeline: each Short gets pauses cut + the LLM edit plan
-  (`automation/post_edit.py`, `export.finish`), and each stream gets a 12–14 min long-form
-  edit (`automation/longform/`, stage 9, `longform:`). Measure edit-plan changes with
+  (`automation/post_edit.py`, `export.finish`). Long-form and self-learning were deleted
+  2026-12-17 (owner: not now; plan `docs/PLAN-2026-12-17.md`). Measure edit-plan changes with
   `tools/eval_edit_plan.py` before shipping them. No music is ever added.
 
 ---
@@ -99,9 +98,10 @@ Face OS is a separate project, `../face-os`, since 2026-12-13. Do not edit it fr
 
 ## Shorts Intelligence (`shorts_intelligence/`)
 
-Canonical cricket Shorts outcome learner. It accepts only this channel's exact
-Shorts shelf, joins real YouTube Analytics outcomes, and uses calibrated,
-recency-aware evidence. Generated metadata is never treated as an outcome.
+Collects this channel's exact Shorts shelf and real YouTube Analytics outcomes, and links each
+uploaded clip to its numbers. It learns nothing and changes no selection. Generated metadata is
+never treated as an outcome. Every sync is logged (`ingestion_runs`); each run warns when the
+numbers are more than 3 days old.
 
 ```bash
 .venv\Scripts\python.exe -m pytest tests/shorts_intelligence/ -v
@@ -109,6 +109,4 @@ recency-aware evidence. Generated metadata is never treated as an outcome.
 .venv\Scripts\python.exe -m shorts_intelligence status
 ```
 
-`shorts_intelligence.db` is the only persistent learning database. Selection
-adjustments are bounded and cannot alter clip boundaries or bypass the
-complete-thought gate.
+`shorts_intelligence.db` is the only outcome database.

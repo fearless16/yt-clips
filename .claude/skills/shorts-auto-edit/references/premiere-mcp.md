@@ -53,11 +53,10 @@
    `verify_delivery_file`.
 6. Record in the clip's evidence what was changed and the readback result.
 
-**C. Open a generated timeline (long-form / future Shorts writer).** `import_fcp_xml` with
+**C. Open a generated timeline (a future Shorts writer).** `import_fcp_xml` with
 `path` = the xmeml file and `project_path` = a **new** `.prproj` under `output/premiere/`.
 Premiere 26.0 ignores `project_path` and opens `%TEMP%\premiere.prproj`, so call `save_project_as` to the real path
-next and read it back (skill `premiere-longform-finishing`, rule 2). Then recipe A, then B5. Long-form edits
-already have this file: `premiere.xml` (`automation/longform/premiere.py`). Shorts have none
+next and read it back. Then recipe A, then B5. Shorts have no such file yet
 (roadmap §4b) — do not hand-write XML at run time.
 
 ## When Premiere is the wrong tool

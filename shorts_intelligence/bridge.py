@@ -1,4 +1,4 @@
-"""Fail-soft local bridge from existing pipelines into shadow mode."""
+"""Fail-soft bridge from the pipeline into the outcome store: what was exported, uploaded, and how fresh the numbers are."""
 
 from __future__ import annotations
 
@@ -9,11 +9,10 @@ from typing import Any, Iterable
 
 from shorts_intelligence.config import RuntimeConfig
 from shorts_intelligence.completeness import completeness_status, completeness_value
-from shorts_intelligence.policy import SelectionPolicy
 from shorts_intelligence.store import ShortsStore
 
 
-MODEL_MAX_AGE_DAYS = 7
+ANALYTICS_MAX_AGE_DAYS = 3
 
 
 def record_exported(
@@ -59,6 +58,11 @@ def record_exported(
                 features["intelligence_segment"] = str(segments[0])
             if hook:
                 features["hook_type"] = str(hook).casefold()
+            beats = item.get("beats")
+            if isinstance(beats, dict) and beats:
+                features["beats"] = {name: beats.get(name, "") for name in ("cue", "craving", "response", "reward")}
+                features["beats_complete"] = "true" if beats.get("complete") else "false"
+                features["beats_flags"] = [str(flag) for flag in beats.get("flags") or []]
             content_type = item.get("content_type")
             if content_type:
                 features["content_type"] = str(content_type).casefold()
@@ -115,85 +119,21 @@ def record_upload(root_config: dict[str, Any], clip_id: str, video_id: str | Non
     return True
 
 
-def shadow_status(root_config: dict[str, Any]) -> dict[str, Any]:
-    """Return compact local shadow state without network access."""
-    config = RuntimeConfig.from_mapping(root_config)
-    if not config.enabled:
-        return {"mode": "disabled"}
-    with ShortsStore(config.db_path, channel_id=config.channel_id) as store:
-        model = store.latest_model()
-        return {
-            "mode": "shadow" if config.shadow_mode else "active",
-            "production_records": store.production_count(),
-            "catalog": store.summary()["shorts"],
-            "model_observations": int(model["observations"]) if model else 0,
-        }
-
-
-def stale_model_warning(root_config: dict[str, Any], now: datetime | None = None) -> str | None:
-    """Return a message when the model that adjusts selection is too old, else None."""
+def stale_analytics_warning(root_config: dict[str, Any], now: datetime | None = None) -> str | None:
+    """A message when the YouTube numbers are missing or older than ANALYTICS_MAX_AGE_DAYS, else None."""
     config = RuntimeConfig.from_mapping(root_config)
     if not config.enabled:
         return None
     with ShortsStore(config.db_path, channel_id=config.channel_id) as store:
-        model = store.latest_model()
-    if model is None:
+        last = store.last_snapshot_at()
+    fix = "Run: python -m shorts_intelligence sync"
+    if last is None:
+        return f"Shorts Intelligence has no YouTube numbers yet. {fix}"
+    taken = datetime.fromisoformat(last.replace("Z", "+00:00"))
+    age_days = ((now or datetime.now(timezone.utc)) - taken).days
+    if age_days <= ANALYTICS_MAX_AGE_DAYS:
         return None
-    fitted_at = datetime.fromisoformat(model["fitted_at"])
-    age_days = ((now or datetime.now(timezone.utc)) - fitted_at).days
-    if age_days <= MODEL_MAX_AGE_DAYS:
-        return None
-    return (
-        f"Shorts Intelligence model is {age_days} days old (fitted {fitted_at.date()}); "
-        "newer Shorts are not learned yet. Run: python -m shorts_intelligence sync"
-    )
-
-
-def apply_selection_policy(
-    root_config: dict[str, Any],
-    candidates: Iterable[dict[str, Any]],
-) -> int:
-    """Adjust reviewed candidates only; unknown drafts await review, failures reject.
-
-    The semantic gate remains mandatory for selection/release. Abstaining here
-    lets discovery reach the reviewer without awarding an unverified bonus.
-    """
-    config = RuntimeConfig.from_mapping(root_config)
-    if not config.enabled:
-        return 0
-    with ShortsStore(config.db_path, channel_id=config.channel_id) as store:
-        recommendations = store.active_recommendations()
-    policy = SelectionPolicy(
-        recommendations,
-        shadow_mode=config.shadow_mode,
-        max_adjustment_points=config.max_selection_adjustment_points,
-    )
-    matched = 0
-    for candidate in candidates:
-        complete = completeness_value(candidate)
-        base_score = _float(candidate.get("final_score")) - _float(candidate.get("intelligence_adjustment"))
-        result = policy.evaluate(
-            duration_seconds=max(
-                0.0,
-                _float(candidate.get("end")) - _float(candidate.get("start")),
-            ),
-            complete_thought=complete,
-        )
-        candidate["intelligence_shadow_adjustment"] = result.shadow_adjustment
-        candidate["intelligence_adjustment"] = result.applied_adjustment
-        candidate["intelligence_segments"] = list(result.matched_segments)
-        candidate["intelligence_policy_reason"] = result.reason
-        # Unknown discovery candidates need editorial review, not a hard veto.
-        # The policy still refuses to award them any learned score adjustment.
-        if complete is False:
-            candidate["should_reject"] = True
-            reasons = candidate.setdefault("rejection_reasons", [])
-            if result.reason not in reasons:
-                reasons.append(result.reason)
-        if result.matched_segments:
-            matched += 1
-        candidate["final_score"] = base_score + result.applied_adjustment
-    return matched
+    return f"YouTube numbers are {age_days} days old (last pulled {taken.date()}). {fix}"
 
 
 def _float(value: Any) -> float:

@@ -232,3 +232,44 @@ def test_a_correction_retry_keeps_thinking(ai):
     fake = ai(good(title="Dhoni ka six dekho bhai"), good())
     assert seo.build_metadata("clip1", TRANSCRIPT, TITLE)["seo_method"] == "llm"
     assert [call.get("thinking") for call in fake.calls] == [None, None]
+
+
+# --- H4: the cover asks the craving the cue opened ---
+
+def test_craving_reaches_the_prompt_and_the_retry_inputs(ai):
+    fake = ai(good())
+    meta = seo.build_metadata("clip1", TRANSCRIPT, TITLE, craving="Will Kohli hit another six?")
+    assert fake.prompts[0]["craving"] == "Will Kohli hit another six?"
+    assert meta["seo_inputs"]["craving"] == "Will Kohli hit another six?"
+    assert "craving" in seo.SYSTEM and "cover_text" in seo.SYSTEM
+
+
+def test_no_craving_leaves_the_old_prompt_unchanged(ai):
+    fake = ai(good())
+    meta = seo.build_metadata("clip1", TRANSCRIPT, TITLE)
+    assert "craving" not in fake.prompts[0] and "craving" not in meta["seo_inputs"]
+
+
+def test_only_a_complete_loop_lends_its_craving_to_the_cover():
+    from automation.beats import cover_craving
+    done = {"craving": "Kya Bumrah khelega?", "flags": [], "complete": True}
+    assert cover_craving({"beats": done}) == "Kya Bumrah khelega?"
+    assert cover_craving({"beats": {**done, "flags": ["reward_early"], "complete": False}}) == ""
+    assert cover_craving({"beats": None}) == cover_craving({}) == ""
+
+
+def test_seo_worker_passes_the_craving_of_a_complete_loop(monkeypatch):
+    from automation.render import packaging
+    seen = []
+    monkeypatch.setattr("automation.seo.seo.build_metadata", lambda *a, **k: seen.append((a, k)) or {})
+    done = {"craving": "Kya Bumrah khelega?", "flags": [], "complete": True}
+    packaging.seo_worker("clip1", {"text": "t", "beats": done}, {})
+    packaging.seo_worker("clip2", {"text": "t", "beats": {**done, "complete": False}}, {})
+    assert seen[0][1] == {"craving": "Kya Bumrah khelega?"} and seen[1][1] == {}
+
+
+def test_a_timed_out_seo_keeps_the_craving_for_the_retry():
+    from automation.render import packaging
+    done = {"craving": "Kya Bumrah khelega?", "flags": [], "complete": True}
+    assert packaging._template({"text": "t", "beats": done}, {}, "timeout")["seo_inputs"]["craving"] == "Kya Bumrah khelega?"
+    assert "craving" not in packaging._template({"text": "t"}, {}, "timeout")["seo_inputs"]

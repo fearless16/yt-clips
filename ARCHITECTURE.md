@@ -1,6 +1,6 @@
 # Architecture
 
-16:9 cricket live stream → 9:16 Shorts and a long-form edit. Face OS, the portrait-studio system that
+16:9 cricket live stream → 9:16 Shorts. Face OS, the portrait-studio system that
 used to share this repo, moved to its own project (`../face-os`) on 2026-12-13.
 
 ---

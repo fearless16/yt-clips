@@ -108,7 +108,6 @@ def generate_schedule(
     day_end_hour: int = DAY_END_HOUR,
     jitter_max_minutes: int = 55,
     spread_across_window: bool = True,
-    skip_days: Tuple[str, ...] = (),
 ) -> List[datetime]:
     """Generate future IST slots inside a configurable daily window.
 
@@ -116,8 +115,6 @@ def generate_schedule(
     ``spread_across_window`` is enabled, that day's clips are distributed from
     morning to evening instead of being packed into consecutive early hours.
     Overflow rolls to the next day without producing duplicate timestamps.
-    ``skip_days`` (lowercase weekday names) never get a slot, so no later shift
-    can move a slot onto an already reserved time.
     """
     if num_slots <= 0:
         return []
@@ -148,13 +145,7 @@ def generate_schedule(
     slots: List[datetime] = []
     remaining = num_slots
     day = first_day
-    skip = {str(name).lower() for name in skip_days}
-    if len(skip) >= 7:
-        raise ValueError("skip_days cannot cover every weekday")
     while remaining:
-        if day.strftime("%A").lower() in skip:
-            day += timedelta(days=1)
-            continue
         available_start = first_minute if day == first_day else window_start
         if available_start > window_end:
             day += timedelta(days=1)
@@ -257,7 +248,6 @@ def assign_clips_to_slots(
         spread_across_window=bool(
             schedule_config.get("spread_across_window", True)
         ),
-        skip_days=tuple(schedule_config.get("avoid_days") or ()),
     )
 
     if occupied:

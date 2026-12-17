@@ -27,7 +27,6 @@ def existing_export(tmp_path, monkeypatch):
         "upload_schedule": {"interval_hours": 1},
     })
     monkeypatch.setattr("thumbnail.process_all_thumbnails", lambda *_: None)
-    monkeypatch.setattr("shorts_intelligence.bridge.shadow_status", lambda *_: {})
     monkeypatch.setattr("sync.sync_db_to_drive", lambda: None)
     return clip_path
 

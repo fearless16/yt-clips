@@ -25,7 +25,6 @@ def test_real_portrait_resume_is_not_misclassified_by_stadium_default(tmp_path, 
     config = {"paths": {key: str(tmp_path / key) for key in ("shorts", "input", "transcripts", "highlights")},
               "export": {"composition": STADIUM_COMPOSITION}, "thumbnail": {"enabled": False}}
     monkeypatch.setattr(orchestrator, "load_config", lambda: config)
-    monkeypatch.setattr("shorts_intelligence.bridge.shadow_status", lambda *_: {})
     result = orchestrator.run("https://youtu.be/test", skip_download=True, skip_transcribe=True,
         skip_highlight=True, skip_export=True, skip_seo=True, existing_exports_dir=str(batch))
     assert not result.failures

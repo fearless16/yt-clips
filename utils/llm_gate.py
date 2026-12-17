@@ -8,7 +8,7 @@ HTTP timeout. The gate fixes both for the callers that opt in:
 - exactly one gated request is in flight (a priority ticket lock);
 - the waiting requests are served by ``(priority, order)`` and then by arrival,
   never by thread timing: 0 editorial and captions (a render waits for them), 1 SEO,
-  2 edit plan, 3 ranker, 4 long-form plan; ties by ``(clip index, stage)``;
+  2 edit plan, 3 ranker; ties by ``(clip index, stage)``;
 - a request's budget starts when it leaves the queue, and the HTTP timeout equals
   that budget, so no request outlives its budget (no orphan in the slot);
 - responses are cached by a digest of (model, system, prompt, params, seed); only

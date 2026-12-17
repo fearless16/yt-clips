@@ -74,26 +74,19 @@ def test_config_loader_reads_utf8(tmp_path):
     assert load_config(str(path))["seo"]["word"] == "विकेट"
 
 
-# B3 — avoid_days never get a slot, and repeated runs never collide.
-def test_avoid_days_produce_no_slot_and_runs_never_collide(monkeypatch):
+# B3 — repeated runs never collide.
+def test_repeated_runs_never_collide(monkeypatch):
     wednesday_night = scheduler._as_ist(datetime(2026, 12, 9, 22, 0))
     assert wednesday_night.strftime("%A") == "Wednesday"
     monkeypatch.setattr(scheduler, "_now_ist", lambda: wednesday_night)
-    config = {"avoid_days": ["thursday"]}
+    config = {}
     reserved = []
     for run in range(6):
         slots = [dt for _, dt in scheduler.assign_clips_to_slots(
             [f"r{run}c{i}" for i in range(2)], 1, schedule_config=config, occupied=reserved)]
-        assert all(dt.strftime("%A") != "Thursday" for dt in slots)
         reserved += slots
     reserved.sort()
     assert all(later - earlier >= timedelta(hours=1) for earlier, later in zip(reserved, reserved[1:]))
-
-
-def test_skip_days_cannot_cover_the_whole_week():
-    week = ("monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday")
-    with pytest.raises(ValueError):
-        scheduler.generate_schedule(1, skip_days=week)
 
 
 # B2 — a source-scoped run still sees every stream's reserved slots.

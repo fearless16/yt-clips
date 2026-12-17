@@ -19,7 +19,6 @@ def runtime(tmp_path, monkeypatch):
         "thumbnail": {"enabled": False},
     }
     monkeypatch.setattr(orchestrator, "load_config", lambda: config)
-    monkeypatch.setattr("shorts_intelligence.bridge.shadow_status", lambda *_: {})
     monkeypatch.setattr("shorts_intelligence.bridge.record_exported", lambda *_: 0)
     sync = Mock()
     monkeypatch.setattr("sync.sync_db_to_drive", sync)

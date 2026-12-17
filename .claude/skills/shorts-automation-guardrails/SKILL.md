@@ -35,7 +35,7 @@ Baseline: 0 receipts on 2026-11-27 before the review gate was fixed; on 2026-12-
 | A6 | **Single-LLM chokepoint.** One provider call is the only path to any output, and its failures are opaque. | Error text is empty (`"}`) or generic. No deterministic fallback. | Log `type(exc).__name__` and `repr(exc)`. Keep a deterministic fallback that sends candidates to the review queue, never to zero. |
 | A7 | **Threshold by intuition.** Magic numbers (0.75 confidence, 2 s gap, 300 s deadline) with no measured distribution. | Look for a constant with no benchmark reference next to it. | Measure the distribution on 3 or more real sources first, and record p10/p50/p90 in the register. Then set the threshold. |
 | A8 | **Plan and doc inflation.** You write a new strategy or review markdown instead of fixing or measuring. | Root `*.md` count grows. Plans contradict each other. | Update `references/cancer-register.md`. A new top-level plan doc needs the user's approval. |
-| A9 | **Overfitting tiny data.** Day-of-week or duration rules come from about 200 Shorts with a median of about 325 views. | Rules like `avoid_days`, or "Thursday is 2.7x worse". | Treat it as a hypothesis. It needs a confidence interval from `shorts_intelligence`, or it stays a tie-breaker only. |
+| A9 | **Overfitting tiny data.** Day-of-week or duration rules come from about 200 Shorts with a median of about 325 views. | Rules like `avoid_days` (deleted 2026-12-17), or "Thursday is 2.7x worse". | Treat it as a hypothesis. Measure it on the collected numbers first (plan `PLAN-2026-12-17.md`, H0). |
 | A10 | **Test-polluted evidence.** Tests write to `logs/pipeline.log`. | Fixture URLs `AbC123xyz98` and `youtu.be/test` dominate the log. | Filter fixture runs out before any log measurement (see §4). Never quote raw log counts. |
 | A11 | **Dead config.** Config keys the code never reads. | `grep -rn <key> --include=*.py` matches only dry_run or tests. | Delete the key or wire it up. Never cite config as behaviour without a grep. |
 | A12 | **Green tests, red product.** "441 passed" is reported as success. | — | Also report the north-star numbers from §4 in every summary. |
@@ -103,7 +103,7 @@ If something looks like a rabbit hole (log archaeology, a 2000-line file read en
 
 ## 8. Real files a check can damage
 Not in git, so there is no way back: `scheduler_state.json`, `shorts_intelligence.db`, `highlights/`, `transcripts/`, `shorts/`,
-`longform/`, the token files and `.env` (never open or copy those two).
+`longform/` (old output), the token files and `.env` (never open or copy those two).
 1. Before a script imports pipeline code, find what it writes: `grep -n "open(.*w\|write_text\|STATE_FILE\|\.db" <module>.py`.
 2. Run it with the current folder set to a temp folder, or replace the state path, or stub the function. `get_next_upload_time`
    **writes** although its name says "get".

@@ -808,7 +808,6 @@ def detect_highlights(transcript_path: str | None = None, video_path: str | None
     for candidate in candidates:
         # Sentence grouping is not semantic proof of a complete thought.
         set_completeness(candidate, "UNVERIFIED")
-    _apply_policy(candidates)
     candidates.sort(key=lambda c: c.get("final_score", 0), reverse=True)
     log.info("Discovery: %d windows, %d usable (%d previous windows, %d cue(s) with slurs left out), "
              "%d ranked candidates", len(windows), len(fresh), len(previous), len(banned), len(candidates))
@@ -819,7 +818,6 @@ def detect_highlights(transcript_path: str | None = None, video_path: str | None
     top = curate_clips(raw_segments, candidates, video_path, cfg, context,
                        Path(output_path).with_suffix(".curation.json"))
     top = [c for c in top if completeness_value(c) is True]
-    _apply_policy(top)
     summary = context.get("selection_summary", {})
     diagnostics.update(summary)
 
@@ -829,18 +827,6 @@ def detect_highlights(transcript_path: str | None = None, video_path: str | None
                                  candidates, top, context.get("editorial_decision"), selection_summary=summary)
     return _write_highlights(output_path, sorted(top, key=lambda w: w["start"]),
                              context.get("editorial_reserves", []), video_path, diagnostics)
-
-
-def _apply_policy(candidates: list[dict]) -> None:
-    cfg = load_config()
-    try:
-        from shorts_intelligence.bridge import apply_selection_policy, stale_model_warning
-        apply_selection_policy(cfg, candidates)
-        warning = stale_model_warning(cfg)
-        if warning:
-            log.warning(warning)
-    except Exception as exc:
-        log.warning("Shorts Intelligence policy unavailable: %s", exc)
 
 
 def _write_highlights(output_path: str, top: list[dict], reserves: list[dict], video_path: str,
@@ -872,9 +858,7 @@ def _write_highlights(output_path: str, top: list[dict], reserves: list[dict], v
             "complete_thought": completeness_value(w), "completeness": w.get("completeness"),
             "semantic_review": w.get("semantic_review", "NOT CHECKED"),
             "dimension_scores": w.get("dimension_scores", {}),
-            "intelligence_adjustment": w.get("intelligence_adjustment", 0.0),
-            "intelligence_shadow_adjustment": w.get("intelligence_shadow_adjustment", 0.0),
-            "intelligence_segments": w.get("intelligence_segments", []),
+            "beats": w.get("beats"),
         }
         if reserve:
             diagnostics.setdefault("reserves", []).append(highlight)

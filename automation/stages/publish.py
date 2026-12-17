@@ -100,7 +100,7 @@ def _publish_slots(run: RunState, eligible: list[Path]) -> dict[str, datetime]:
     # jittered time on every retry; the uploader must validate/reuse (or hold) its receipt.
     new_deliveries = [clip for clip in eligible if not receipt_path(clip).exists()]
     # Selection order is already best-first; slots are spaced against every stream's
-    # reservations (shorts_root), and avoid_days never produce a slot (scheduler.generate_schedule).
+    # reservations (shorts_root), so no time is taken twice (scheduler.generate_schedule).
     assignments = assign_clips_to_slots(
         clips=[p.stem for p in new_deliveries],
         interval_hours=schedule_cfg.get(

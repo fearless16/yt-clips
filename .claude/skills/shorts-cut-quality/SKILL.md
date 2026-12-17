@@ -21,9 +21,9 @@ Load `shorts-automation-guardrails` first. Known defects live in its `references
 - An LLM outage must not mean zero clips. The deterministic top-N windows go to the **review queue** with `semantic_review: "heuristic"`, never straight to publishing.
 - Dedupe across runs by source video ID plus window overlap. Exported windows are recorded by `record_exported_windows`. Before 2026-11-27 nothing wrote the history.
 
-- Slurs (caste, community, race, gender) and the strongest abuse never reach a Short or the long-form edit:
+- Slurs (caste, community, race, gender) and the strongest abuse never reach a Short:
   `automation/language_check.py`, on the cues as transcribed and again on the aligned words. YouTube drops some
-  abuse without a mark, so the long-form sound is heard again (`longform/audio_check.py`). The streamer's everyday
+  abuse without a mark. The streamer's everyday
   roughness stays. A new word goes into its list with a test; check it on saved streams first for harmless matches.
 
 ## Boundary rules (word level)

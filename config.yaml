@@ -11,15 +11,6 @@ paths:
 channel:
   id: "UCQtCMKPc41MHd7hujVuGm5g"        # your YouTube channel ID
   live_stream_url: "https://www.youtube.com/watch?v=qAA6KKwHLU8"              # static fallback (optional)
-longform:
-  # Stage 9: one 12-14 min 16:9 edit per stream (automation/longform), made after
-  # the Shorts. Local LLM picks the best complete thoughts; code checks ranges;
-  # pauses cut; the sound is heard by Whisper and abuse is cut out, even when the
-  # YouTube captions leave it out; chapters written. Output only (upload is not built).
-  enabled: true
-  minutes: [12, 14]
-  min_stream_minutes: 30
-  output: longform
 release_review:
   required: true                      # exact media/metadata/cover/source hashes bound before publication
   # auto: clips whose machine checks all PASS are approved and scheduled
@@ -179,22 +170,14 @@ youtube:
   thumbnail_max_poll_attempts: 60             # second bound even if a clock stalls
 
 # ─── Shorts Intelligence v2 ─────────────────────────────────────────────────
-# Isolated canonical learner. Promotion requires a leak-free temporal replay.
+# Outcome collection only (shelf + YouTube Analytics); nothing is learned. `python -m shorts_intelligence sync`.
 shorts_intelligence:
   enabled: true
-  shadow_mode: false                    # promoted: model beats channel + legacy holdouts
   db_path: "shorts_intelligence.db"
   channel_id: "UCQtCMKPc41MHd7hujVuGm5g"
   handle: "@CricketWithPrajjwal2.0"
   token_path: "yt_analytics_token.json"
   local_metadata_root: "shorts"
-  max_recommendations: 8
-  max_selection_adjustment_points: 3.0  # bounded tie-breaker; never changes clip boundaries
-  learner:
-    prior_strength: 12.0                # shrink tiny samples toward channel baseline
-    min_segment_samples: 6
-    half_life_days: 120.0               # recent uploads matter more
-    confidence_z: 1.64                  # one-sided 95% evidence threshold
 
 # ─── Upload Schedule ─────────────────────────────────────────────────────────
 # Controls the jittered hourly scheduling strategy.
@@ -205,9 +188,6 @@ upload_schedule:
   day_end_hour: 21                      # exclusive upper bound: latest slot is 20:59
   spread_across_window: true            # distribute each batch morning → evening
   jitter_max_minutes: 55                # adaptive jitter; scheduler still enforces spacing/window
-  # Weekdays that get no slot (scheduler.generate_schedule skip_days). Hypothesis only
-  # (A9: Thursday = 138 avg views on ~200 Shorts); plan Q6 decides keep/delete.
-  avoid_days: ["thursday"]
 
 # ─── Quality Intelligence ─────────────────────────────────────────────────────
 # Smart analysis thresholds for the Frame Analysis Engine.

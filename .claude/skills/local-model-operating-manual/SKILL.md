@@ -73,7 +73,7 @@ Both of the first two must pass before a commit (root `AGENTS.md`): once, at the
 
 ## 4. Quality bar for anything a viewer sees
 
-Before you call a clip, cover, title or long-form edit "good", answer as the viewer, in writing:
+Before you call a clip, cover or title "good", answer as the viewer, in writing:
 - **Scroll test (0–2 s):** what makes a Hindi cricket fan stop? Name the exact word, face or moment.
 - **Payoff test:** what do they get by the end? If you cannot say it in one line, it is not a clip.
 - **Truth test:** every name, score, claim in the title/cover is said or shown in the clip. No invented

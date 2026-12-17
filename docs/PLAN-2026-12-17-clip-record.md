@@ -1,8 +1,8 @@
 # Plan: one record per clip, 2026-12-17
 
-Status: Phase 0 built and checked 2026-12-17 (branch `feat/clip-record`, `automation/clip_record.py`, read-only).
-Phases 1-3 are plan only. The open work in `release_review.py`, `artifacts.py` and the others was committed and
-merged into `main` first (`d302012`).
+Status: Phase 0 built, checked and merged into `main` 2026-12-17 (`2e522a7`, local, not pushed;
+`automation/clip_record.py`, read-only). Phases 1-3 are plan only.
+**FROZEN 2026-12-17 (owner): Phases 1-3 wait. Active plan: `PLAN-2026-12-17.md`.**
 
 **Goal.** One file per clip says what state the clip is in and which parts are stale. No stage guesses from
 "which files exist".
@@ -22,13 +22,16 @@ its own file name and each reader rebuilds the state on its own:
 
 | Sidecar | Written by | Read by |
 |---|---|---|
-| `_edit.json` | `export.py:609` | `release_review`, `stages/package`, `thumbs/engine`, `thumbnail.py`, `cricket_gameplay`, `dryrun/checks` |
-| `_speech.json`, `_text.json` | `render/speech.py` | `release_review`, `dryrun/checks` |
+| `_edit.json` | `export.py:609` | `release_review`, `stages/package`, `thumbs/engine`, `thumbnail.py`, `cricket_gameplay`, `dryrun/checks`, `tools/portrait_review` |
+| `_speech.json` | `render/speech.py` | `release_review`, `dryrun/checks` |
+| `_text.json` | `render/speech.py` | no code reader (only a comment in `export.py`) |
 | `_captions.json`, `_caption_design.json` | copied in `export.py`, `centre_export`, `gameplay_export` | `effects_layer`, `post_edit`, tools |
-| `_layout.json`, `_finish.json` | `centre_export`, `gameplay_export` | `release_review`, `broll`, `tools/cut_report` |
-| `_qc.json` | `delivery_qc` | `release_review` |
+| `_layout.json` | `centre_export` | `dryrun/checks` |
+| `_finish.json` | `centre_export`, `gameplay_export`, only when `export.finish.enabled` | `release_review`, `broll/cards`, `tools/cut_report` |
+| `_qc.json` | `delivery_qc` (gameplay re-runs it after finishing) | `release_review` |
 | `_metadata.json`, `_seo_failed.json` | `seo/seo.py` | `artifacts.read_metadata`, `release_review`, `stages/publish`, `thumbs`, `thumbnail.py`, `upload.py`, `shorts_intelligence` |
-| `_cover.json`, `_cover_rank.json` | `thumbs/engine`, `thumbnail.py` | `release_review` |
+| `_cover.json` | `thumbs/engine`, `thumbnail.py` | `release_review` |
+| `_cover_rank.json` | `thumbs/engine` | no code reader outside `thumbs/engine` |
 | `_review.json` | `release_review` | `stages/package` |
 | `_delivery.json` | `youtube_delivery` | `seo` (skip), `scheduler` (rglob over all streams), `shorts_intelligence` |
 
@@ -58,8 +61,9 @@ Rules:
    files; the record keeps their path and sha256.
 2. Each section stores the hashes of what it was built from. A section whose input hash no longer matches is
    listed in `stale`, and `status` drops back to before it. This is the C1 fix, made general.
-3. `status` is the first unmet step of: `rendered → finished → qc_pass → seo_ok → covered → approved →
-   delivered`, or `seo_failed` / `qc_fail` / `rejected`. Computed, never stored as a separate truth.
+3. `status` is the last step met in an unbroken row of: `rendered → finished → qc_pass → seo_ok → covered →
+   approved → delivered`, or `seo_failed` / `qc_fail` / `rejected` when that step failed. Computed, never stored
+   as a separate truth. (This is what Phase 0 does; an earlier draft said "first unmet step", which was wrong.)
 4. Writes go through `ClipRecord.update(section, data, inputs)`: per-path lock (the render pool and the SEO pool
    in `export.py` touch the same clip), read, change, `atomic_json`.
 5. Old batches have no record. `ClipRecord.load()` falls back to the old sidecars, in this one place only.
@@ -82,7 +86,8 @@ the full test run plus `dry_run.py`.
       (nothing under `shorts/`, `scheduler_state.json` or `shorts_intelligence.db` is newer after the run).
 
 Result: 29 of 30 agree. Hidden rules the record had to learn (3 of the allowed 5):
-1. Gameplay exports write `_gameplay.json` and never `_finish.json` (counted as finished).
+1. Gameplay exports write `_finish.json` only when `export.finish` is on (since `4114cb6`, 2026-12-07); older or
+   finish-off gameplay clips have only `_gameplay.json` (counted as finished).
 2. The review binds the source stream by hash; a deleted stream under `input/` makes the review stale.
 3. Only the current review schema counts (release_review mirror; no real batch needed it, only the test covers it).
 
@@ -95,17 +100,28 @@ claim "approved" on its own.
 
 Stop rule not hit (3 exceptions, limit about 5). Cost was ~130 lines and one test file. No risk: nothing is written.
 
+Open after Phase 0 (found in the 2026-12-17 plan review, not yet fixed):
+- `finished` needs `_finish.json`, and centre exports write it only when `export.finish.enabled` is on. With the
+  finish off, a good centre clip stays `rendered` while release review can say READY. Real batches all had the
+  finish on, so the compare did not see it. Fix in Phase 1: the `finish` section is written as `skipped` when the
+  config turns it off; red test first.
+- Rule 3 is a mirror with no real-data proof (see above).
+- The record imports the private `_review_digest` and `_source_sha256` from `release_review`. Make them public
+  in Phase 2 step 4, not before.
+
 ### Phase 1: writers also write the record (dual write)
-- [ ] `export.py` (edit, speech, text), `centre_export` (layout, finish), `delivery_qc`, `seo/seo.py`,
-      `thumbs/engine` + `thumbnail.py`, `release_review`, `youtube_delivery` call `ClipRecord.update` next to
-      the old sidecar.
+- [ ] `export.py` (edit), `render/speech.py` (speech, text), `centre_export` (layout, finish),
+      `gameplay_export` (gameplay, finish), `delivery_qc`, `seo/seo.py`, `thumbs/engine` + `thumbnail.py`,
+      `release_review`, `youtube_delivery` call `ClipRecord.update` next to the old sidecar.
+- [ ] The `edit` section carries the habit-loop beats once H1 of `PLAN-2026-12-17.md` has landed.
+- [ ] The finish-off case above: `finish` section = `skipped`.
 - [ ] Test: after a dry run, every record section equals its old sidecar, and the media is byte-identical to the
       run before the change.
 - Readers do not change yet. If the record is wrong, nothing downstream sees it.
 
 ### Phase 2: readers move one at a time (low risk first)
 1. [ ] `dryrun/checks.py`
-2. [ ] `thumbs/engine.py`, `thumbnail.py`
+2. [ ] `thumbs/engine.py`, `thumbnail.py`, `broll/cards.py`, `cricket_gameplay.py`
 3. [ ] `stages/package.py`
 4. [ ] `release_review.py` (keep its hash checks exactly as strict; the record must not loosen them)
 5. [ ] `artifacts.read_metadata`, `stages/publish.py`
@@ -122,6 +138,8 @@ Each reader: one commit, its test file, then the dry run. A check never writes t
 - [ ] Docs that name the old files: `ARCHITECTURE.md`, skills `thumbnail-design` (the "exact output files"
       list, `_cover.json` is "bound by release review"), `shorts-publish-path`, `shorts-automation-guardrails`,
       `tools/cut_report.py`, `tools/effects_preview.py`, `tools/portrait_review.py`.
+- [ ] Before stopping `_text.json` and `_cover_rank.json`: they have no code reader, so check whether the owner
+      reads them by hand.
 
 ## Out of scope
 - `gameplay` and Instagram state (`_gameplay.json`, `clip_insta_state.json`): left as they are.

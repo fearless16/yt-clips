@@ -46,10 +46,12 @@ def seo_worker(clip_id: str, info: dict, ctx: dict, gate: Optional[dict] = None)
     single-slot gate: served by (priority, clip order), budget from dequeue,
     seeded and cached. ``None`` keeps the original ungated call.
     """
+    from automation.beats import cover_craving
     from automation.seo.seo import build_metadata
     args = (clip_id, info.get("text", ""), ctx.get("video_title", ""), ctx.get("video_description", ""))
+    extra = {"craving": cover_craving(info)} if cover_craving(info) else {}
     if not gate:
-        return build_metadata(*args)
+        return build_metadata(*args, **extra)
     from utils import llm_gate
     seed = gate["seed"] if gate.get("seed") is not None else llm_gate.derive_seed(
         gate.get("fingerprint"), clip_id, "seo")
@@ -57,7 +59,7 @@ def seo_worker(clip_id: str, info: dict, ctx: dict, gate: Optional[dict] = None)
                         seed=seed, temperature=gate.get("temperature"), budget_s=gate.get("budget_s"),
                         cache_dir=gate.get("cache_dir") if gate.get("cache") else None,
                         label=f"seo:{clip_id}") as sc:
-        meta = build_metadata(*args)
+        meta = build_metadata(*args, **extra)
     meta["llm_gate"] = sc.evidence()  # the seed that was sent, recorded with the result
     return meta
 
@@ -212,7 +214,11 @@ def collect_seo(tasks: list, context: dict, gate: Optional[dict], out_dir: Path)
 
 def _template(info: dict, context: dict, reason: str) -> dict:
     from automation.seo.seo import template_metadata
+    from automation.beats import cover_craving
     inputs = {"transcript": info.get("text", ""), "video_title": context.get("video_title", ""),
               "video_description": context.get("video_description", "")}
-    return {**template_metadata(*inputs.values()), "seo_method": "template", "seo_error": reason,
+    meta = {**template_metadata(*inputs.values()), "seo_method": "template", "seo_error": reason,
             "metadata_valid": True, "seo_inputs": inputs}
+    if cover_craving(info):  # retry_failed_seo rebuilds from seo_inputs: the cover keeps its question
+        inputs["craving"] = cover_craving(info)
+    return meta

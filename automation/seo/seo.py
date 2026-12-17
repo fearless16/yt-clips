@@ -90,6 +90,10 @@ options: 5 different ways to tell exactly that point, best first. A viewer sees 
   - A complete small sentence people really say out loud: the person or thing it is about AND what
     is said about it. Not keywords put side by side, not only the end of the title.
   - Same point as its title, in shorter words. It must not need the title to make sense.
+  When the input has a "craving", it is the question the clip opens in the first 2 seconds and
+  answers at the end. Every cover_text puts that same question to the viewer (3 to 6 words, a
+  question people really say out loud), so the cover and the opening promise one thing. The
+  title may state the same point; the cover must not answer the question.
   Roman Hinglish, never Devanagari. No emojis, hashtags, "|" or ALL CAPS sentences.
   Examples from other clips. Learn the difference, never reuse the lines:
   said "अगर ये कप्तान रहा ना तो मैं अगला मैच देखूंगा ही नहीं"
@@ -260,17 +264,19 @@ For every option, read ONLY its title and cover like a viewer who has not seen t
 Every option makes the same point, so the title and the cover are chosen separately:
   "best_title": the number of the title that tells the main thing he says in the point most clearly, not
      a side detail or half of it (0 if no title is ok)
-  "best_cover": the number of the cover a viewer understands fastest and that fits best_title (0 if none)
+  "best_cover": the number of the cover a viewer understands fastest and that fits best_title (0 if none).
+     When the input has a "craving", the cover must ask that question; one that does not is false.
 Return JSON: {"options": [{"n": int, "cover_says": str, "cover_ok": bool, "title_ok": bool}],
   "best_title": int, "best_cover": int}"""
 
 
-def _checked(ai, options: list[dict], point: str, settings: dict) -> tuple[list[dict], str]:
+def _checked(ai, options: list[dict], point: str, settings: dict, craving: str = "") -> tuple[list[dict], str]:
     """The options, first the clearest title with the clearest cover, and what is wrong when one is missing.
     A failed check costs nothing: the order stays."""
     listed = [{"n": n, "title": o["title"], "cover_text": o["cover_text"]} for n, o in enumerate(options, 1)]
     try:
-        answer = json.loads(ai.generate_json(json.dumps({"point": point, "options": listed}, ensure_ascii=False),
+        asked = {"craving": craving} if craving else {}
+        answer = json.loads(ai.generate_json(json.dumps({"point": point, **asked, "options": listed}, ensure_ascii=False),
                                              CHECK, max_tokens=ANSWER_TOKENS, timeout=settings["timeout"]))
         votes = {int(v["n"]): v for v in answer["options"]}
         best = [int(answer.get(key) or 0) for key in ("best_title", "best_cover")]
@@ -370,20 +376,24 @@ def template_metadata(transcript: str, video_title: str = "", video_description:
 
 # ── public API ──────────────────────────────────────────────────────────────
 
-def _prompt(transcript: str, video_title: str, video_description: str, feedback: list[str]) -> str:
+def _prompt(transcript: str, video_title: str, video_description: str, feedback: list[str], craving: str = "") -> str:
     # The model gets the words as they were transcribed. A letter-by-letter Roman copy
     # ("sundara deedee", "tagaree") hides the word, and the model copies that spelling.
     payload = {"clip_transcript": correct_cricket_spelling(str(transcript or ""))[:6000],
                "source_stream_title": correct_cricket_spelling(str(video_title or ""))[:300],
                "source_stream_description": correct_cricket_spelling(str(video_description or ""))[:1500]}
+    if craving:
+        payload["craving"] = craving
     if feedback:
         payload["fix_these_problems_from_your_last_answer"] = feedback
     return json.dumps(payload, ensure_ascii=False)
 
 
 def build_metadata(clip_id: str, transcript: str, video_title: str = "",
-                   video_description: str = "") -> dict:
-    """Return complete metadata. Never raises for provider or quality problems."""
+                   video_description: str = "", craving: str = "") -> dict:
+    """Return complete metadata. Never raises for provider or quality problems.
+    `craving` (a complete loop's question, see automation/beats.py) is what the cover asks."""
+    craving = str(craving or "").strip()
     settings = _settings()
     evidence = " ".join([transcript, video_title, video_description])
     system = _system_prompt(settings)
@@ -392,7 +402,7 @@ def build_metadata(clip_id: str, transcript: str, video_title: str = "",
     for _attempt in range(2):
         try:
             ai = _get_ai()
-            raw = json.loads(ai.generate_json(_prompt(transcript, video_title, video_description, feedback),
+            raw = json.loads(ai.generate_json(_prompt(transcript, video_title, video_description, feedback, craving),
                                               system, max_tokens=ANSWER_TOKENS, timeout=settings["timeout"],
                                               thinking=thinking))
             if not isinstance(raw, dict):
@@ -401,7 +411,7 @@ def build_metadata(clip_id: str, transcript: str, video_title: str = "",
             point = _clean(raw.get("point"))
             unclear = ""
             if point and len(options) > 1:
-                options, unclear = _checked(ai, options, point, settings)
+                options, unclear = _checked(ai, options, point, settings, craving)
             # A name nobody said costs only that option while another one is clean.
             options.sort(key=lambda option: bool(_ungrounded(option, evidence)))
             best = options[0] if options else {}
@@ -425,19 +435,19 @@ def build_metadata(clip_id: str, transcript: str, video_title: str = "",
                 break
             thinking = False    # the same request would fail the same way; thinking is what eats the tokens
     if kept:
-        return _finish(kept, transcript, video_title, video_description)
+        return _finish(kept, transcript, video_title, video_description, craving)
     log.warning("[%s] SEO fell back to template packaging (owner review): %s", clip_id, error)
     meta = template_metadata(transcript, video_title, video_description, settings)
     meta.update(seo_method="template", seo_error=error)
-    return _finish(meta, transcript, video_title, video_description)
+    return _finish(meta, transcript, video_title, video_description, craving)
 
 
-def _finish(meta: dict, transcript: str, video_title: str, video_description: str) -> dict:
+def _finish(meta: dict, transcript: str, video_title: str, video_description: str, craving: str = "") -> dict:
     meta.update(is_shorts=True, ai_generated=meta.get("seo_method") == "llm",
                 packaging_version=PACKAGING_VERSION, metadata_valid=True,
                 contains_synthetic_media=False,
                 seo_inputs={"transcript": transcript, "video_title": video_title,
-                            "video_description": video_description})
+                            "video_description": video_description, **({"craving": craving} if craving else {})})
     return meta
 
 
@@ -493,7 +503,8 @@ def retry_failed_seo(output_dir: str, include_templates: bool = True) -> dict:
             continue
         total += 1
         meta = build_metadata(stem, str(source.get("transcript", "")),
-                              str(source.get("video_title", "")), str(source.get("video_description", "")))
+                              str(source.get("video_title", "")), str(source.get("video_description", "")),
+                              str(source.get("craving", "")))
         if meta["seo_method"] == "template" and not marker.exists():
             continue  # still no provider: keep the existing template untouched
         try:

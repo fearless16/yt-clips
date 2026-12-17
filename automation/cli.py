@@ -26,7 +26,7 @@ def setup_argparse():
     )
     parser.add_argument(
         "--learn", action="store_true", default=False,
-        help="Sync the channel Shorts shelf, Analytics outcomes, and refit the canonical model",
+        help="Sync the channel Shorts shelf and its Analytics outcomes (collection only)",
     )
     parser.add_argument(
         "--skip-download", action="store_true", default=False,

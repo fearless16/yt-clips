@@ -12,17 +12,14 @@
 `automation/orchestrator.py` runs the stages in `automation/stages/`: ingest (with the transcript), preflight,
 select, export, finish (the edit), package (SEO and covers) and publish. `state.py` holds what they share.
 
-Learning ownership belongs exclusively to `shorts_intelligence/`:
+Outcome data belongs only to `shorts_intelligence/` (collection only, no learner since 2026-12-17):
 
 - exact channel Shorts shelf is the catalog boundary;
 - real YouTube Analytics snapshots are outcomes;
 - export metadata is pre-publication evidence, never success;
-- policy changes require calibrated positive evidence;
-- complete-thought and clip boundaries are hard gates.
+- nothing in it changes which clips are chosen or where they are cut.
 
-There is no other learner: the in-memory `DecisionStore`, provider health and the
-`Analytics` summary were removed on 2026-12-07 (theatre telemetry). Do not add another
-persistent learner or analytics database.
+Do not add a learner or a second analytics database without a measured reason (`docs/PLAN-2026-12-17.md`, H0).
 
 ```bash
 .venv\Scripts\python.exe -m pytest tests/test_automation.py -v

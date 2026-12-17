@@ -18,7 +18,7 @@ Plan and open TODOs: `docs/REFACTOR-2026-12-13.md`, `docs/ROADMAP-2026-12.md`.
 # Owner review of held clips (one y/n per clip)
 .venv\Scripts\python.exe -m automation.release_review review shorts/ --open
 
-# Real outcomes (the only learner)
+# Real outcomes (YouTube numbers, collected only)
 .venv\Scripts\python.exe -m shorts_intelligence sync
 .venv\Scripts\python.exe -m shorts_intelligence status
 ```
@@ -39,7 +39,6 @@ helpers that `export.py` uses (encoder, probes, strategy, filter graph) are in `
 | QC | Decode + A/V + format check per clip | `delivery_qc.py` |
 | 7 | Cover, release review (hash-bound) | `thumbnail.py`, `cover_frames.py`, `cover_design.py`, `release_review.py` |
 | 8 | Drive sync, scheduled upload with receipts | `sync.py`, `scheduler.py`, `upload.py`, `youtube_delivery.py` |
-| 9 | Long-form 12–14 min edit (output only) | `longform/` |
 
 Learning lives only in `shorts_intelligence/`. Per-clip sidecars next to each
 `clipN.mp4` (`_edit.json`, `_metadata.json`, `_qc.json`, `_cover.json`, `_review.json`,

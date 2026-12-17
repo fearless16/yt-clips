@@ -108,7 +108,8 @@ def write_discovery_evidence(output_path: str, source: dict, transcript_path: st
         "selected": [{"source_range": [c["start"], c["end"]], "reason": c.get("ai_reason", ""),
                       "semantic_review": c.get("semantic_review", "NOT CHECKED"),
                       "complete_thought": c.get("complete_thought"),
-                      "completeness": c.get("completeness")} for c in selected],
+                      "completeness": c.get("completeness"),
+                      "beats": c.get("beats")} for c in selected],
         "release_status": "REVIEW",
     })
     return path

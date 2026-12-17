@@ -19,7 +19,7 @@ Fake failures go to `logs/tests.log`, never to `logs/pipeline.log`.
 | Full suite, 1529 | the same without `-m` | 125-140 s | once, before a commit |
 | Dry run | `dry_run.py https://youtu.be/test --skip-download --skip-transcribe` | 2 s | once, before a commit |
 | LLM eval (Qwen4) | `tools/eval_edit_plan.py --planner llm` | 16 min (42 calls) | only after a change to the edit-plan prompt, rules or model |
-| Real run, no upload | `-m automation.cli "<url>" --skip-download --source-scoped --skip-instagram` | 15 min 38 s when the long-form edit exists, 20 min 12 s when it must be made (long-form 9 min 40 s; its render is 40 s faster since, the full run was not timed again) | only when the owner says yes |
+| Real run, no upload | `-m automation.cli "<url>" --skip-download --source-scoped --skip-instagram` | 15 min 38 s with the long-form edit already made (long-form is deleted since 2026-12-17; not timed again) | only when the owner says yes |
 
 Put `.venv\Scripts\python.exe` in front (`-m pytest` for the tests). The first four need no GPU, network or LLM. The LLM eval and
 the real run need Qwen4; loading it takes about 17 s.

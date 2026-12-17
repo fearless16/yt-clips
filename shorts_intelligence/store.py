@@ -80,25 +80,6 @@ CREATE TABLE IF NOT EXISTS pending_uploads (
     uploaded_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS model_segments (
-    model_version TEXT NOT NULL,
-    feature_name TEXT NOT NULL,
-    feature_value TEXT NOT NULL,
-    statistics_json TEXT NOT NULL,
-    fitted_at TEXT NOT NULL,
-    PRIMARY KEY(model_version, feature_name, feature_value)
-);
-
-CREATE TABLE IF NOT EXISTS models (
-    model_version TEXT PRIMARY KEY,
-    fitted_at TEXT NOT NULL,
-    observations INTEGER NOT NULL,
-    baseline_mean REAL NOT NULL,
-    baseline_variance REAL NOT NULL,
-    config_json TEXT NOT NULL,
-    active INTEGER NOT NULL CHECK(active IN (0,1))
-);
-
 CREATE TABLE IF NOT EXISTS events (
     event_id TEXT PRIMARY KEY,
     event_type TEXT NOT NULL,
@@ -423,77 +404,27 @@ class ShortsStore:
         ).fetchall()
         return [self._training_row(dict(row)) for row in rows]
 
-    def save_model(self, model: Any, config: Any) -> str:
-        """Persist a fitted model atomically and mark it active."""
-        version = model.fitted_at
-        config_dict = {
-            name: getattr(config, name)
-            for name in ("prior_strength", "min_segment_samples", "half_life_days", "confidence_z")
-        }
-        with self._lock:
-            try:
-                self._conn.execute("BEGIN IMMEDIATE")
-                self._conn.execute("UPDATE models SET active=0")
-                self._conn.execute(
-                    """INSERT OR REPLACE INTO models (
-                           model_version, fitted_at, observations, baseline_mean,
-                           baseline_variance, config_json, active
-                       ) VALUES (?,?,?,?,?,?,1)""",
-                    (
-                        version, model.fitted_at, model.observations,
-                        model.baseline_mean, model.baseline_variance,
-                        _dumps(config_dict),
-                    ),
-                )
-                self._conn.execute("DELETE FROM model_segments WHERE model_version=?", (version,))
-                for (name, value), stats in model.segments.items():
-                    self._conn.execute(
-                        """INSERT INTO model_segments (
-                               model_version, feature_name, feature_value,
-                               statistics_json, fitted_at
-                           ) VALUES (?,?,?,?,?)""",
-                        (version, name, value, _dumps(stats.to_dict()), model.fitted_at),
-                    )
-                self._conn.commit()
-            except Exception:
-                self._conn.rollback()
-                raise
-        return version
+    def last_snapshot_at(self) -> str | None:
+        """When YouTube numbers were last pulled, or None before the first sync."""
+        return self._conn.execute("SELECT MAX(captured_at) FROM performance_snapshots").fetchone()[0]
 
-    def latest_model(self) -> dict[str, Any] | None:
-        """Return compact metadata for the active fitted model."""
-        row = self._conn.execute(
-            """SELECT model_version, fitted_at, observations, baseline_mean,
-                      baseline_variance, config_json
-               FROM models WHERE active=1 LIMIT 1"""
-        ).fetchone()
-        if row is None:
-            return None
-        result = dict(row)
-        result["config"] = json.loads(result.pop("config_json"))
-        return result
+    def log_ingestion_run(self, run_id: str, started_at: str, status: str, counters: dict[str, Any],
+                          error: str | None = None) -> None:
+        """Record one sync attempt, so a sync that never ran or always fails is visible."""
+        with self._lock, self._conn:
+            self._conn.execute(
+                """INSERT INTO ingestion_runs (run_id, started_at, finished_at, status, counters_json, error)
+                   VALUES (?,?,?,?,?,?)""",
+                (run_id, started_at, _utcnow(), status, _dumps(counters), error),
+            )
 
-    def active_recommendations(self, limit: int = 20) -> list[dict[str, Any]]:
-        """Return only statistically supported positive active segments."""
+    def ingestion_runs(self) -> list[dict[str, Any]]:
+        """Sync attempts, oldest first."""
         rows = self._conn.execute(
-            """SELECT ms.statistics_json
-               FROM model_segments ms
-               JOIN models m ON m.model_version=ms.model_version
-               WHERE m.active=1"""
+            "SELECT run_id, started_at, finished_at, status, counters_json, error FROM ingestion_runs"
+            " ORDER BY started_at, rowid"
         ).fetchall()
-        supported = []
-        for row in rows:
-            stats = json.loads(row[0])
-            if stats.get("actionable") and float(stats.get("effect_lower_bound", 0)) > 0:
-                supported.append(stats)
-        return sorted(
-            supported,
-            key=lambda item: (
-                float(item.get("effect_lower_bound", 0)),
-                float(item.get("posterior_mean", 0)),
-            ),
-            reverse=True,
-        )[:limit]
+        return [{**dict(row), "counters": json.loads(row["counters_json"])} for row in rows]
 
     def production_count(self) -> int:
         """Return captured pre-publication records."""

@@ -43,16 +43,16 @@ def export_clips(run: RunState) -> None:
 
 
 def _record_exports(run: RunState) -> None:
-    """Tell the learner and the dedupe history what shipped. Neither may fail the export."""
+    """Tell the outcome store and the dedupe history what shipped. Neither may fail the export."""
     drafts = run.highlights + run.reserve_highlights
     try:
         from shorts_intelligence.bridge import record_exported
 
-        shadow_count = record_exported(run.cfg, drafts, run.result.exported)
-        if shadow_count:
-            log.info("[shorts_intelligence] shadow-captured %d exports", shadow_count)
+        recorded = record_exported(run.cfg, drafts, run.result.exported)
+        if recorded:
+            log.info("[shorts_intelligence] recorded %d exports", recorded)
     except Exception as exc:
-        log.warning("[shorts_intelligence] export shadow capture failed: %s", exc)
+        log.warning("[shorts_intelligence] export record failed: %s", exc)
 
     # Remember exported moments so the next run of this match picks new ones.
     if run.options.skip_highlight:

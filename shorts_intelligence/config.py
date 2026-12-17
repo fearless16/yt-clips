@@ -6,7 +6,6 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from shorts_intelligence.learner import LearnerConfig
 from shorts_intelligence.youtube_source import SourceConfig
 
 
@@ -20,10 +19,6 @@ class RuntimeConfig:
     token_path: str = "yt_analytics_token.json"
     local_metadata_root: str = "shorts"
     enabled: bool = True
-    shadow_mode: bool = True
-    max_recommendations: int = 8
-    max_selection_adjustment_points: float = 3.0
-    learner: LearnerConfig = LearnerConfig()
 
     @classmethod
     def from_mapping(cls, root: dict[str, Any]) -> "RuntimeConfig":
@@ -36,13 +31,6 @@ class RuntimeConfig:
         ).strip()
         if not channel_id:
             raise ValueError("shorts_intelligence channel_id is required")
-        learner_raw = section.get("learner") or {}
-        learner = LearnerConfig(
-            prior_strength=float(learner_raw.get("prior_strength", 12.0)),
-            min_segment_samples=int(learner_raw.get("min_segment_samples", 6)),
-            half_life_days=float(learner_raw.get("half_life_days", 120.0)),
-            confidence_z=float(learner_raw.get("confidence_z", 1.64)),
-        )
         return cls(
             channel_id=channel_id,
             handle=str(section.get("handle") or "@CricketWithPrajjwal2.0"),
@@ -50,12 +38,6 @@ class RuntimeConfig:
             token_path=str(section.get("token_path") or youtube.get("token_path") or "yt_analytics_token.json"),
             local_metadata_root=str(section.get("local_metadata_root") or "shorts"),
             enabled=bool(section.get("enabled", True)),
-            shadow_mode=bool(section.get("shadow_mode", True)),
-            max_recommendations=max(0, int(section.get("max_recommendations", 8))),
-            max_selection_adjustment_points=max(
-                0.0, float(section.get("max_selection_adjustment_points", 3.0))
-            ),
-            learner=learner,
         )
 
     @classmethod

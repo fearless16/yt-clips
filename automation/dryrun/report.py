@@ -2,7 +2,7 @@
 
 EXPECTED_PHASE_STAGES = [
     "transcript_fetch", "download", "transcribe", "highlight", "export",
-    "seo", "thumbnails", "sync", "upload", "longform",
+    "seo", "thumbnails", "sync", "upload",
     "shorts_intelligence",
 ]
 

@@ -15,7 +15,7 @@ REMOVED = (
     "automation/packaging_design.py", "automation/instagram/integration.py",
     "utils/face_restore.py", "utils/ocr.py", "video_analyzer.py", "prompts.py",
     # Phase 1b: the post-hoc dead-day shift caused duplicate publish times (B3);
-    # avoid_days now lives in scheduler.generate_schedule(skip_days=...).
+    # avoid_days itself went 2026-12-17 (owner: self-learning not now).
     "automation/scheduling.py",
     # Phase 2 D1–D3: CUDA-only premium/super-res stack, the never-used post-render
     # `--mode` enhancement, and the disabled hook overlay with its audit (A5).
@@ -26,6 +26,10 @@ REMOVED = (
     "automation/seo/context_engine.py", "utils/face_reference.py",
     # 2026-12-13: moved to its own project, ../face-os.
     "face_os", "face_os_config.yaml",
+    # 2026-12-17 (owner): long-form and self-learning are not wanted now.
+    "automation/longform", "automation/seo/analytics_report.py",
+    "shorts_intelligence/learner.py", "shorts_intelligence/policy.py",
+    "shorts_intelligence/evaluation.py", "shorts_intelligence/reporting.py",
 )
 
 
@@ -36,6 +40,8 @@ def test_removed_modules_stay_removed():
 def test_no_tracked_code_imports_a_removed_module():
     patterns = ["automation.memory", "automation.providers", "automation.colab",
                 "automation.kaggle", "automation.env", "automation.worker",
+                "automation.longform", "shorts_intelligence.learner", "shorts_intelligence.policy",
+                "apply_selection_policy",
                 "packaging_design", "instagram.integration", "face_restore",
                 "utils.ocr", "import video_analyzer", "import prompts", "from prompts",
                 "import worker", "from worker",

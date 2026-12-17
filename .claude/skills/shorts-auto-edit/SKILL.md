@@ -19,7 +19,6 @@ anything in `automation/`.
 | Fallback when your plan fails to parse | code (cue rules), error recorded | `effects_layer.plan_events` |
 | Render (emoji, photo moves, dissolves, SFX) | ffmpeg, deterministic | `effects_layer.build_command` / `render` |
 | Cut long pauses (measured silence only), then plan + effects, one QC-checked encode | code, in the pipeline | `automation/post_edit.finish_clip` ← `centre_export.render_centre_clip` (default) or `gameplay_export.render_gameplay_clip` (`export.finish`) |
-| Long-form 12–14 min edit per stream (best parts, chapters, pauses cut) | **you** pick cue ranges; code checks + renders | `automation/longform/` (pipeline stage 9, `longform:` config) |
 | Optional Premiere finish | fixed recipe via MCP | `references/premiere-mcp.md` |
 
 You make *taste* decisions in JSON. You never write ffmpeg filter graphs or Premiere scripts at
@@ -169,4 +168,4 @@ Wikimedia images (licence not recorded); stock with the `pro_player` tag; a `PER
 Read `references/premiere-mcp.md` before any Premiere call. Short version: the MCP is
 installed and works only while Premiere is open with the bridge panel running. Use the fixed
 recipes there, one mutation at a time with readback. Shorts ship from ffmpeg; Premiere is for
-polish ffmpeg cannot do (Lumetri looks, Essential Sound, MOGRT titles) and long-form.
+polish ffmpeg cannot do (Lumetri looks, Essential Sound, MOGRT titles).

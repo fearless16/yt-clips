@@ -37,8 +37,7 @@ STAGES = (
     package.prepare_reviews,
     publish.sync_exports,
     publish.upload_clips,
-    finish.make_longform_edit,
-    finish.report_learning,
+    finish.warn_stale_analytics,
     finish.back_up_database,
 )
 
