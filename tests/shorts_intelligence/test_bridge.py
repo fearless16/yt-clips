@@ -116,3 +116,21 @@ def test_bridge_stores_beats_only_when_the_clip_has_them(tmp_path):
         assert first["beats"]["craving"] == "q?"
         assert first["beats_complete"] == "false" and first["beats_flags"] == ["cue_late"]
         assert "beats" not in store.get_production("batch/clip2")["features"]
+
+
+def test_bridge_stores_the_words_the_short_speaks(tmp_path):
+    """Owner 2026-12-17: keep each Short's words in the db so nobody has to run Whisper on it again."""
+    db = tmp_path / "db.sqlite"
+    folder = tmp_path / "batch"
+    folder.mkdir()
+    words = [{"word": "जयसवाल", "roman": "Jaisawal", "start": 1.0, "end": 1.5},
+             {"word": "की", "roman": "ki", "start": 1.5, "end": 1.7}]
+    (folder / "clip1_captions.json").write_text(json.dumps({"words": words}), encoding="utf-8")
+    highlights = [{"id": "clip1", "start": 0.0, "end": 20.0, "text": "selection text"},
+                  {"id": "clip2", "start": 0.0, "end": 20.0, "text": "selection text"}]
+    assert record_exported(_config(db), highlights, [folder / "clip1.mp4", folder / "clip2.mp4"]) == 2
+    with ShortsStore(db, channel_id=CHANNEL_ID) as store:
+        spoken = store.get_production("batch/clip1")
+        assert spoken["transcript"] == "जयसवाल की"
+        assert spoken["features"]["transcript_roman"] == "Jaisawal ki"
+        assert store.get_production("batch/clip2")["transcript"] == "selection text"   # no captions: old text

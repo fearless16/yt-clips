@@ -122,6 +122,13 @@ def analyse_face(image: np.ndarray) -> tuple[list[int] | None, dict]:
     return [int(x1), int(y1), int(x2 - x1), int(y2 - y1)], expression
 
 
+def face_terms(e: dict) -> tuple[float, float, float]:
+    """(energy, eyes_open, mouth_open) of a MediaPipe expression. Owner 2026-12-17: a mid-word open mouth and eyes
+    down at chat look ugly on a cover, so an open jaw is a cost (not energy) and a downward gaze is not forgiven."""
+    energy = .65 * e.get("smile", 0) + .35 * max(e.get("brow_up", 0), e.get("eye_wide", 0))
+    return energy, 1 - e.get("blink", 0), max(0.0, e.get("jaw_open", 0) - .1)
+
+
 def score_frame(frame: FrameAnalysis, image: np.ndarray) -> float:
     """Higher = more clickable. Faces dominate; faceless frames rank on detail."""
     gray = Image.fromarray(image).convert("L")
@@ -133,11 +140,10 @@ def score_frame(frame: FrameAnalysis, image: np.ndarray) -> float:
     face = gray.crop((x, y, x + w, y + h)).resize((256, 256))
     sharp = min(1.0, math.log1p(ImageStat.Stat(face.filter(ImageFilter.FIND_EDGES)).var[0]) / 7)
     e = frame.expression
-    energy = .45 * e["smile"] + .35 * e["jaw_open"] + .2 * max(e["brow_up"], e["eye_wide"])
-    # Streamers read chat: a downward gaze registers as a blink, so forgive part.
-    eyes_open = 1 - max(0.0, e["blink"] - .6 * e["look_down"])
+    energy, eyes_open, mouth_open = face_terms(e)
     size = min(1.0, w / (image.shape[1] * .22))
-    score = 2 + 1.6 * energy + .7 * eyes_open - .4 * e["look_down"] - .8 * e["yaw"] + .35 * sharp + .25 * size
+    score = (2 + 1.6 * energy + .7 * eyes_open - 3.0 * mouth_open - .4 * e["look_down"] - .8 * e["yaw"]
+             + .35 * sharp + .25 * size)
     return score * (1 if exposure_ok else .3)
 
 

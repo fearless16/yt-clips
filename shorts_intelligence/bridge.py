@@ -15,6 +15,17 @@ from shorts_intelligence.store import ShortsStore
 ANALYTICS_MAX_AGE_DAYS = 3
 
 
+def _spoken_words(clip: Path) -> tuple[str, str]:
+    """(native, roman) words the Short speaks, from its `_captions.json`; ("", "") when there is none.
+    Kept so a Short never has to go through Whisper again (owner 2026-12-17)."""
+    try:
+        words = json.loads(clip.with_name(f"{clip.stem}_captions.json").read_text(encoding="utf-8")).get("words") or []
+    except (OSError, ValueError, AttributeError):
+        return "", ""
+    join = lambda key: " ".join(str(w.get(key) or "").strip() for w in words if isinstance(w, dict) and w.get(key)).strip()
+    return join("word"), join("roman")
+
+
 def record_exported(
     root_config: dict[str, Any],
     highlights: Iterable[dict[str, Any]],
@@ -100,9 +111,12 @@ def record_exported(
                             features[f"seo_{key}"] = str(metadata[key]).casefold()
                 except (OSError, ValueError, TypeError):
                     pass
+            transcript, roman = _spoken_words(path)
+            if roman:
+                features["transcript_roman"] = roman
             store.record_production(
                 clip_id=f"{path.parent.name}/{path.stem}",
-                transcript=str(item.get("text", "")),
+                transcript=transcript or str(item.get("text", "")),
                 features=features,
             )
             recorded += 1

@@ -117,6 +117,14 @@ def test_window_avoids_side_panels_and_a_bottom_callout():
     assert clean.covered(*plan["window"]) == 0 and plan["window"][1] + plan["window"][3] == 1560
 
 
+def test_a_bar_above_the_head_costs_only_its_own_rows_of_hair():
+    """Run 3 clip2 (2026-12-17): a stream bar over the head rows pushed the window top to the forehead (y=161)."""
+    mask = np.zeros((136, 241), bool)
+    mask[:12, 75:138] = True                                      # a bar 0-96 px tall over the head columns
+    plan = frames.plan_layout((W, H), [670, 249, 360, 439], frames._Clean(mask), frames.resolve())
+    assert plan and plan["window"][1] <= 104
+
+
 def test_no_window_when_a_panel_would_cut_the_shoulder_inside_the_canvas():
     mask = np.zeros((270, 480), bool)
     mask[:, (1569 + 702 + 60) // 8:] = True                       # panel right beside the cheek
@@ -428,3 +436,21 @@ def test_thumbnail_py_delegates_when_flag_on(tmp_path, monkeypatch):
     assert generator._generate_source_cover(clip, {"cover_text": "x"}, tmp_path / "clip1_edit.json",
                                             tmp_path / "out.jpg") is True
     assert calls["clip"] == clip and calls["output_jpg"] == tmp_path / "out.jpg"
+
+
+def test_cover_frame_prefers_a_closed_mouth_and_eyes_on_the_camera():
+    """Owner 2026-12-17: a mid-word open mouth or eyes down at chat look ugly on a cover."""
+    from automation import cover_frames as cf
+    image = np.full((360, 640, 3), 128, np.uint8)
+    image[100:250, 250:390] = np.random.default_rng(1).integers(0, 255, (150, 140, 3))
+    calm = {"smile": .2, "jaw_open": .05, "brow_up": .1, "eye_wide": 0, "blink": .05, "look_down": 0, "yaw": .05}
+
+    def score(**changes):
+        frame = cf.FrameAnalysis(time=1.0, path="x", size=(640, 360), luma=128, face=[250, 100, 140, 150],
+                                 expression={**calm, **changes})
+        return cf.score_frame(frame, image)
+
+    assert score(jaw_open=.6, smile=.35) < score()                   # talking, even with a little smile
+    assert score(blink=.5, look_down=.6) < score()                   # eyes down at chat read as closed
+    # Run 3 clip1: a laugh with teeth (jaw .18) beat a closed-mouth smile (jaw .08); a sharper laugh must still lose.
+    assert score(jaw_open=.18, smile=.73) < score(jaw_open=.08, smile=.7) - .15

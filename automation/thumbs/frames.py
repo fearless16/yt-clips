@@ -140,7 +140,11 @@ def plan_layout(src: tuple[int, int], face: list[int] | None, clean: _Clean, set
     reach = cw / 2 - settings["max_shift"]
     g, cols = clean.grid, clean.mask.shape[1]
     best, split = None, fy + fh // 2
-    tops = sorted({max(0, int(v)) for v in (0, hair - .2 * fh, hair, fy - .4 * fh, fy - .2 * fh)})
+    tops = {max(0, int(v)) for v in (0, hair - .2 * fh, hair, fy - .4 * fh, fy - .2 * fh)}
+    above = np.flatnonzero(clean.mask[:max(0, int(fy)) // g, max(0, int(fx)) // g:math.ceil((fx + fw) / g)].any(axis=1))
+    if above.size:                                            # a bar over the head costs only its own rows of hair
+        tops.add((int(above[-1]) + 1) * g)
+    tops = sorted(tops)
     bottoms = {min(sh, int(chin + v * fh)) for v in (.05, .15, .3, .5, .8, 1.2)}
     for half in (.5, 1.0, 1.5):                               # and exactly down to the panel under the host
         under = clean.mask[chin // g + 1:, max(0, int(cx - half * fw)) // g:math.ceil((cx + half * fw) / g)].any(axis=1)
@@ -281,9 +285,7 @@ def pick_frames(source: Path, start: float, end: float, *, count: int = 24, scra
                                  face=[int(v * row["k"]) for v in row["face"]] if row["face"] else None,
                                  expression=e)
         base = cf.score_frame(frame, row["small"]) if row["face"] else 0.0
-        energy = (.45 * e.get("smile", 0) + .35 * e.get("jaw_open", 0)
-                  + .2 * max(e.get("brow_up", 0), e.get("eye_wide", 0))) if e else 0.0
-        eyes = (1 - max(0.0, e.get("blink", 0) - .6 * e.get("look_down", 0))) if e else 0.0
+        energy, eyes, _ = cf.face_terms(e) if e else (0.0, 0.0, 0.0)
         scored.append(FrameCandidate(
             t=row["t"], path=row["path"], face=row["face"],
             upscale=plan["upscale"] if plan else 0.0, sharpness=sharp, eyes_open=eyes,
