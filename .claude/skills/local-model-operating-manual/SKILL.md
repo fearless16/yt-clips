@@ -47,6 +47,19 @@ automation/), `shorts-cut-quality`, `shorts-publish-path`, `content-quality-play
    guardrails §4). Record before/after in the register.
 8. **Report**: what changed (`file:line`), what was run (with output), what is still UNMEASURED or OPEN.
 
+## 2b. The work loop (owner, 2026-12-17: TDD, small chunks, few tokens)
+
+1. **Todo list first.** One todo per chunk, each small enough to finish and test on its own.
+2. **Red:** write the test for the chunk and run only that file; it must fail for the right reason.
+3. **Green:** write the least code that passes. Run the same file again.
+4. **Tests follow the code:** after each chunk, update, add or delete the tests the change touches. A test for a rule the
+   real data never needed is a guess; say so in the report.
+5. **Never run slow or LLM tests** (`-m "not slow"`; the LLM is often busy). A slow test that fails on its own, with no
+   change near it, is reported, not chased.
+6. **Real data, read-only:** compare against `shorts/` with a command that writes nothing; check afterwards that no file is newer.
+7. **Cheap output:** `| tail`, `grep -c`, counts instead of listings; read only the lines you need. Full suite + dry run once, at the end.
+8. **Commit/merge only when the owner says so**, then tell what is not done.
+
 ## 3. Commands (PowerShell or Git Bash, from repo root)
 
 ```bash

@@ -1,8 +1,8 @@
 # Plan: one record per clip, 2026-12-17
 
-Status: PLAN ONLY. Nothing is built. Start only after the owner commits the open work in `release_review.py`,
-`artifacts.py`, `post_edit.py`, `youtube_delivery.py` and `shorts_intelligence/store.py`, because phase 2 touches
-all of them.
+Status: Phase 0 built and checked 2026-12-17 (branch `feat/clip-record`, `automation/clip_record.py`, read-only).
+Phases 1-3 are plan only. The open work in `release_review.py`, `artifacts.py` and the others was committed and
+merged into `main` first (`d302012`).
 
 **Goal.** One file per clip says what state the clip is in and which parts are stale. No stage guesses from
 "which files exist".
@@ -74,16 +74,26 @@ needs no locking across processes. `shorts_intelligence.db` stays the outcome st
 Each phase is its own commit. Each one ends with the touched tests, then `pytest -m "not slow"`, and at the end
 the full test run plus `dry_run.py`.
 
-### Phase 0: read-only record (no behaviour change, no writes)
-- [ ] `ClipRecord.load(clip)` builds the record from today's sidecars and computes `status` and `stale`.
-- [ ] `python -m automation.clip_record shorts/` prints one line per clip. It never writes.
-- [ ] Tests in a temp dir: each status, each stale case, the old-batch fallback.
-- [ ] Compare on all real batches: record status against `read_metadata`, the review status and the delivery
-      receipt, as the code decides today. Every mismatch is written down: a bug in the record or a hidden rule.
+### Phase 0: read-only record (no behaviour change, no writes) - DONE 2026-12-17
+- [x] `ClipRecord.load(clip)` builds status and stale from today's sidecars (`automation/clip_record.py`, ~130 lines).
+- [x] `python -m automation.clip_record shorts/ [--compare]` prints one line per clip. It never writes.
+- [x] `tests/automation/test_clip_record.py`: every status, stale cases, unreadable sidecars, "writes nothing". 24 pass.
+- [x] Compared on all 30 real clips in `shorts/` against `release_review.release_status`; no file was written
+      (nothing under `shorts/`, `scheduler_state.json` or `shorts_intelligence.db` is newer after the run).
 
-Stop here if: the status needs more than about 5 layout-specific exceptions to match. Then a record does not
-simplify anything; write it in `decisions-that-did-not-pay.md` and stop.
-Cost: one module (~200 lines) and one test file. No risk: nothing is written.
+Result: 29 of 30 agree. Hidden rules the record had to learn (3 of the allowed 5):
+1. Gameplay exports write `_gameplay.json` and never `_finish.json` (counted as finished).
+2. The review binds the source stream by hash; a deleted stream under `input/` makes the review stale.
+3. Only the current review schema counts (release_review mirror; no real batch needed it, only the test covers it).
+
+The one mismatch, `VG3Egu-Ip5Y/2026-12-06_140936_12f6aa1f/clip1`: the record says approved, release review says REVIEW.
+Cause: the speech-alignment rule became stricter after that approval (a 16.8 s one-word span now fails), so the
+approval is stale because of the CODE, not a file. Hashes of inputs cannot see that. Decision for Phase 2:
+`release_review` stays the only authority for READY and the record never loosens it; the record needs a
+`checker_version` per section (or `release_review` stays the one place that rebuilds checks) before it can
+claim "approved" on its own.
+
+Stop rule not hit (3 exceptions, limit about 5). Cost was ~130 lines and one test file. No risk: nothing is written.
 
 ### Phase 1: writers also write the record (dual write)
 - [ ] `export.py` (edit, speech, text), `centre_export` (layout, finish), `delivery_qc`, `seo/seo.py`,
