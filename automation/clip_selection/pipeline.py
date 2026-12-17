@@ -850,6 +850,8 @@ def _write_highlights(output_path: str, top: list[dict], reserves: list[dict], v
                      speech_segments=w["speech_segments"], role="reserve" if reserve else "primary",
                      source_identity=identity, final_score=w.get("final_score"),
                      dimension_scores=w.get("dimension_scores", {}))
+        if w.get("beats"):  # export and SEO read this file: the cover asks the craving only if it is here
+            entry["beats"] = w["beats"]
         yaml_data[key] = entry
         highlight = {
             "id": key, "start": w["start"], "end": w["end"], "start_ts": fmt_ts(w["start"]),

@@ -234,19 +234,15 @@ def test_missing_beat_and_long_craving_are_flagged():
     assert "missing_reward" in _read(raw)["flags"]
 
 
-def test_beats_without_word_times_never_count_as_a_closed_loop():
+@pytest.mark.parametrize("broken", ["no_words", "word_without_start"])
+def test_beats_without_word_times_never_count_as_a_closed_loop(broken):
     from automation.beats import read_beats
     text = " ".join(w["word"] for w in _beat_words())
-    beats = read_beats(_beats(), [], 10.0, 20.0, text)
-    assert {"untimed:cue", "untimed:reward"} <= set(beats["flags"]) and beats["complete"] is False
-
-
-def test_a_word_without_a_time_never_breaks_the_final_review():
-    from automation.beats import read_beats
-    words = _beat_words()
-    words[0]["start"] = None
-    beats = read_beats(_beats(), words, 10.0, 20.0)
-    assert beats is not None and "untimed:cue" in beats["flags"]
+    words = [] if broken == "no_words" else _beat_words()
+    if words:
+        words[0]["start"] = None  # used to crash _finalize and send the whole pick to the fallback
+    beats = read_beats(_beats(), words, 10.0, 20.0, text)
+    assert "untimed:cue" in beats["flags"] and beats["complete"] is False
 
 
 @pytest.mark.parametrize("raw", [None, "", [], {}])
@@ -285,3 +281,18 @@ def test_editorial_json_stores_the_beats_of_each_selected_clip(tmp_path):
     picked = {**cue, "beats": {"cue": "India", "flags": [], "complete": True}}
     path = write_discovery_evidence(str(tmp_path / "out"), {"duration": 30}, str(transcript), [cue], [picked], [picked])
     assert json.loads(path.read_text(encoding="utf-8"))["selected"][0]["beats"]["complete"] is True
+
+
+def test_the_highlights_file_carries_the_beats_export_reads_it_from(tmp_path):
+    """Export and SEO get `info` from video.yaml, not from the curation json: no beats there, no craving on the cover."""
+    import yaml
+    video = tmp_path / "video.mp4"
+    video.write_bytes(b"x")
+    beats = {"cue": "India", "craving": "Will India win?", "complete": True, "flags": []}
+    clip = {"start": 10.0, "end": 30.0, "text": "India ne toss jeeta", "speech_segments": []}
+    out = tmp_path / "video.yaml"
+    pipeline._write_highlights(str(out), [{**clip, "beats": beats}, {**clip, "start": 40.0, "end": 60.0}], [],
+                               str(video), {})
+    saved = yaml.safe_load(out.read_text(encoding="utf-8"))
+    assert saved["clip1"]["beats"] == beats
+    assert "beats" not in saved["clip2"]

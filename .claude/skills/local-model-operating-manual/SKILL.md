@@ -51,9 +51,16 @@ automation/), `shorts-cut-quality`, `shorts-publish-path`, `content-quality-play
 
 1. **Todo list first.** One todo per chunk, each small enough to finish and test on its own.
 2. **Red:** write the test for the chunk and run only that file; it must fail for the right reason.
+   Test the bad input too, not only the clean fixture: empty lists, a missing or `None` field, a word without a time.
+   Find **every path that writes the same output** (`grep` the key: the LLM path, the template/timeout fallback,
+   the retry) and test each one. Two bugs of 2026-12-17 were green only because the fixture had perfect word
+   times and only the happy SEO path was tested.
 3. **Green:** write the least code that passes. Run the same file again.
 4. **Tests follow the code:** after each chunk, update, add or delete the tests the change touches. A test for a rule the
    real data never needed is a guess; say so in the report.
+   Before adding a test, `grep` the test files for one that checks the same thing. Overlap: merge them into one
+   test (parametrize the cases) and delete the old one. A test is kept only if breaking the code makes it fail:
+   break the fix for a moment, see it red, `git checkout` the file back.
 5. **Never run slow or LLM tests** (`-m "not slow"`; the LLM is often busy). A slow test that fails on its own, with no
    change near it, is reported, not chased.
 6. **Real data, read-only:** compare against `shorts/` with a command that writes nothing; check afterwards that no file is newer.

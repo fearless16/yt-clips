@@ -107,6 +107,7 @@ numbers are more than 3 days old.
 .venv\Scripts\python.exe -m pytest tests/shorts_intelligence/ -v
 .venv\Scripts\python.exe -m shorts_intelligence sync
 .venv\Scripts\python.exe -m shorts_intelligence status
+.venv\Scripts\python.exe -m shorts_intelligence beats-study   # H0, read-only
 ```
 
 `shorts_intelligence.db` is the only outcome database.

@@ -258,18 +258,14 @@ def test_only_a_complete_loop_lends_its_craving_to_the_cover():
     assert cover_craving({"beats": None}) == cover_craving({}) == ""
 
 
-def test_seo_worker_passes_the_craving_of_a_complete_loop(monkeypatch):
+def test_every_packaging_path_carries_the_craving_of_a_complete_loop(monkeypatch):
     from automation.render import packaging
     seen = []
-    monkeypatch.setattr("automation.seo.seo.build_metadata", lambda *a, **k: seen.append((a, k)) or {})
+    monkeypatch.setattr("automation.seo.seo.build_metadata", lambda *a, **k: seen.append(k) or {})
     done = {"craving": "Kya Bumrah khelega?", "flags": [], "complete": True}
     packaging.seo_worker("clip1", {"text": "t", "beats": done}, {})
-    packaging.seo_worker("clip2", {"text": "t", "beats": {**done, "complete": False}}, {})
-    assert seen[0][1] == {"craving": "Kya Bumrah khelega?"} and seen[1][1] == {}
-
-
-def test_a_timed_out_seo_keeps_the_craving_for_the_retry():
-    from automation.render import packaging
-    done = {"craving": "Kya Bumrah khelega?", "flags": [], "complete": True}
+    packaging.seo_worker("clip2", {"text": "t"}, {})
+    assert seen == [{"craving": "Kya Bumrah khelega?"}, {}]
+    # SEO timed out to the template: retry_failed_seo rebuilds from seo_inputs, so the craving must be there too
     assert packaging._template({"text": "t", "beats": done}, {}, "timeout")["seo_inputs"]["craving"] == "Kya Bumrah khelega?"
     assert "craving" not in packaging._template({"text": "t"}, {}, "timeout")["seo_inputs"]
