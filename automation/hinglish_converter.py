@@ -49,6 +49,7 @@ COMMON_TERMS = {
     "आज": "aaj",
     "कल": "kal",
     "भाई": "bhai",
+    "नमस्कार": "namaskar",
     "यार": "yaar",
 }
 
