@@ -11,7 +11,7 @@ Load `shorts-automation-guardrails` first. Known defects live in its `references
 1. **Second 0–2 carries the hook.** Open on the claim, the reaction or the action, never on a lead-in like "so guys…" or "haan toh…". Lead silence must be at most 0.3 s (`clean_cuts.LEAD`). Remove the gap; do not reject the clip for it.
 2. **One complete thought.** It has the setup that is needed and a payoff that lands inside the clip. Never end mid-sentence or on a topic change.
 3. **The payoff is the last beat.** End within about 0.5 s after the payoff word or the reaction peak. Do not trail.
-4. **Duration follows the thought**, normally 10–38 s. A strong complete 40–60 s thought is valid, because Shorts allow up to 180 s. Anything over 60 s with a Content ID risk is blocked globally. Do not let proposal limits and alignment limits disagree (C11, fixed: one bound, `clip_selection.output_*_duration`).
+4. **Duration follows the thought**, normally 10–38 s. YouTube allows up to 180 s, but the code holds everything over `output_max_duration` (38 s): a longer thought needs that key changed first. Anything over 60 s with a Content ID risk is blocked globally. Do not let proposal limits and alignment limits disagree (C11, fixed: one bound, `clip_selection.output_*_duration`). The 10 s floor also holds for the pause trim (`clean_cuts.plan(min_duration=...)`): silence goes back in until the clip is long enough, so a clip near 10 s can keep a long pause. `_finish.json` -> `cut_plan` says which one.
 5. **Reaction beats are content.** Crowd roar, a commentator's stunned pause, laughter. Gaps over 2 s at these moments are often the best part. Never treat "speech gap" as "defect" without context (C2).
 
 ## Discovery rules
@@ -27,7 +27,7 @@ Load `shorts-automation-guardrails` first. Known defects live in its `references
   roughness stays. A new word goes into its list with a test; check it on saved streams first for harmless matches.
 
 ## Boundary rules (word level)
-- Cut on word edges taken from local word-timed ASR. Snap to the nearest word gap of at least 80 ms, and add about 0.1 s of pad at the head and 0.25 s at the tail.
+- Cut on word edges taken from local word-timed ASR (a quiet gap of at least 80 ms separates two words, `word_timing.MIN_GAP`), and add about 0.1 s of pad at the head and 0.25 s at the tail.
 - whisper.cpp's own word times are spread over the window, not measured: on 16 real ranges 135 words "started" in silence.
   `automation/word_timing.py` measures them (DTW + loudness): 5 left. Never cut on the raw times.
   The last word is the trap: heard late, it was placed in the closing silence with zero length.
@@ -44,7 +44,7 @@ Load `shorts-automation-guardrails` first. Known defects live in its `references
 - `check` measures all of this in the finished file. Never widen a limit to make it pass.
 
 ## Render rules
-- Output 1080×1920, 30 fps, H.264 plus AAC, and loudness normalised to about −14 LUFS integrated. Measure this; do not just raise gain.
+- Output 1080×1920, 30 fps, H.264 plus AAC, and loudness −16 ±1 LUFS integrated with a true peak of at most −1 dBTP: `delivery_qc.py` throws the clip out otherwise. Measure this; do not just raise gain.
 - Captions: one line, up to 5 short words, word-timed (`marker_caption.py`). Keep them out of the bottom ~25% and the right ~12% (ANECDOTAL safe zones; check on a phone).
 - No fade-in. The first frame is content.
 - Composition: default to the creator's own stream or webcam in portrait. Stock-gameplay split-screen is an experiment arm, not the default (C6, reused/inauthentic policy risk).

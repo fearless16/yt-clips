@@ -147,7 +147,7 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
 | C4 cricket ×4 | One predicate per item, at birth. Source gate runs once. Window gate `is_cricket_window` (own words, ≥2 cricket signals, ≥7% density) runs once in `_build_livestream_windows`, and editorial proposals are checked once in `_proposal`. The export prefilter and the SEO cricket check are deleted. | `clip_selection/pipeline.py`, `export.py`, `seo/seo.py` |
 | C4 SEO blocks | `seo.py` rewritten (2494 → ~330 lines). One grounded LLM call per clip and at most one corrective retry. Style (length, emoji, hashtags, tag budget, cover words) is **repaired**, never blocking. The only rejection is a fact problem (a name nobody said, clickbait filler, empty fields). After one retry it becomes `seo_method: template`, which release review marks `NEEDS_OWNER` (never auto). Provider errors keep `type: reason`. `vidiq.py` and the trend research in the SEO path are removed. | `automation/seo/seo.py`, `release_review.py` |
 | C4 SEO deadline | The batch-wide deadline is gone. The per-clip budget is 2×`clip_timeout_seconds`+30 s from that clip's submit. A timeout degrades **that clip** to template packaging. Workers return metadata and the export thread writes it, so a late worker cannot write anything. | `export.py` |
-| C4 retry | `retry_failed_seo` always resolves a legacy `_seo_failed.json` marker (LLM, or template for the owner, A4). It upgrades template packaging when the provider is back, only on `--skip-export` re-runs, and never touches a clip with a delivery receipt. | `seo/seo.py`, `orchestrator.py` |
+| C4 retry | `retry_failed_seo` always resolves a legacy `_seo_failed.json` marker (LLM, or template for the owner, A4). It upgrades template packaging when the provider is back, only on `--skip-export` re-runs, and never touches a clip with a delivery receipt. Since 2026-12-24 also not one a person approved, rejected or gave a cover; new cover words retire the old picture. | `seo/seo.py`, `orchestrator.py` |
 | A5 | Removed the 7-agent selector, arbiter, topic segmenter, cricket heuristics, keyword lists, `automation/scoring/*` lock score and the orchestrator hook-audit stage. None of them decided anything once editorial curation was on. `hook_auditor.analyze_clip_hook` is kept, because export's hook overlay (layout) reads it. | `clip_selection/`, `scoring/`, `orchestrator.py` |
 | Ranking | Windows are ranked 0–100 by loudness spike against the stream's own robust baseline (median/MAD), reaction language, a hook in the first 3 s, a payoff in the last 3 s, cricket density, source-team match and duration fit, with a lead-in penalty ("toh guys…"). Ranking only orders the editor's suggestions and the outage fallback; it never holds a clip. **Weights are unmeasured priors (A7).** | `clip_selection/pipeline.py` (`score_window`) |
 | Dedupe (new bug) | Cross-run dedupe read `highlights/<match>.dedupe_history.yaml`, but **nothing ever wrote it**, so re-runs could re-pick the same moments. Now the orchestrator records exported windows (`record_exported_windows`) and discovery filters against them. | `pipeline.py`, `orchestrator.py` |
@@ -493,3 +493,13 @@ Evidence: one read-only agent over the pipeline and the Phase 1 diff; every find
   speech no pass wrote words for (unheard: 66.7 s after the passes, 1.6 s at the end). The whole sentence is cut, the part is
   encoded and heard again. It found a second abuse nobody knew of ("Gurnoor Brar aur Gill"). Edit `20261213_184500`: both gone.
   `render.json` -> `audio_check` is the evidence; when Whisper cannot listen, there is no long-form.
+
+## Review 2026-12-23: open bugs of B1-B22 (B1, B4 and B22 fixed 2026-12-24)
+Steps to reproduce, smallest fix and test for each: `docs/REVIEW-2026-12-23.md`. Delete a line here when its bug is fixed.
+- **B2 HIGH** one zero-length whisper word stops the whole run (only for a stream without YouTube captions). Same words as C13's open item.
+- **B3 MEDIUM** the editor's surplus picks are lost without a record, the best-scored one included (`_finalize`).
+- **B5 MEDIUM** `contains_synthetic_media` in `config.yaml` has no effect.
+- **B6 MEDIUM** a clip that delivery QC throws out is still written to the dedupe history, so its moment is never picked again.
+- **B7 MEDIUM** the SEO time budget is given to each LLM call, not to the clip.
+- **B8 MEDIUM** with 3 or more reserved times the best clip misses a free prime slot.
+- **B9 LOW** a stale `*_delivery.lock` has no scripted exit (A4). B10-B21 LOW: see the report.

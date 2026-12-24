@@ -21,7 +21,7 @@ In order:
 
 Before any change, write down which of 1–2 it moves and how you will measure it. "Safer", "more rigorous" or "more evidence" does not answer that.
 
-Baseline: 0 receipts on 2026-11-27 before the review gate was fixed; on 2026-12-13 **6 `COMPLETE` receipts from 3 runs** (2026-11-27, 12-11, 12-12). Count again with §4 before you quote it. The owner wants 2-3 a day, so judge every review, QC and gate change against that.
+Baseline: 0 receipts on 2026-11-27 before the review gate was fixed; on 2026-12-23 **10 `COMPLETE` receipts from 5 runs** (2026-11-27, 12-11, 12-12, 12-17, 12-23). Count again with §4 before you quote it. The owner wants 2-3 a day, so judge every review, QC and gate change against that.
 
 ## 2. Anti-patterns and their defences
 
@@ -36,7 +36,7 @@ Baseline: 0 receipts on 2026-11-27 before the review gate was fixed; on 2026-12-
 | A7 | **Threshold by intuition.** Magic numbers (0.75 confidence, 2 s gap, 300 s deadline) with no measured distribution. | Look for a constant with no benchmark reference next to it. | Measure the distribution on 3 or more real sources first, and record p10/p50/p90 in the register. Then set the threshold. |
 | A8 | **Plan and doc inflation.** You write a new strategy or review markdown instead of fixing or measuring. | Root `*.md` count grows. Plans contradict each other. | Update `references/cancer-register.md`. A new top-level plan doc needs the user's approval. |
 | A9 | **Overfitting tiny data.** Day-of-week or duration rules come from about 200 Shorts with a median of about 325 views. | Rules like `avoid_days` (deleted 2026-12-17), or "Thursday is 2.7x worse". | Treat it as a hypothesis. Measure it on the collected numbers first (plan `PLAN-2026-12-17.md`, H0). |
-| A10 | **Test-polluted evidence.** Tests write to `logs/pipeline.log`. | Fixture URLs `AbC123xyz98` and `youtu.be/test` dominate the log. | Filter fixture runs out before any log measurement (see §4). Never quote raw log counts. |
+| A10 | **Test-polluted evidence.** Tests write to `logs/tests.log` now, but old fake runs are still inside `logs/pipeline.log`. | Fixture URLs `AbC123xyz98` and `youtu.be/test` dominate the log. | Filter fixture runs out before any log measurement (see §4). Never quote raw log counts. |
 | A11 | **Dead config.** Config keys the code never reads. | `grep -rn <key> --include=*.py` matches only dry_run or tests. | Delete the key or wire it up. Never cite config as behaviour without a grep. |
 | A12 | **Green tests, red product.** "441 passed" is reported as success. | — | Also report the north-star numbers from §4 in every summary. |
 | A13 | **Silent swallow.** `except Exception: return None`, after which a caller invents a generic error. | `upload returned no video ID` hides the real API error. | Carry the original reason all the way to `result.failures`. |
@@ -120,22 +120,20 @@ Before: read the stage times of the last real run and take the biggest one. Then
 | Work | Where | Why (measured 2026-12-13) |
 |---|---|---|
 | Decode and scale of the stream | CPU, 3 at once | GPU decode is not faster (8.5 s against 8.0 s a minute) and takes the one video engine from the encoder |
-| Last encode of the long-form | GPU, `h264_amf`, 2 at once | 4.8 s against 11.0 s a minute, same VMAF (98.05 against 98.07), smaller file |
 | Last encode of a Short | CPU, x264 | no gain: 1.4 s against 1.3 s for a 12 s Short, and the GPU file is 34 % bigger at the same VMAF (97.5, 97.4) |
 | Whisper | GPU | one process leaves half the GPU idle: 1, 2 and 4 at once listen to 227, 467 and 880 s of sound in 46, 46 and 68 s. Use 4; 1 while an LLM is answering |
 | LLM | GPU, one request at a time | one slot: parallel calls only queue |
 
 - **Parallel pays across different hardware** (CPU decode + Whisper + video encoder). Two x264 encodes at once give nothing: one
   already fills the CPU. Measure 1, 2 and 4 at once before you choose a number, and write the numbers here.
-- **GPU work needs a little CPU.** A render on every core starved Whisper: GPU compute about 50 %, the long-form took 396 s. With the
-  render's ffmpeg at below-normal priority (`BEHIND_WHISPER`): 85-95 %, 305 s, the same file.
+- **GPU work needs a little CPU.** A render on every core starved Whisper: GPU compute about 50 %. With the render's ffmpeg at
+  below-normal priority it was 85-95 % and the file was the same (measured on the deleted long-form; no code does this today).
 - **Free GPU memory first.** Qwen4 fills about 29 of 32 GB. Whisper beside it runs in shared memory and is 2-4 times slower:
   `(Get-Counter '\GPU Adapter Memory(*)\Dedicated Usage').CounterSamples`. `local_llm.free_gpu()` unloads an idle model, in a full
   run and in a single module; the next LLM call loads it again (12-17 s). Call it once before the parallel work starts, not in
   every worker. It leaves a model that is answering alone: never force that one out, and never stop llama-swap by hand.
 - **A speed claim** has the same input before and after, an empty GPU, no tests running beside it, and a check that the result is
   as good (VMAF, loudness, words heard).
-- **Parts that are joined without an encode come from one encoder.** If the GPU fails on one part, make all of them on the CPU.
 
 ## 10. Handing over (end of a session, or before a compaction)
 1. Nothing of yours still runs. List the processes, children included; stop only your own (the command line shows the folder).

@@ -38,7 +38,7 @@ run time, and you never place effects by timestamp — you cite word ids. Code o
   never starts with a leaning word (hai, ka, to…). Palettes `royal`, `ballred`, `floodlight`; the same
   palette tints the canvas above and below the frame. The owner rejected the old yellow/green pop
   look (`centre-pop-v1`) as cheap, and dislikes pink. Effects must not cover the caption band (y 1280–1504).
-- **Reaction (event kind `meme`):** one emoji, ~120 px with a white edge, whole, centred on the lower
+- **Reaction (event kind `meme`):** one emoji, 112 px (`STICKER_PX`) with a white edge, whole, centred on the lower
   edge of the stream frame, above the captions; pops in, fades; a soft pop sound. No words, no shake,
   no punch zoom, no boom (owner, 2026-12-12: "too big, right aligned, cut from top"). 1.4 s. Max 2 per Short.
 - **Nothing fights a cut:** an effect never starts just after a shot change (`effects_layer.clear_of_cuts`
@@ -87,8 +87,8 @@ never shows a score, date, crest or face. New topic = one `Topic` entry, then lo
 **Caption spelling:** `automation/caption_words.py` fixes what the model keeps getting wrong (KL, Jansen, "sau ki seedhi
 baat"). A new mistake = one table line and one test. Word times never change.
 
-The answer schema only allows word ids, styles and tags that exist. Code sends a broken pick back once with
-the reason (`evidence["retry"]`). No photo of any kind may land on a player's name itself.
+The LLM can write any id, style or tag: `check_plan` drops a pick that is not on the menu and records why (`evidence["rejected"]`). It is
+not asked again. Only an answer that cannot be read as JSON is asked for once more, without thinking (`evidence["retry"]`). No photo of any kind may land on a player's name itself.
 
 ## 3b. Measure before you change the prompt (eval harness)
 
@@ -148,7 +148,7 @@ Before calling an edit good, check each frame and write the answers:
 4. Is the first second and the last two seconds clean?
 If you cannot view images, write UNVERIFIED for 1 and route to owner review.
 
-Forbidden: running `main.py`/the orchestrator or a full export to "test" an effect; enabling
+Forbidden: running `automation.cli`/the orchestrator or a full export to "test" an effect; enabling
 Wikimedia images (licence not recorded); stock with the `pro_player` tag; a `PERSON_TAGS` photo (`edit_plan.py`) on a line that names a player; new hold gates (A1).
 
 ## 5. Changing the look (code work)

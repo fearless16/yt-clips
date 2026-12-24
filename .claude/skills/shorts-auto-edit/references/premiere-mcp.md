@@ -9,9 +9,9 @@
   tools are not advertised. Premiere Pro **26.0**.
 - OpenCode entry `premiere-pro` → `~/.config/opencode/mcp/premiere-pro-gateway.cjs` (rewrites
   schemas for Gemini) with `PREMIERE_MCP_TOOL_PACKS=full`: **~380 tool schemas**. That is far
-  too much context for a 3B-active model, and no named pack has an import tool. So the agent
-  `premiere-editor` (`.opencode/agents/premiere-editor.md`) allows only the tools it needs.
-  Use that agent. Do not edit the global OpenCode config or the gateway yourself.
+  too much context for a 3B-active model, and no named pack has an import tool. The agent
+  `premiere-editor`, which allowed only the needed tools, was deleted with the long-form (2026-12-17): a local model has no
+  safe way in until a small agent is made again (`git show 585faa1^:.opencode/agents/premiere-editor.md`). Do not edit the global OpenCode config or the gateway yourself.
 
 ## Preconditions (check every session, stop if any fails)
 

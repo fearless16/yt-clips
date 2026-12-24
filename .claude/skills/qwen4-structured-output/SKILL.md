@@ -26,12 +26,12 @@ description: Exact rules for getting reliable, parseable output from the local Q
 
 ## Rules
 1. Route through `utils/ai_client.py` (`generate_json`). Do not hand-roll `requests` to port 8081.
-2. Short answers with no real choice (hooks, labels, reformatting): `enable_thinking=false` via
-   `extra_body={"chat_template_kwargs":{"enable_thinking": False}}` + `response_format` json_schema (strict).
+2. Short answers with no real choice (labels, reformatting): `generate_json(..., thinking=False)`; it sets
+   `enable_thinking` for you.
    Reasoning-heavy planning (editorial discovery): thinking ON, `max_tokens` >= 16384.
    Edit-plan picks (`edit_plan.plan_with_llm`): thinking ON with `max_tokens` 8192, and OFF only on the one retry.
-3. Pass `generate_json(..., schema=...)`: the local server enforces it while writing, so ids, styles and
-   tags outside the menu are impossible. Examples: `edit_plan.answer_schema`.
+3. `generate_json(..., schema=...)` exists: the local server enforces it while writing. **No caller uses it today**; on the edit plan it
+   gave no gain (rule 4). Without it, code must check every id, style and tag, as `edit_plan.check_plan` does.
    Every prompt contains: the task in one sentence, the exact JSON schema, ONE valid example, and the
    rule "output only that JSON". One task per call.
 4. Never trust a number the model returns. Recompute word counts, durations, indices, and "is this
@@ -47,11 +47,13 @@ description: Exact rules for getting reliable, parseable output from the local Q
    that way. Temperature 0 only for a verbatim fix with thinking off (`transcript_fix`). The card's
    non-thinking presence_penalty 1.5 is left out: it punishes every repeated JSON key. The seed keeps a
    sampled answer repeatable; if a `seed` is sent, record it in the evidence JSON.
-6. Time budgets start when the request leaves the queue, not when it is submitted. Never leave an
+6. Time budgets start when the request leaves the queue, not when it is submitted. The budget is per **request**: SEO makes up to 4
+   requests a clip and each gets the full 390 s, not `seo.clip_timeout_seconds` (register B7). Without a gate scope a local call waits at
+   least `ai.local_timeout_seconds` (1200 s), whatever `timeout` you pass. Never leave an
    orphaned in-flight request (a timed-out call keeps the single slot busy for up to 1200 s).
 7. Cache by digest of (model file, system, prompt, params, seed). A timeout is never cached.
-8. Hooks: max 3 words. Cover text: max 6 words and 30 characters (`automation/artifacts.py`, `COVER_MAX_WORDS`); three words
-   forced the model to drop the verb. Both in Roman Hinglish, counted in code.
+8. Cover text: max 6 words and 30 characters (`automation/artifacts.py`, `COVER_MAX_WORDS`); three words
+   forced the model to drop the verb. Roman Hinglish, counted in code.
 
 ## Before you change a prompt
 1. Read the exact input and the raw answer of 3 failures. Bad input (ASR text) and cut answers (`finish_reason: length`) are not

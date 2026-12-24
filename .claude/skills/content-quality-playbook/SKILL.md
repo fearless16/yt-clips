@@ -32,38 +32,21 @@ Owner rule (2026-12-12, taste and clarity; NOT a measured gain, see section 1). 
 4. Read only the title and cover. If you cannot say what the clip claims, rewrite them.
 Code: `automation/seo/seo.py` (`SYSTEM` writes 5 pairs, `CHECK` reads them like a stranger and picks the clearest title and the clearest cover separately, code limits the length). Do not copy old channel titles: 213 Shorts are too few to show which wording works.
 
-## 4. Thumbnail templates (one family, many archetypes)
-**Shorts covers (owner, 2026-12-12): the `thumbnail-design` skill wins over this section** - one host frame, its own blur at
-the bottom, wrapped Roman cover phrase of 3-6 words, no second picture. The table below is for choosing the mood, and for long-form ideas.
+## 4. Cover templates
+Skill `thumbnail-design` decides everything about covers: five built templates, the host cut out of one stream frame, the order per
+content type. From this side only:
+- The cover's promise must appear in the first 2 s of the Short.
+- No clean broadcast stills or press photos.
+- The template follows from the content type in code (`choose_templates`) and is recorded in `_cover.json["template"]`. Judge templates on
+  real outcomes (impressions → views, CTR), never on looks. Shorts cannot be A/B tested in Studio.
 
-These are long-form ideas. Shorts covers use the five built templates in skill `thumbnail-design`.
-
-The family stays the same: face placement, font, badge position. The archetype changes with the content.
-Text is 2–4 words: Devanagari hook, optionally with one Roman word. Use one accent colour (team colours) and avoid YouTube red on white.
-
-| Template | Use for | Layout cue |
-|---|---|---|
-| T1 Shock Face | Upsets, last-over finishes, wickets | Face ~45% on one side, small blurred match frame on the other |
-| T2 Scoreboard Verdict | Match recap (format A) | Own score chip + one verdict word + small face |
-| T3 Versus Split | Rivalry matches (IND–PAK, derbies) | Diagonal team-colour split, face centre, "VS" |
-| T4 Player Spotlight | Player-focused, milestones | Name plate in Devanagari + Roman, face inset |
-| T5 Funny Frame | Banter / best-moments (format C) | Funniest frozen frame + meme caption, bright background |
-| T6 Hot-Take Card | Opinion / prediction | Face + one quoted claim on a dark background |
-| T7 Series Plate | Numbered series | Big "#7" + series badge |
-
-Rules:
-- The cover's promise must appear in the first 30 s (long-form) or the first 2 s (Short).
-- No clean broadcast stills or press photos as the focal point.
-- The chat/overlay-free rule from C8b applies to every template.
-- The choice is deterministic per content type and recorded in `_cover.json["design"]`. Judge templates on real outcomes (impressions → views, CTR), never on looks. Long-form can A/B up to 3 in Studio; Shorts cannot.
-
-## 5. Metadata from the transcript (both formats)
+## 5. Metadata from the transcript
 1. **Extract, don't invent.** Pull entities (players, teams, tournament, match, stat, score) and the 3–5 most distinctive phrases from the *final-cut* transcript.
 2. **Ground everything.** Every proper noun in the title/description must occur in the transcript, spelling-normalised against the verified cricket name list. Never let raw ASR spellings ("अर्दिक पंडियों") reach a title or tag.
-3. **Title (≤60 chars for a Short, ≤70 for long-form):** most important words first. One true hook claim, the star or match named once, and the series stem. Keep one script style per series.
-4. **Description:** two natural sentences on what happens, then chapters (long-form), then one channel/stream line, then ≤5 hashtags. Write each key name once per script in prose. Never repeat sentences or use keyword lists (YouTube spam policy).
+3. **Title (≤60 chars; code cuts at `seo.title_max_chars`, 80):** most important words first. One true hook claim, the star or match named once, and the series stem. Keep one script style per series.
+4. **Description:** two natural sentences on what happens, then one channel/stream line, then at most 3 hashtags with #Shorts (`seo.max_hashtags`). Write each key name once per script in prose. Never repeat sentences or use keyword lists (YouTube spam policy).
 5. **Tags:** a handful, only for Roman spelling variants and misspellings.
-6. **Captions:** upload a cleaned Hindi SRT and set the video language to Hindi.
+6. **Captions:** a cleaned Hindi SRT and the video language Hindi would help. NOT BUILT: `upload.py` sends neither.
 7. **No clickbait the video does not pay off.** A mismatch kills retention and trust. In May, the "7 Sixes in 1 Over" batch made claims the content did not support.
 
 ## 6. Prompts for the local model (editorial/SEO)

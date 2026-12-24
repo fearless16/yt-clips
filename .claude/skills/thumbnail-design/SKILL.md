@@ -62,7 +62,7 @@ values and let the ranker eval move them; do not present them as facts.
 
 ## Shorts cannot be A/B tested
 YouTube Test & Compare is long-form desktop only (up to 3 variants, winner by watch-time share). For Shorts the
-ranker DECIDES which variant installs. For long-form, write the top 3 for the owner's manual Test & Compare.
+ranker DECIDES which variant installs.
 
 ## Anti-patterns seen here
 - Building a style completely before the owner saw a still: the blur-melt covers were thrown away (pink, hair cut, chest edge).
@@ -78,6 +78,9 @@ For each clip `<stem>`:
 - `<stem>_thumb.jpg` (<= 2 MB) and `<stem>_cover.json` — names bound by release review; do not rename.
 - Failure: a `CoverError` subclass with `type(exc).__name__: message` in `ThumbnailBatchResult.failures`;
   the Short still uploads without a cover (register C8). Never invent a fallback image silently.
+- An existing `<stem>_thumb.jpg` is never redrawn. Only `retry_failed_seo` retires one, when it writes other cover words (old files go to
+  `.review-archive`). `_cover.json["cover_sha256"]` marks the picture as machine-drawn: a cover you place by hand is kept, and so are its words.
+  Changing `cover_text` by hand still leaves the old words on the picture: compare it with `_cover.json["text"]`.
 
 ## Proof commands
 ```powershell
