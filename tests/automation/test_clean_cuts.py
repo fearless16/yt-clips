@@ -125,3 +125,47 @@ def test_the_check_wants_a_real_shot_change_at_a_visible_cut(monkeypatch):
     for bad in (join, {k: v for k, v in join.items() if k not in ("centre", "grew")}):
         assert checked(monkeypatch, film(wide, leaned), QUIET, [bad])["problems"] == [
             "jump cut without a new shot size at 1.5s"]
+
+
+def _length(keeps):
+    return sum(b - a for a, b in keeps)
+
+
+def test_the_floor_keeps_the_pause_that_costs_least():
+    """2026-12-23 clip2: 11.3 s became 9.87 s, under the 10 s floor (register B4)."""
+    silences = [(2.0, 2.93), (5.0, 6.2)]
+    free, _, _ = cc.plan(silences, 11.3, still(339))
+    assert _length(free) < 10
+    keeps, joins, evidence = cc.plan(silences, 11.3, still(339), min_duration=10)
+    assert _length(keeps) >= 10 and len(joins) == 1
+    assert joins[0]["removed"] > 0.8                       # the longer pause is still cut
+    assert "10" in evidence["dropped"][0]["why"] and evidence["dropped"][0]["pause"][0] < 3
+
+
+def test_the_floor_gives_back_one_pause_instead_of_many_when_one_is_enough():
+    silences = [(2.0, 2.7), (4.0, 4.8), (7.0, 8.6)]        # together about 2.6 s, floor needs about 1.2 s back
+    keeps, joins, _ = cc.plan(silences, 11.5, still(345), min_duration=10.1)
+    assert _length(keeps) >= 10.1 and len(joins) == 2
+
+
+def test_the_floor_uses_the_quiet_end_first_and_the_quiet_start_last():
+    silences = [(4.0, 5.2), (9.0, float("inf"))]
+    keeps, joins, evidence = cc.plan(silences, 11.5, still(345), min_duration=10)
+    assert len(joins) == 1 and keeps[0][0] == 0.0          # a little more of the end, the pause stays cut
+    assert 10 <= _length(keeps) < 10.05 and evidence["given_back"]["end"] > 0
+    # The whole end is 0.04 s too little here: the pause comes back, and then only what is missing of the end.
+    keeps, joins, _ = cc.plan(silences, 11.0, still(330), min_duration=10)
+    assert joins == [] and 10 <= _length(keeps) < 10.05
+    keeps, _, evidence = cc.plan([(0.0, 1.5)], 11.0, still(330), min_duration=10)
+    assert 10 <= _length(keeps) < 10.05 and evidence["given_back"]["start"] > 0
+
+
+def test_a_clip_already_under_the_floor_is_not_made_shorter():
+    keeps, joins, _ = cc.plan([(0.0, 1.0), (4.0, 5.2)], 9.0, still(270), min_duration=10)
+    assert keeps == [(0.0, 9.0)] and joins == []
+
+
+def test_a_long_clip_is_trimmed_the_same_with_and_without_the_floor():
+    silences = [(0.0, 1.5), (4.0, 5.2), (18.0, float("inf"))]
+    plain = cc.plan(silences, 20.0, still(600))
+    assert plain[:2] == cc.plan(silences, 20.0, still(600), min_duration=10)[:2]

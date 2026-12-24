@@ -166,7 +166,8 @@ def finish_clip(clip, timeline, config, *, ai=None, panels=None):
             stream_cuts = [i / clean_cuts.FPS for i in np.flatnonzero(clean_cuts.motion(frames) > clean_cuts.SPIKE)]
             keeps, joins, evidence["cut_plan"] = clean_cuts.plan(
                 silences, duration, frames, max_pause=opts["max_pause"], pad=opts["pad"],
-                min_cut=opts["min_cut"], tail_keep=opts["tail_keep"])
+                min_cut=opts["min_cut"], tail_keep=opts["tail_keep"],
+                min_duration=float((config.get("clip_selection") or {}).get("output_min_duration", 0)))
             if opts["hide_jumps"] and not all(j["clean"] for j in joins):
                 look = clean_cuts.shots(clip, rect, keeps, joins)
             evidence["silences"] = len(silences)

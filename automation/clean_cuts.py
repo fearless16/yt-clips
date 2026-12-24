@@ -101,23 +101,29 @@ def _with_removed(silences, remove, duration):
     return sorted(spans, key=lambda s: s[0])
 
 
-def plan(silences, duration, frames, *, max_pause=0.45, pad=0.12, min_cut=0.3, tail_keep=0.5, fps=FPS, remove=()):
+def plan(silences, duration, frames, *, max_pause=0.45, pad=0.12, min_cut=0.3, tail_keep=0.5, fps=FPS, remove=(),
+         min_duration=0.0):
     """(keeps, joins, evidence). keeps: the [start, end] pieces that stay, on whole frames. One join
     per interior cut: {"at": output second, "removed", "jump", "clean"}. evidence["dropped"] says
-    which pause stayed and why. `remove`: (start, end) sounds that never stay, whatever the cut looks like."""
+    which pause stayed and why. `remove`: (start, end) sounds that never stay, whatever the cut looks like.
+    `min_duration`: silence goes back in until the clip is this long: the quiet end first, then as few
+    pauses as possible, the quiet start last. A clip that was shorter from the start is not trimmed."""
     limit = clean_limit(motion(frames))
     head, tail, cuts, dropped = 0.0, round(duration, 4), [], []
+    first, last = 0.0, tail     # how far the silence at each edge may come back
     for s0, s1, gone in _with_removed(silences, remove, duration):
         if not gone and s1 - s0 <= (min(LEAD, max_pause) if s0 <= 0.05 else max_pause):
             continue
         if s0 <= 0.05:
             head = max(0.0, round((s1 - pad) * fps) / fps)
             if gone:
-                head = max(head, np.ceil(gone[1] * fps - 1e-6) / fps)
+                first = np.ceil(gone[1] * fps - 1e-6) / fps
+                head = max(head, first)
         elif s1 >= duration - 0.05:
             tail = min(duration, round((s0 + tail_keep) * fps) / fps)
             if gone:
-                tail = min(tail, int(gone[0] * fps + 1e-6) / fps)
+                last = int(gone[0] * fps + 1e-6) / fps
+                tail = min(tail, last)
         else:
             found = _match(frames, s0, s1, limit, max_pause, fps, gone)
             if gone:
@@ -143,6 +149,37 @@ def plan(silences, duration, frames, *, max_pause=0.45, pad=0.12, min_cut=0.3, t
         dropped.append({"pause": [round(loser["a"], 2), round(loser["b"], 2)], "jump": loser["jump"],
                         "why": f"would leave a shot under {MIN_SHOT}s"})
         cuts.remove(loser)
+    keeps, joins = _pieces(head, tail, cuts)
+    floor, given = min(min_duration, duration), {}
+
+    def short():
+        return floor - sum(b - a for a, b in keeps)
+
+    def edge(room):     # whole frames, never past the silence that was there
+        return min(np.ceil(short() * fps - 1e-3) / fps, room)
+
+    # A pause comes back only when the whole quiet end would not be enough.
+    while (missing := short() - (last - tail)) > 1e-3 and (pauses := [c for c in cuts if not c.get("gone")]):
+        enough = [c for c in pauses if c["b"] - c["a"] >= missing - 1e-3]
+        back = min(enough or pauses, key=lambda c: (c["b"] - c["a"]) * (1 if enough else -1))
+        dropped.append({"pause": [round(back["a"], 2), round(back["b"], 2)], "jump": back["jump"],
+                        "why": f"without it the clip would be shorter than {min_duration:g}s"})
+        cuts.remove(back)
+        keeps, joins = _pieces(head, tail, cuts)
+    if short() > 1e-3 and last > tail:
+        given["end"] = round(edge(last - tail), 3)
+        tail += edge(last - tail)
+        keeps, joins = _pieces(head, tail, cuts)
+    if short() > 1e-3 and head > first:
+        given["start"] = round(edge(head - first), 3)
+        head -= edge(head - first)
+        keeps, joins = _pieces(head, tail, cuts)
+    return keeps, joins, {"clean_limit": round(limit, 2), "dropped": dropped,
+                          **({"given_back": given} if given else {})}
+
+
+def _pieces(head, tail, cuts):
+    """(keeps, joins) of a clip that runs from head to tail without the cuts."""
     keeps, joins, cursor, out = [], [], head, 0.0
     for cut in cuts:
         if cut["a"] - cursor < 0.04:      # only silence before it: start after the cut
@@ -154,7 +191,7 @@ def plan(silences, duration, frames, *, max_pause=0.45, pad=0.12, min_cut=0.3, t
                       "jump": cut["jump"], "clean": cut["clean"]})
         cursor = cut["b"]
     keeps.append((round(cursor, 4), round(tail, 4)))
-    return keeps, joins, {"clean_limit": round(limit, 2), "dropped": dropped}
+    return keeps, joins
 
 
 def punches(joins):

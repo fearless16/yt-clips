@@ -97,3 +97,14 @@ def test_source_scoped_run_keeps_the_shared_shorts_root():
         assert Path(cfg["paths"]["shorts"]).name == "AbC123xyz98"
         assert cfg["paths"]["shorts_root"] == shared_shorts
     assert "shorts_root" not in load_config().get("paths", {})
+
+
+# Register B4 (2026-12-23) - the pause trim must know the 10 s floor of clip_selection.
+def test_the_pause_trim_keeps_the_configured_floor(tmp_path, monkeypatch):
+    clip = _fake_finish_env(tmp_path, monkeypatch, effects_error="not under test")
+    timeline = [{"source_start": 100.0, "source_end": 106.0, "speed": 1.0,
+                 "output_start": 0.0, "output_end": 6.0}]
+    config = {"clip_selection": {"output_min_duration": 5.5}, "export": {"finish": {"effects": True}}}
+    out, evidence = pe.finish_clip(clip, timeline, config)
+    assert out[-1]["output_end"] >= 5.5 and evidence["removed_seconds"] == 0
+    assert "5.5" in evidence["cut_plan"]["dropped"][0]["why"]
