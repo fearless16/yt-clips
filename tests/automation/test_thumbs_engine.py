@@ -336,7 +336,9 @@ def test_build_covers_installs_rank_one_and_release_review_binds_it(tmp_path):
     paths = release_review._base_paths(clip, src)
     hashes = release_review._hashes(paths)
     assert {"cover", "cover_plan"} <= set(hashes)
-    assert json.loads(clip.with_name("clip1_cover.json").read_text("utf-8"))["design"]["design"].startswith("thumbs-v1/")
+    evidence = json.loads(clip.with_name("clip1_cover.json").read_text("utf-8"))
+    assert evidence["design"]["design"].startswith("thumbs-v1/")
+    assert evidence["cover_sha256"] == engine.sha256(clip.with_name("clip1_thumb.jpg"))     # seo tells our cover by it
     assert not list(tmp_path.glob(".clip1-*"))                    # scratch cleaned up
 
 

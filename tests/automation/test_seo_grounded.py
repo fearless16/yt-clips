@@ -269,3 +269,93 @@ def test_every_packaging_path_carries_the_craving_of_a_complete_loop(monkeypatch
     # SEO timed out to the template: retry_failed_seo rebuilds from seo_inputs, so the craving must be there too
     assert packaging._template({"text": "t", "beats": done}, {}, "timeout")["seo_inputs"]["craving"] == "Kya Bumrah khelega?"
     assert "craving" not in packaging._template({"text": "t"}, {}, "timeout")["seo_inputs"]
+
+
+# Register B1 (2026-12-23): a re-run with --skip-export must not change what a person decided on.
+@pytest.fixture
+def template_clip(ai, tmp_path):
+    """A rendered clip with template packaging, its machine-drawn cover and a review waiting for the owner."""
+    from automation.release_review import prepare_review, sha256
+    clip, source = tmp_path / "clip1.mp4", tmp_path / "source.mp4"
+    clip.write_bytes(b"encoded clip")
+    source.write_bytes(b"source")
+    ai(RuntimeError("down"))
+    meta = seo.write_metadata(str(tmp_path), "clip1", seo.build_metadata("clip1", TRANSCRIPT, TITLE))
+    cover = tmp_path / "clip1_thumb.jpg"
+    cover.write_bytes(b"cover with the template words")
+    atomic_json(tmp_path / "clip1_cover.json", {"text": meta["cover_text"], "cover_sha256": sha256(cover)})
+    atomic_json(tmp_path / "clip1_qc.json", {"status": "PASS", "media_sha256": sha256(clip)})
+    atomic_json(tmp_path / "clip1_edit.json", {
+        "source_path": str(source), "source_start": 10.0, "source_end": 30.0,
+        "completeness": {"status": "PASS", "method": "text_only", "reason": "whole thought"}})
+    prepare_review(clip, source, mode="auto")
+    return clip
+
+
+def test_packaging_the_owner_approved_is_never_rewritten(ai, template_clip):
+    from automation.release_review import approve, prepare_review, release_status
+    clip, folder = template_clip, template_clip.parent
+    approve(clip, "Owner")
+    before = {p.name: p.read_bytes() for p in folder.iterdir()}
+    fake = ai(good())
+    assert seo.retry_failed_seo(str(folder)) == {"recovered": 0, "total": 0}
+    prepare_review(clip, mode="auto")
+    assert fake.prompts == [] and before == {p.name: p.read_bytes() for p in folder.iterdir()}
+    assert release_status(clip) == ("READY", [])
+
+
+def test_an_approval_that_lands_during_the_llm_call_wins(ai, template_clip, monkeypatch):
+    from automation.release_review import approve, release_status
+    build = seo.build_metadata
+    ai(good())
+    monkeypatch.setattr(seo, "build_metadata", lambda *a: (approve(template_clip, "Owner"), build(*a))[1])
+    assert seo.retry_failed_seo(str(template_clip.parent))["recovered"] == 0
+    assert release_status(template_clip) == ("READY", [])
+
+
+def test_a_rejected_clip_costs_no_llm_call(ai, template_clip):
+    from automation.release_review import reject
+    reject(template_clip, "Owner", "boring")
+    fake = ai(good())
+    assert seo.retry_failed_seo(str(template_clip.parent)) == {"recovered": 0, "total": 0}
+    assert fake.prompts == []
+
+
+def test_new_cover_words_retire_the_old_picture(ai, template_clip):
+    folder = template_clip.parent
+    ai(good())
+    assert seo.retry_failed_seo(str(folder)) == {"recovered": 1, "total": 1}
+    assert not (folder / "clip1_thumb.jpg").exists() and not (folder / "clip1_cover.json").exists()
+    kept = {p.suffix: p.read_bytes() for p in (folder / ".review-archive").iterdir() if "review" not in p.name}
+    assert kept[".jpg"] == b"cover with the template words" and ".json" in kept      # archived, not deleted
+    assert not (folder / "clip1_delivery.lock").exists()
+
+
+def test_a_cover_with_the_same_words_stays(ai, template_clip):
+    folder = template_clip.parent
+    words = json.loads((folder / "clip1_cover.json").read_text(encoding="utf-8"))["text"]
+    ai(good(cover_text=words))
+    assert seo.retry_failed_seo(str(folder))["recovered"] == 1
+    assert (folder / "clip1_thumb.jpg").exists()
+
+
+@pytest.mark.parametrize("evidence", ["missing", "of another picture"])
+def test_a_cover_a_person_put_there_keeps_its_packaging(ai, template_clip, evidence):
+    folder = template_clip.parent
+    if evidence == "missing":
+        (folder / "clip1_cover.json").unlink()
+    else:
+        (folder / "clip1_thumb.jpg").write_bytes(b"artwork of the owner")
+    fake = ai(good())
+    assert seo.retry_failed_seo(str(folder)) == {"recovered": 0, "total": 0}
+    assert fake.prompts == [] and (folder / "clip1_thumb.jpg").exists()
+
+
+def test_a_locked_clip_is_left_whole_and_does_not_stop_the_others(ai, template_clip):
+    folder = template_clip.parent
+    before = (folder / "clip1_metadata.json").read_bytes()
+    (folder / "clip2_metadata.json").write_bytes(before)
+    (folder / "clip1_delivery.lock").write_text("1")
+    ai(good(), good())
+    assert seo.retry_failed_seo(str(folder)) == {"recovered": 1, "total": 2}
+    assert (folder / "clip1_metadata.json").read_bytes() == before and (folder / "clip1_thumb.jpg").exists()

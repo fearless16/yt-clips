@@ -19,7 +19,7 @@ import re
 import unicodedata
 from pathlib import Path
 
-from automation.artifacts import COVER_MAX_CHARS, COVER_MAX_WORDS, atomic_json, valid_metadata, validate_clip_id
+from automation.artifacts import COVER_MAX_CHARS, COVER_MAX_WORDS, atomic_json, sha256, valid_metadata, validate_clip_id
 from automation.seo.cricket_context import correct_cricket_spelling, find_canonical_entities
 from utils.config import load_config
 from utils.devanagari import sound_key, to_display_roman, to_roman
@@ -466,10 +466,47 @@ def write_metadata(output_dir: str | Path, clip_id: str, meta: dict) -> dict:
     return meta
 
 
+def _cover_evidence(clip: Path) -> dict | None:
+    """What the machine wrote about the cover it drew. None: a person put the picture there.
+
+    Evidence from before 2026-12-24 has no hash of the picture and counts as the machine's.
+    """
+    try:
+        evidence = json.loads(clip.with_name(f"{clip.stem}_cover.json").read_text(encoding="utf-8"))
+        drawn = evidence.get("cover_sha256")
+        return evidence if drawn in (None, sha256(clip.with_name(f"{clip.stem}_thumb.jpg"))) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def _a_person_chose(clip: Path) -> bool:
+    """The owner approved or rejected this clip, or made its cover: its words are no longer ours to change."""
+    from automation.release_review import owner_decided
+
+    return owner_decided(clip) or (clip.with_name(f"{clip.stem}_thumb.jpg").exists()
+                                   and _cover_evidence(clip) is None)
+
+
+def _repackage(clip: Path, meta: dict, *, legacy: bool) -> bool:
+    """Write new packaging, and retire a cover that shows other words. False: a person decided meanwhile."""
+    from automation.release_review import retire_cover
+    from automation.youtube_delivery import delivery_lock
+
+    with delivery_lock(clip):
+        if not legacy and _a_person_chose(clip):    # an approval can land during the LLM call
+            return False
+        evidence = _cover_evidence(clip)
+        if evidence is not None and evidence.get("text") != meta.get("cover_text"):
+            retire_cover(clip)      # first: after a crash the cover is missing and redrawn, never wrong
+        write_metadata(clip.parent, clip.stem, meta)
+    return True
+
+
 def retry_failed_seo(output_dir: str, include_templates: bool = True) -> dict:
     """Upgrade template packaging and legacy failure markers once the provider is back.
 
-    Clips that already have a delivery receipt are never repackaged.
+    Clips that already have a delivery receipt are never repackaged. Neither is a template a
+    person has decided on. When the cover words change, the cover stage draws a new cover.
     """
     out = Path(output_dir)
     total = recovered = 0
@@ -494,7 +531,7 @@ def retry_failed_seo(output_dir: str, include_templates: bool = True) -> dict:
                 source = json.loads(marker.read_text(encoding="utf-8"))
             elif include_templates and meta_path.exists():
                 meta = json.loads(meta_path.read_text(encoding="utf-8"))
-                if meta.get("seo_method") == "template":
+                if meta.get("seo_method") == "template" and not _a_person_chose(clip):
                     source = meta.get("seo_inputs") or {}
         except (OSError, ValueError) as exc:
             log.warning("[retry] %s unreadable: %s", stem, exc)
@@ -509,8 +546,10 @@ def retry_failed_seo(output_dir: str, include_templates: bool = True) -> dict:
             continue  # still no provider: keep the existing template untouched
         try:
             # A legacy marker always resolves: LLM packaging, or a template for owner review (A4).
-            write_metadata(out, stem, meta)
-        except (OSError, ValueError) as exc:
+            if not _repackage(clip, meta, legacy=marker.exists()):
+                log.info("[retry] %s: the owner decided while it was being repackaged; kept as it is", stem)
+                continue
+        except (OSError, ValueError, RuntimeError) as exc:      # RuntimeError: an upload holds the lock
             log.error("[retry] %s could not be written: %s", stem, exc)
             continue
         recovered += meta["seo_method"] == "llm"

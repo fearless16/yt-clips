@@ -255,7 +255,23 @@ def _archive(path: Path) -> None:
     folder = path.parent / ".review-archive"
     folder.mkdir(exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
-    path.replace(folder / f"{path.stem}.{stamp}.json")
+    path.replace(folder / f"{path.stem}.{stamp}{path.suffix}")
+
+
+def owner_decided(clip: Path) -> bool:
+    """A person approved or rejected this clip. An approval by "auto" is a machine's and does not count."""
+    review = _read_json(review_path(Path(clip)))
+    if not isinstance(review, dict):
+        return False
+    return bool(review.get("rejection")) or (review.get("approval") or {}).get("mode") == "owner"
+
+
+def retire_cover(clip: Path) -> None:
+    """Move a cover and its evidence to the archive, so the cover stage draws a new one."""
+    for suffix in ("_thumb.jpg", "_cover.json"):
+        path = _sidecar(Path(clip), suffix)
+        if path.exists():
+            _archive(path)
 
 
 def _auto_eligible(payload: dict) -> bool:

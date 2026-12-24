@@ -16,7 +16,7 @@ from typing import Callable
 import numpy as np
 from PIL import Image
 
-from automation.artifacts import atomic_json
+from automation.artifacts import atomic_json, sha256
 from automation.html_render import RenderOverflow
 from automation.ranker.metrics_image import face_sharpness, title_contrast
 from automation.thumbs.cutout import Cutout, CutoutFailed, cut_host
@@ -262,6 +262,7 @@ def build_covers(clip: Path, *, variants: int = 3, fmt: str = "9:16", rank_fn: C
             "engine": ENGINE, "source_path": str(source.resolve()), "variant": winner["variant_id"],
             "selected": winner["evidence"], "window": winner["evidence"]["window"],
             "overlay_mask_coverage": winner["evidence"]["overlay_mask_coverage"], "text": cover_text,
+            "cover_sha256": sha256(thumb),      # another picture in its place is a person's: seo._cover_evidence
             "content_type": ctype, "template": winner["template"], "jpeg_quality": quality,
             "ranking_method": ranking["method"], "review_status": "NOT CHECKED",
             "selection_method": "thumbs-v1: fixed-grid frames, MediaPipe face + CRAFT overlay mask; "
