@@ -21,6 +21,25 @@ DEFAULTS: dict = {
     "head_height": 870,           # planner's hair-to-chin height in canvas px; each template sets its own (`head` in its spec)
     "max_head_height": 1000,      # a taller head leaves no room for the title: that frame is not used
     "max_shift": 120,             # canvas px the face may sit left/right of the middle so the jacket reaches both sides
+    # The frame comes from the whole stream (owner 2026-12-25), not only from the clip. 0 frames = clip only.
+    "stream_frames": 240,         # faces looked at (0.03-0.06 s each to decode); the scan is kept for the next clip
+    "stream_candidates": 24,      # of those, the best ones go through the slow overlay check
+    "stream_free_heads": 6,       # another 24 (3 times at most) while fewer heads than this are free of panels
+    "stream_gap_s": 10,           # two candidates are at least this far apart
+    "stream_reuse_gap_s": 30,     # and this far from the cover frame of another clip of the same stream
+    "stream_face": {"look_down": .15, "blink": .35, "jaw_open": .15, "yaw": .3},   # good face: at most this
+    "stream_lens": .08,           # iris this high = eyes to the lens; such faces go first (chat 0.03-0.07, lens 0.08-0.11)
+    "stream_hair_room": .8,       # face heights free above the landmarks; faces with room for the hair go first
+    "stream_lid": .23,            # and at least this open an eye (height / width; median of two streams 0.28-0.29)
+    "face_blocked": .08,          # hand or popup share of the face; measured: free 0.05-0.07, popup 0.10, hand 0.23
+    # Looser limits, only for a clip that gets no cover with the ones above. Measured 2026-12-25 on 24 spots of 6
+    # streams: 3 spots without a frame -> 1.
+    "loose_max_upscale": 1.5,
+    "loose_max_shift": 200,
+    # Light and warmth of the host's skin in the owner's own photos (median Lab of 16 photos: L 64, b 22). The streams
+    # give L 38-54, b 9-16: that was the "black" face. The cover is brought to these values, never past them.
+    "skin_light": 64,
+    "skin_warm": 21,
     "title_font_min": 84,         # ~21 px at feed size; lets long names (SURYAVANSHI) fit
     "mask_neighbours": 2,         # frames either side whose overlay text also masks a frame (callouts fade in/out)
     "overlay_side_margin": 0.034, # share of the source width kept clear beside overlay text (panel chrome, faint text)

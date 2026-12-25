@@ -58,12 +58,24 @@ Review: no code changed. Rehaul on 2026-11-27: see **Fix log** at the end. Statu
 - `Gameplay coverage held` = 22 in real runs (third-largest hold).
 - **Fix direction:** make portrait-of-own-stream the default. Run gameplay only as a measured A/B arm through `shorts_intelligence`.
 
-## C7. MEDIUM. Schedule collisions and expired schedules. COLLISIONS FIXED (scoped-run gap closed 2026-12-07); expired-schedule hold OPEN
+## C7. MEDIUM. Schedule collisions and expired schedules. COLLISIONS FIXED (scoped-run gap closed 2026-12-07); expired-schedule hold FIXED 2026-12-25 (a new slot, `youtube_delivery.wants_slot`)
 - `scheduler.py:198-224` builds slots from "now" without reading existing receipts or scheduled videos. Two runs on the same day stack. A lone clip always lands at 19:00 (`:157-160`).
 - `youtube_delivery.py:175-177`: once a persisted `publish_at` passes, the delivery is held permanently ("explicit reconciliation required"). That is likely, given that review is slow (C1).
 - `config.yaml:247-250` sets `avoid_days`/`priority_days` from about 200 Shorts with a median of about 325 views. That is overfitting (A9).
 
-## C8. MEDIUM. The thumbnail is on the critical path. FIXED
+## C8. HIGH. A Short went live with a frame that YouTube chose. FIXED 2026-12-25
+- **Seen:** 23 December, clip2 (`yqBwg4ptM5o`, live since 24 December 09:40 IST). The cover engine found no clean frame inside the clip, and the
+  old rule below ("best-effort") published the Short anyway. YouTube then shows a frame of its own.
+- **Now, making the cover:** the engine searches the whole stream first (also with a looser layout, `loose_max_upscale` 1.5) and the clip
+  only when that gives nothing. `_cover.json["frame_search"]` names the search that worked. Checked on 8 clips of 4 real streams: 8 of 8 got
+  three covers from the whole stream. A first version (the stream up to 90 s around the clip) gave clean covers with a dark face and the
+  head bent over the keyboard; the owner refused it. How frame and light are chosen now: skill `thumbnail-design`.
+- **Now, uploading:** `thumbnail.required: true`. A clip without a usable cover is held before it gets a slot; a cover that YouTube does not show yet
+  keeps the video private and the next run goes on from the receipt. **Exit:** `python thumbnail.py <run folder>`, or save an own
+  1080x1920 JPEG as `<clip>_thumb.jpg`; then upload again. `required: false` brings the old behaviour back.
+- **Price (A1):** this replaces the best-effort rule, so it can hold a clip that would have gone out. False-hold rate: not measured on a real run yet.
+
+The first version of this entry, and its fix until 2026-12-25:
 - `upload.py:391-402`: if the cover fails validation, the whole upload preflight fails.
 - Delivery then waits up to 180 s for processing plus 90 s to verify, per clip.
 - Whether the Shorts feed shows custom thumbnails is UNVERIFIED. Blocking delivery on it is disproportionate. **Fix:** make the cover best-effort after the video is live.
@@ -135,7 +147,7 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
 | C3 | The LLM error keeps its type and repr. Anchors are transliteration-normalised (Devanagari→roman) and fuzzy (≥0.8, unique best). A provider outage now routes the top heuristic windows to the owner as `heuristic_fallback`, which is never auto-approved. | `editorial_planner.py`, `speech_alignment.py` |
 | C5 | A QC failure quarantines only that clip. `editorial_target` fails the run only when there are 0 exports. | `orchestrator.py` |
 | C7 | Slot assignment avoids `publish_at` values already reserved in `*_delivery.json`. | `scheduler.py` (`occupied_publish_times`) |
-| C8 | An invalid cover means the video uploads without one. A thumbnail set or verify error is recorded as `thumbnail.status=FAILED` and publication proceeds. Processing failure still holds. | `upload.py`, `youtube_delivery.py` |
+| C8 | No usable cover = no upload; a set or verify error is tried twice, then the video stays private and resumable (`thumbnail.required`). | `upload.py`, `youtube_delivery.py`, `stages/publish.py` |
 | C9 | `upload_video` raises `UploadRejected(reason, stop_batch)` and no longer returns None. A 4xx on insert clears the pre-insert receipt. quota/auth stops the loop and lists pending clips. 5xx/timeout keeps `VIDEO_UPLOAD_UNKNOWN`. `cookies.txt` no longer counts as upload auth. Dead keys `upload_max_retries`/`upload_deadline_seconds` were removed. | `upload.py`, `orchestrator.py`, `config.yaml`, `dry_run.py` |
 
 **Measured after (read-only, the 7 real exports on disk):** 1/7 is auto-ready, up from 0/7 READY. The other 6 are held correctly by `gameplay_rights_and_attribution`: 4 are a LOCAL_REVIEW_ONLY stock library and 2 are gameplay evidence that changed after render. That is C6, an owner decision, not a bug.
@@ -283,7 +295,6 @@ matched"; widen it if the raise recurs. Regression: tests/automation/test_public
 - Discovery cost: about 90–120 s CPU per source. The correction regex is now cached. The remaining cost is `find_canonical_entities` per growing window. Caching per thought would fix it. Not chased (trap).
 - Ranking weights: calibrate against `shorts_intelligence` outcomes (A7/A9).
 - C6 composition/licence: the stock library is not cleared for upload.
-- C7b: an expired `publish_at` on an existing receipt still needs manual reconciliation. Needs a `reslot` exit (A4).
 - `VIDEO_UPLOAD_UNKNOWN` (ambiguous insert) still has no scripted reconcile. Needs a channel lookup by title/receipt time.
 - C10 test-polluted log.
 - Measure real Hinglish ASR confidence and gap distributions, then revisit `MIN_MEAN_PROBABILITY=0.4` and `EDGE_GAP_SECONDS=1.5` (A7).
@@ -494,12 +505,8 @@ Evidence: one read-only agent over the pipeline and the Phase 1 diff; every find
   encoded and heard again. It found a second abuse nobody knew of ("Gurnoor Brar aur Gill"). Edit `20261213_184500`: both gone.
   `render.json` -> `audio_check` is the evidence; when Whisper cannot listen, there is no long-form.
 
-## Review 2026-12-23: open bugs of B1-B22 (B1, B4 and B22 fixed 2026-12-24)
+## Review 2026-12-23: open bugs of B1-B22 (B1, B4, B22 fixed 2026-12-24; B2, B3, B5-B10, B12, B13, B15, B16 fixed 2026-12-25)
 Steps to reproduce, smallest fix and test for each: `docs/REVIEW-2026-12-23.md`. Delete a line here when its bug is fixed.
-- **B2 HIGH** one zero-length whisper word stops the whole run (only for a stream without YouTube captions). Same words as C13's open item.
-- **B3 MEDIUM** the editor's surplus picks are lost without a record, the best-scored one included (`_finalize`).
-- **B5 MEDIUM** `contains_synthetic_media` in `config.yaml` has no effect.
-- **B6 MEDIUM** a clip that delivery QC throws out is still written to the dedupe history, so its moment is never picked again.
-- **B7 MEDIUM** the SEO time budget is given to each LLM call, not to the clip.
-- **B8 MEDIUM** with 3 or more reserved times the best clip misses a free prime slot.
-- **B9 LOW** a stale `*_delivery.lock` has no scripted exit (A4). B10-B21 LOW: see the report.
+Tests of the fixes: `tests/automation/test_review_2026_12_23.py`, one per bug. None of them has been seen in a real run yet.
+- Open, all LOW: B11 (`--sample-minutes`), B14 (source replaced without `--source-scoped`), B17-B21. The audio read in
+  `clip_selection/pipeline.py` (`_read_audio_rms`) still has no timeout (the rest of B13 is fixed).

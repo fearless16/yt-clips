@@ -251,8 +251,10 @@ def assign_clips_to_slots(
     )
 
     if occupied:
-        slots = [slot for slot in slots
-                 if all(abs(slot - taken) >= spacing for taken in occupied)][:len(clips)]
+        slots = [slot for slot in slots if all(abs(slot - taken) >= spacing for taken in occupied)]
+        if len(slots) > len(clips):     # rank every free time up to the day the last clip needs, then keep the best
+            last_day = slots[len(clips) - 1].date()
+            slots = [slot for slot in slots if slot.date() <= last_day]
 
     # Rank slots best → worst
     ranked: List[Tuple[Tuple[int, int], int, datetime]] = []

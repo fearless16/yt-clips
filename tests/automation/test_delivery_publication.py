@@ -64,9 +64,9 @@ def future_slot(days=2):
 
 
 @pytest.mark.parametrize("privacy", ["public", "unlisted", "scheduled"])
-def test_failed_cover_is_recorded_and_never_blocks_publication(publication, privacy):
-    # Cancer register C8: staging stays private-first; the cover is best-effort.
+def test_failed_cover_publishes_only_when_covers_are_not_required(publication, monkeypatch, privacy):
     d, remote = publication
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True, "required": False})
     d[3].thumbnails().set.side_effect = RuntimeError("fixture thumbnail rejection")
     assert upload_as(publication, privacy, future_slot() if privacy == "scheduled" else None) == VIDEO_ID
     inserted = d[3].videos().insert.call_args.kwargs["body"]["status"]
@@ -76,6 +76,26 @@ def test_failed_cover_is_recorded_and_never_blocks_publication(publication, priv
     assert proof["status"] == "COMPLETE"
     assert proof["thumbnail"]["status"] == "FAILED"
     assert remote["status"]["privacyStatus"] == ("private" if privacy == "scheduled" else privacy)
+
+
+def test_a_video_that_waited_for_its_cover_past_its_slot_gets_a_new_one(publication, monkeypatch):
+    """C7b: the hold has a way out, and only while no publish request was ever sent."""
+    from automation import youtube_delivery
+    d, remote = publication
+    works, old, new = d[3].thumbnails().set.side_effect, future_slot(2), future_slot(5)
+    d[3].thumbnails().set.side_effect = RuntimeError("fixture thumbnail rejection")
+    with pytest.raises(RuntimeError, match="stays private"):
+        upload_as(publication, "scheduled", old)
+    d[3].thumbnails().set.side_effect = works
+    assert not youtube_delivery.wants_slot(d[0])                 # the slot is still ahead: it keeps it
+    with pytest.raises(RuntimeError, match="intent"):
+        upload_as(publication, "scheduled", new)
+    monkeypatch.setattr(youtube_delivery, "_utc_now", lambda: datetime.now(timezone.utc) + timedelta(days=3))
+    assert youtube_delivery.wants_slot(d[0])
+    assert upload_as(publication, "scheduled", new) == VIDEO_ID
+    assert remote["status"]["publishAt"] == new and receipt(d)["intent"]["publish_at"] == new
+    assert d[3].videos().insert.call_count == 1
+    assert not youtube_delivery.wants_slot(d[0])
 
 
 @pytest.mark.parametrize("privacy", ["public", "unlisted"])

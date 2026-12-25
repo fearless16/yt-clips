@@ -1,4 +1,4 @@
-"""Frame picker for thumbs-v1: one ffmpeg decode, fixed grid, clean-window layout planning.
+"""Frame picker for thumbs-v1: whole-stream scan (or a fixed grid in the clip), clean-window layout planning.
 
 Detectors are imported from automation.cover_frames (not edited). The layout plan finds, per frame, the widest
 window around the host without chat, score panels or widgets; `cutout.py` then lifts the host out of that window
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import math
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable
@@ -51,11 +52,13 @@ class FrameCandidate:
     score: float = 0.0
     source_size: tuple[int, int] = (0, 0)
     host_note: str = ""
+    gaze_up: float = 0.0              # how high the iris sits between the eye corners; >= `stream_lens` = to the lens
 
     def evidence(self) -> dict:
         return {"t": self.t, "layout": self.layout, "window": self.window, "head_span": self.head_span, "face": self.face,
                 "upscale": round(self.upscale, 3), "sharpness": round(self.sharpness, 3),
                 "eyes_open": round(self.eyes_open, 3), "gaze_down": round(self.gaze_down, 3),
+                "gaze_up": round(self.gaze_up, 3),
                 "yaw": round(self.yaw, 3), "energy": round(self.energy, 3),
                 "host_similarity": None if self.host_similarity is None else round(self.host_similarity, 3),
                 "host_note": self.host_note, "overlay_mask_coverage": round(self.overlay_mask_coverage, 4),
@@ -92,6 +95,7 @@ def time_grid(start: float, end: float, count: int) -> list[float]:
 
 # ── clean-window solver ────────────────────────────────────────────────────
 
+TOP_BAR = .105                # share of the source height where a panel is the bar along the top edge
 HEAD_SIDE = .68               # face widths from the middle of the face to the outside of the hair (measured: 0.665)
 
 
@@ -117,7 +121,12 @@ def _widen(mask: np.ndarray, side_share: float, bottom_share: float = 0.0) -> np
     cx = max(1, round(mask.shape[1] * side_share))
     cy = max(1, round(cx * .6))
     kernel = cv2.getStructuringElement(cv2.MORPH_RECT, (2 * cx + 1, 2 * cy + 1))
-    wide = cv2.dilate(mask.astype(np.uint8), kernel) > 0
+    # The bar along the top edge ends inside overlay_mask's own padding (measured on 3 streams: bar 56, mask 72 of 720
+    # rows). More room under it only cut the hair (2026-12-25).
+    bar = round(mask.shape[0] * TOP_BAR)
+    top, rest = mask.astype(np.uint8), mask.astype(np.uint8)
+    top[bar:], rest[:bar] = 0, 0
+    wide = (cv2.dilate(rest, kernel) | cv2.dilate(top, kernel[cy:cy + 1])) > 0
     if bottom_share:
         wide[int(mask.shape[0] * (1 - bottom_share)):, :] = True
     return wide
@@ -215,6 +224,128 @@ def _decode(source: Path, start: float, end: float, count: int, scratch: Path) -
     return list(zip(grid, paths))
 
 
+_SCANS: dict = {}             # (path, size, mtime) -> scan rows: the second clip of a run does not scan again
+_READ: dict = {}              # (path, size, mtime, t) -> face and overlay text of a stream frame, for the same reason
+
+
+def _file_key(source: Path) -> tuple:
+    stat = source.stat()
+    return str(source.resolve()), stat.st_size, stat.st_mtime_ns
+
+
+def _grab(source: Path, times: list[float], scratch: Path, width: int | None = None) -> list[tuple[float, Path]]:
+    """The frame at each time, one short seek each. The same time always gives the same frame."""
+    scratch.mkdir(parents=True, exist_ok=True)
+    size = ["-vf", f"scale='min({width},iw)':-2"] if width else []
+
+    def one(item):
+        path = scratch / f"s_{item[0]:03d}.jpg"
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-threads", "2", "-ss", f"{item[1]:.3f}",
+                        "-i", str(source), "-frames:v", "1", *size, "-q:v", "2", str(path)],
+                       check=True, capture_output=True, timeout=120)
+        return item[1], path
+
+    with ThreadPoolExecutor(6) as pool:
+        return [row for row in pool.map(one, enumerate(times)) if row[1].is_file()]
+
+
+def _duration(source: Path) -> float:
+    run = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(source)],
+                         check=True, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL)
+    return float(run.stdout.strip())
+
+
+def face_blocked(rgb: np.ndarray, face: list[int]) -> float:
+    """Share of the face that the segmenter sees as a hand (body skin) or as something else (a "liked" popup)."""
+    import mediapipe as mp
+
+    from automation.thumbs.cutout import _segmenter
+    x, y, w, h = face
+    m = int(.6 * h)
+    x0, y0 = max(0, x - m), max(0, y - m)
+    crop = np.ascontiguousarray(rgb[y0:y + h + m, x0:x + w + m])
+    masks = _segmenter().segment(mp.Image(image_format=mp.ImageFormat.SRGB, data=crop)).confidence_masks
+    rows, cols = slice(y - y0 + h // 10, y - y0 + int(.9 * h)), slice(x - x0 + w // 8, x - x0 + w - w // 8)
+    return float(sum(np.squeeze(masks[i].numpy_view())[rows, cols].mean() for i in (2, 5)))
+
+
+def scan_stream(source: Path, scratch: Path, settings: dict, face_fn: Callable | None = None) -> list[dict]:
+    """Faces of the whole stream on a fixed grid: t, score, expression, blocked. No overlay check here (it is slow)."""
+    from automation import cover_frames as cf
+    source, face_fn = Path(source), face_fn or cf.analyse_face
+    count = int(settings["stream_frames"])
+    key = (*_file_key(source), count)
+    if key in _SCANS:
+        return _SCANS[key]
+    rows = []
+    for t, path in _grab(source, time_grid(0.0, _duration(source), count), Path(scratch), 1280):
+        with Image.open(path) as opened:
+            rgb = np.asarray(opened.convert("RGB"))
+        face, e = face_fn(rgb)
+        if face:
+            frame = cf.FrameAnalysis(time=t, path=str(path), size=rgb.shape[1::-1], luma=float(rgb.mean()), face=face,
+                                     expression=e)
+            rows.append({"t": t, "score": cf.score_frame(frame, rgb), "expression": e, "face": face, "path": str(path)})
+    def rank(r):
+        first = ((r["expression"].get("gaze_up", 0.0) >= settings["stream_lens"])
+                 + (r["face"][1] >= settings["stream_hair_room"] * r["face"][3]))
+        return -first, -r["score"], r["t"]
+
+    rows.sort(key=rank)
+    usual = lambda name: float(np.median([r["expression"].get(name, 0.0) for r in rows])) if rows else 0.0
+    upright, lens = usual("pitch"), usual("gaze_up")
+    limits = settings["stream_face"]
+    for r in rows:                                         # a head lower than usual on this camera is not a cover face
+        e = r["expression"]
+        r["good"] = (e.get("pitch", 0.0) <= upright and e.get("gaze_up", 0.0) >= lens
+                     and e.get("lid", 1.0) >= settings["stream_lid"]
+                     and all(e.get(k, 0.0) <= v for k, v in limits.items()))
+    checked = 0
+    for r in rows:                                         # only faces that can still be chosen
+        if r["good"] and checked < 4 * settings["stream_candidates"]:
+            checked += 1
+            with Image.open(r["path"]) as opened:
+                r["good"] = face_blocked(np.asarray(opened.convert("RGB")), r["face"]) < settings["face_blocked"]
+    _SCANS[key] = [{k: r[k] for k in ("t", "score", "good")} for r in rows]
+    return _SCANS[key]
+
+
+def best_times(rows: list[dict], settings: dict, avoid: list[float] = (), most: int | None = None) -> list[float]:
+    """The best good faces of a scan, spread out in time and away from the frames other clips already use."""
+    most = most or settings["stream_candidates"]
+    picked = []
+    for r in rows:
+        if (r["good"] and all(abs(r["t"] - t) >= settings["stream_gap_s"] for t in picked)
+                and all(abs(r["t"] - t) >= settings["stream_reuse_gap_s"] for t in avoid)):
+            picked.append(r["t"])
+        if len(picked) == most:
+            break
+    return picked
+
+
+def pick_stream_frames(source: Path, *, scratch: Path, seed: int, settings: dict, avoid: list[float] = (),
+                       host_fn: Callable | None = None) -> list[FrameCandidate]:
+    """The best frames of the whole stream, analysed like the frames of a clip. A panel can lie over the hair for half
+    a stream, so the next best faces are looked at until enough heads are free."""
+    size = settings["stream_candidates"]
+    times = best_times(scan_stream(source, Path(scratch) / "scan", settings), settings, avoid, 3 * size)
+    if not times:
+        raise NoUsableFrame("no good face of the host in the whole stream")
+    found = []
+    for i in range(0, len(times), size):
+        part = times[i:i + size]
+        found += pick_frames(source, part[0], part[0], count=len(part), scratch=Path(scratch) / f"best{i}", seed=seed,
+                             settings=settings, host_fn=host_fn, times=part)
+        if sum(map(_free_head, found)) >= settings["stream_free_heads"]:
+            break
+    return sorted(found, key=lambda c: (not _free_head(c), c.gaze_up < settings["stream_lens"], -c.score, c.t))
+
+
+def _free_head(c: FrameCandidate) -> bool:
+    """No panel over the hair (hair ends 0.7-0.9 face heights above the landmarks)."""
+    return bool(c.layout) and c.window[1] <= max(0, c.face[1] - .9 * c.face[3])
+
+
 def _sharpness(image: Image.Image, face: list[int]) -> float:
     import cv2
     x, y, w, h = face
@@ -237,15 +368,17 @@ def _default_host(image_bgr: np.ndarray, face: list[int]) -> float | None:
 def pick_frames(source: Path, start: float, end: float, *, count: int = 24, scratch: Path, seed: int,
                 settings: dict | None = None, face_fn: Callable | None = None,
                 text_fn: Callable | None = None, host_fn: Callable | None = None,
-                host_top: int = 6) -> list[FrameCandidate]:
-    """One ffmpeg decode of [start, end] -> `count` frames on a fixed grid, analysed with
+                host_top: int = 6, times: list[float] | None = None) -> list[FrameCandidate]:
+    """One ffmpeg decode of [start, end] -> `count` frames on a fixed grid (or the frames at `times`), analysed with
     cover_frames.analyse_face / detect_text_boxes. Sorted by (-score, t). `seed` is recorded by the
     caller; nothing here is random."""
     from automation import cover_frames as cf
     s = resolve(settings)
+    keep = times is not None and face_fn is None and text_fn is None
     face_fn, text_fn = face_fn or cf.analyse_face, text_fn or cf.detect_text_boxes
     host_fn = _default_host if host_fn is None else host_fn
-    decoded = _decode(Path(source), start, end, count, Path(scratch))
+    decoded = (_decode(Path(source), start, end, count, Path(scratch)) if times is None
+               else _grab(Path(source), times, Path(scratch)))
     if not decoded:
         raise NoUsableFrame("ffmpeg produced no frames for the clip range")
 
@@ -257,8 +390,10 @@ def pick_frames(source: Path, start: float, end: float, *, count: int = 24, scra
         small = native if k == 1 else native.resize((round(native.width * k), round(native.height * k)),
                                                     Image.Resampling.LANCZOS)
         arr = np.asarray(small)
-        face, expr = face_fn(arr)
-        boxes = text_fn(arr)
+        key = (*_file_key(Path(source)), t) if keep else None
+        face, expr, boxes = _READ.get(key) or (*face_fn(arr), text_fn(arr))
+        if keep:
+            _READ[key] = (face, expr, boxes)
         if face:
             face = [int(v / k) for v in face]
         rows.append({"t": t, "path": str(path), "size": native.size, "small": arr, "k": k, "face": face,
@@ -269,8 +404,8 @@ def pick_frames(source: Path, start: float, end: float, *, count: int = 24, scra
     size = rows[0]["size"]
     plans = []
     for i, row in enumerate(rows):
-        neighbours = [r["boxes"] for r in rows[max(0, i - s["mask_neighbours"]):i + s["mask_neighbours"] + 1]
-                      if r["size"] == size]
+        near = s["mask_neighbours"] if times is None else 0          # stream frames are minutes apart
+        neighbours = [r["boxes"] for r in rows[max(0, i - near):i + near + 1] if r["size"] == size]
         clean = _Clean(_widen(cf.overlay_mask(size, neighbours), s["overlay_side_margin"],
                               s["source_bottom_margin"]))
         plan = plan_layout(size, row["face"], clean, s)
@@ -294,7 +429,7 @@ def pick_frames(source: Path, start: float, end: float, *, count: int = 24, scra
             layout=plan["layout"] if plan else None, window=plan["window"] if plan else None,
             head_span=plan["head_span"] if plan else None, face_frac=plan["face_frac"] if plan else 0.0,
             score=(base + s["sharp_weight"] * sharp - s["layout_weight"] * plan["cost"]) if plan else -1e9,
-            source_size=size))
+            source_size=size, gaze_up=e.get("gaze_up", 0.0)))
 
     # Host check only for the best few feasible frames (SCRFD/histogram is the slow, weak part).
     order = sorted(range(len(scored)), key=lambda i: (-scored[i].score, scored[i].t))

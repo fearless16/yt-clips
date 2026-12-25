@@ -1,5 +1,6 @@
 """Contract for per-clip packaging (automation/seo/seo.py, cancer register C4)."""
 import json
+import os
 
 import pytest
 
@@ -355,7 +356,7 @@ def test_a_locked_clip_is_left_whole_and_does_not_stop_the_others(ai, template_c
     folder = template_clip.parent
     before = (folder / "clip1_metadata.json").read_bytes()
     (folder / "clip2_metadata.json").write_bytes(before)
-    (folder / "clip1_delivery.lock").write_text("1")
+    (folder / "clip1_delivery.lock").write_text(str(os.getpid()))
     ai(good(), good())
     assert seo.retry_failed_seo(str(folder)) == {"recovered": 1, "total": 2}
     assert (folder / "clip1_metadata.json").read_bytes() == before and (folder / "clip1_thumb.jpg").exists()

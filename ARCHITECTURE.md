@@ -71,10 +71,9 @@ CUDA-only premium analyzer/renderer and super-resolution were removed on
   bucket and circuit breaker, honors HTTP 429 `Retry-After` (per-provider
   cooldown) and raises when every provider failed, so callers **escalate**,
   never silently degrade.
-- **SEO (escalate-not-degrade):** no generic/template fallback. On unparseable
-  output it retries with a stricter JSON-only prompt via the failover chain;
-  if still failing the clip is **queued**
-  (`{clip}_seo_failed.json`, no `_metadata.json` → upload skips it). Shorts keep
+- **SEO:** grounded LLM calls with one time budget per clip. When they fail, the clip gets simple template words
+  (`seo_method: template`) that need the owner's review; a clip without valid words
+  (`{clip}_seo_failed.json`, no `_metadata.json`) is not uploaded. Shorts keep
   the LLM's short description; player/team/venue names are corrected on the
   transcript **and** title/scorecard before generation; the IPL season is
   derived from the clock (no hardcoded year).
@@ -83,11 +82,10 @@ CUDA-only premium analyzer/renderer and super-resolution were removed on
   whisper), with a guarded lexicon (no `sky→SKY` / `stark→Starc` corruption) and
   validated LLM corrections.
 - **Shorts Intelligence:** accepts only the channel's exact Shorts shelf, joins
-  real YouTube Analytics outcomes, fits a recency-aware Bayesian segment model,
-  and stores all catalog, outcome, production, and model state in
-  `shorts_intelligence.db`. Supported effects are bounded tie-breakers and can
-  never move clip boundaries or bypass the complete-thought gate.
-- **Upload:** finite resumable chunk size (real progress + resume), byte-safe
+  real YouTube Analytics outcomes, and stores them in `shorts_intelligence.db`.
+  It learns nothing and changes no selection.
+- **Upload:** private first, receipt before the request, cover checked before a clip goes live
+  (`thumbnail.required`: no cover, no upload); byte-safe
   5000-**byte** description truncation, `categoryId` validation via
   `videoCategories.list`, bounded retries + wall-clock deadline,
   `containsSyntheticMedia`/`madeForKids` from metadata/config.

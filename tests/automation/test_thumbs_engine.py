@@ -416,6 +416,142 @@ def test_no_usable_frame_when_nothing_is_feasible(tmp_path):
     assert not clip.with_name("clip1_thumb.jpg").exists()
 
 
+@pytest.mark.slow
+def test_the_whole_stream_is_searched_first_and_the_clip_only_when_it_gives_nothing(tmp_path):
+    src = make_frame(tmp_path / "src.jpg")
+    clip = seed_clip(tmp_path, "clip1", src)
+    seen, good = [], candidate(src, t=130.0, host=.9)
+    limits = lambda s: (s["max_upscale"], s["max_shift"])
+
+    def stream(source, *, scratch, seed, settings, host_fn, avoid):
+        seen.append(("stream", *limits(settings)))
+        return [frames.replace(good, layout=None)]
+
+    def from_clip(source, start, end, *, count, scratch, seed, settings, host_fn):
+        seen.append(("clip", *limits(settings)))
+        return [good if settings["max_shift"] == 200 else frames.replace(good, layout=None)]
+
+    def build(**kwargs):
+        seen.clear()
+        engine.build_covers(clip, variants=1, settings={"legibility_ocr": False}, **kwargs)
+        cover = json.loads(clip.with_name("clip1_cover.json").read_text("utf-8"))
+        return cover["frame_search"], cover["selected"]["t"]
+
+    assert build(picker=from_clip, stream_picker=stream) == ("clip, looser layout", 130.0)
+    assert seen == [("stream", 1.3, 120), ("stream", 1.5, 200), ("clip", 1.3, 120), ("clip", 1.5, 200)]
+    somebody_else = candidate(src, t=140.0, score=9.0, host=.1)
+    found = lambda *a, **k: seen.append("stream") or [somebody_else, good]
+    assert build(picker=from_clip, stream_picker=found) == ("whole stream", 130.0) and seen == ["stream"]
+    broken = mock.Mock(side_effect=frames.subprocess.CalledProcessError(1, "ffmpeg"))        # a damaged spot in the stream
+    assert build(picker=stub_picker(src), stream_picker=broken) == ("clip", 2.0)
+    assert build(picker=stub_picker(src)) == ("clip", 2.0)                    # a caller with its own picker: clip only
+
+
+def scan(monkeypatch, tmp_path, faces, blocked=(), **settings):
+    """scan_stream on fake frames: `faces` is a list of (face, expression) in time order, 20 s apart."""
+    source = tmp_path / "stream.mp4"
+    source.write_bytes(b"stream")
+    paths = []
+    for i in range(len(faces)):
+        Image.new("RGB", (64, 36), (i, 0, 0)).save(tmp_path / f"{i}.png")
+        paths.append((i * 20.0, tmp_path / f"{i}.png"))
+    monkeypatch.setattr(frames, "_SCANS", {})
+    monkeypatch.setattr(frames, "_duration", lambda s: 20.0 * len(faces))
+    grabs = mock.Mock(return_value=paths)
+    monkeypatch.setattr(frames, "_grab", grabs)
+    monkeypatch.setattr(frames, "face_blocked", lambda rgb, face: .5 if rgb[0, 0, 0] in blocked else 0.0)
+    monkeypatch.setattr("automation.cover_frames.score_frame", lambda f, rgb: f.expression["smile"])
+    s = frames.resolve(settings)
+    look = lambda rgb: faces[rgb[0, 0, 0]]
+    rows = frames.scan_stream(source, tmp_path / "scan", s, face_fn=look)
+    assert frames.scan_stream(source, tmp_path / "scan", s, face_fn=look) is rows and grabs.call_count == 1
+    return rows, s
+
+
+def test_scan_puts_eyes_to_the_lens_and_whole_hair_before_a_bigger_smile(monkeypatch, tmp_path):
+    calm = {"smile": .5, "jaw_open": .05, "blink": .1, "look_down": .05, "yaw": .1, "pitch": 5, "lid": .28, "gaze_up": .09}
+    low, high = [20, 12, 10, 12], [20, 4, 10, 12]
+    faces = [(low, calm),                                             # 0 s: lens and room for the hair
+             (high, {**calm, "smile": .9}),                           # 20 s: hair above the picture
+             (low, {**calm, "smile": 1.0, "gaze_up": .03}),           # 40 s: eyes on the chat
+             (low, {**calm, "pitch": 30}),                            # 60 s: head bent down
+             (low, {**calm, "lid": .1}),                              # 80 s: eyes nearly shut
+             (low, {**calm, "jaw_open": .5}),                         # 100 s: in the middle of a word
+             (low, {**calm, "smile": .4}),                            # 120 s: a hand before the face
+             (None, {}),                                              # 140 s: nobody
+             (low, {**calm, "smile": .3})]                            # 160 s
+    rows, s = scan(monkeypatch, tmp_path, faces, blocked=(6,))
+    assert [r["t"] for r in rows if r["good"]] == [0.0, 160.0, 20.0] and len(rows) == 8
+    assert frames.best_times(rows, s) == [0.0, 160.0, 20.0]
+    assert frames.best_times(rows, s, avoid=[10.0]) == [160.0]        # another clip already shows that moment
+    assert frames.best_times(rows, s, most=1) == [0.0]
+    assert frames.best_times(rows, {**s, "stream_gap_s": 30}) == [0.0, 160.0]
+
+
+def test_more_of_the_stream_is_read_until_enough_heads_are_free_of_panels(monkeypatch, tmp_path, frame):
+    lens = frames.replace(frame, gaze_up=.1)
+    cut = frames.replace(lens, window=[0, FACE[1], W, H - FACE[1]], score=9.0)              # a panel over the hair
+    assert frames._free_head(lens) and not frames._free_head(cut) and not frames._free_head(frames.replace(lens, layout=None))
+    monkeypatch.setattr(frames, "scan_stream", lambda *a, **k: [{"t": 20.0 * i, "good": True} for i in range(9)])
+    waves = []
+
+    def pick(source, start, end, *, times, **kwargs):
+        waves.append(times)
+        if len(waves) == 1:
+            return [cut]
+        return [frames.replace(lens, t=times[0], score=1.0), frames.replace(lens, t=times[1], score=5.0, gaze_up=.03)]
+
+    monkeypatch.setattr(frames, "pick_frames", pick)
+    s = frames.resolve({"stream_candidates": 2, "stream_free_heads": 2})
+    found = frames.pick_stream_frames(tmp_path / "s.mp4", scratch=tmp_path, seed=1, settings=s)
+    assert waves == [[0.0, 20.0], [40.0, 60.0]]
+    assert [c.t for c in found] == [40.0, 60.0, 1.0]                  # free head, then eyes to the lens, then the score
+    monkeypatch.setattr(frames, "scan_stream", lambda *a, **k: [{"t": 0.0, "good": False}])
+    with pytest.raises(NoUsableFrame, match="no good face"):
+        frames.pick_stream_frames(tmp_path / "s.mp4", scratch=tmp_path, seed=1, settings=s)
+
+
+def test_frames_of_other_clips_of_the_same_stream_are_not_used_again(tmp_path):
+    stream, other = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    for name, source, t in (("clip1", stream, 100.0), ("clip2", stream, 300.0), ("clip3", other, 500.0)):
+        folder = tmp_path / "run" / name
+        folder.mkdir(parents=True)
+        (folder / f"{name}_cover.json").write_text(json.dumps({"source_path": str(source), "selected": {"t": t}}))
+    (tmp_path / "run" / "clip3" / "old_cover.json").write_text("{")                         # half-written: ignored
+    assert engine._used_times(tmp_path / "run" / "clip1" / "clip1.mp4", stream) == [300.0]
+
+
+def test_a_dark_face_gets_the_light_of_the_owners_photos_and_black_stays_black():
+    """Owner 2026-12-25: "the cover comes out blackish". Streams give skin L 38-54, his photos L 64."""
+    import cv2
+    face, s = [100, 120, 100, 120], frames.resolve()
+
+    def host(skin):
+        image = np.zeros((400, 300, 3), np.float32) + (12, 11, 12)                          # black hair and jacket
+        image[120:240, 100:200] = skin
+        return image
+
+    def lab(image, y, x):
+        return cv2.cvtColor((image / 255).astype(np.float32), cv2.COLOR_RGB2LAB)[y, x]
+
+    dark, bright = host((125, 88, 70)), host((226, 178, 148))
+    done = render.match_skin(dark, face, s)
+    assert lab(dark, 180, 150)[0] < 45 and abs(lab(done, 180, 150)[0] - s["skin_light"]) < 1.5
+    assert lab(done, 180, 150)[2] >= s["skin_warm"] - 1
+    for y, x in ((40, 150), (350, 150)):                              # hair, jacket
+        assert lab(done, y, x)[0] < 8
+    assert abs(render.match_skin(bright, face, s) - bright).max() < 3                       # never past his photos
+
+
+def test_only_the_bar_along_the_top_edge_gets_no_extra_room_below():
+    mask = np.zeros((136, 241), bool)
+    mask[:9, 80:120] = True                                           # stream bar
+    mask[60:70, 10:30] = True                                         # panel lower down
+    wide = frames._widen(mask, .034)
+    assert wide[8, 100] and not wide[9:14, 100].any() and wide[4, 75]                       # sideways it still grows
+    assert wide[58, 20] and wide[71, 20]
+
+
 def test_invalid_cover_text_fails_before_decode(tmp_path):
     src = make_frame(tmp_path / "src.jpg")
     clip = seed_clip(tmp_path, "clip1", src, text="one two three four five six seven")
@@ -456,3 +592,5 @@ def test_cover_frame_prefers_a_closed_mouth_and_eyes_on_the_camera():
     assert score(blink=.5, look_down=.6) < score()                   # eyes down at chat read as closed
     # Run 3 clip1: a laugh with teeth (jaw .18) beat a closed-mouth smile (jaw .08); a sharper laugh must still lose.
     assert score(jaw_open=.18, smile=.73) < score(jaw_open=.08, smile=.7) - .15
+    # Owner 2026-12-25: eyes on the chat beside a smile. The iris height tells; an old analysis without it is neutral.
+    assert score(gaze_up=.03) < score(gaze_up=.06) == score() < score(gaze_up=.1)

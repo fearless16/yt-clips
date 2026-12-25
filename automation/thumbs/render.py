@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -104,17 +105,62 @@ def _lift(rgb: np.ndarray) -> np.ndarray:
     return np.clip(grey + (v - grey) * 1.12, 0, 255)
 
 
-def compose_host(cut: Cutout, place: dict, outline: int, work: Path) -> None:
+def _step(x: np.ndarray) -> np.ndarray:
+    x = np.clip(x, 0, 1)
+    return x * x * (3 - 2 * x)
+
+
+def match_skin(rgb: np.ndarray, face: list[int], settings: dict) -> np.ndarray:
+    """The host in the light of the owner's own photos: exposure and warmth are moved until the skin of the face has
+    the photos' median (`skin_light`, `skin_warm`). Only as far as his own photos, never past them. Black hair and
+    beard stay black (the shine on the hair gets a third of the light, or it turns grey), and only skin colours get
+    the warmth. A face that is bright enough keeps its light."""
+    import cv2
+    x, y, w, h = face
+    lab = cv2.cvtColor(np.clip(rgb / 255, 0, 1).astype(np.float32), cv2.COLOR_RGB2LAB)
+    L, a, b = lab[..., 0], lab[..., 1], lab[..., 2]
+    skin = (_step((a - 4) / 6) * _step((34 - a) / 8) * _step((b + 1) / 5) * _step((L - 14) / 12))
+    rows, cols = slice(max(0, y + round(.15 * h)), y + round(.68 * h)), slice(max(0, x + round(.15 * w)), x + round(.85 * w))
+    seen = skin[rows, cols] > .5
+    if seen.mean() < .25:                                             # no skin to measure (a test picture, a mask)
+        return _lift(rgb)
+    light, warm = float(np.median(L[rows, cols][seen])), float(np.median(b[rows, cols][seen]))
+    more, warmer = max(0.0, settings["skin_light"] - light), max(0.0, settings["skin_warm"] - warm)
+    curve = np.where(L < light, _step((L - 10) / max(1.0, light - 10)), (100 - L) / (100 - light))
+    soft = cv2.GaussianBlur(skin, (0, 0), max(1.0, w * .01))
+    yy, xx = np.ogrid[:L.shape[0], :L.shape[1]]
+    away = _step((np.hypot((xx - x - w / 2) / (.5 * w), (yy - y - h / 2) / (.5 * h)) - .9) / .25)   # outside the face
+    hair = (1 - soft) * away * _step((y + .85 * h - yy) / (.45 * h))                                # and not the jacket
+    out = lab.copy()
+    out[..., 0] = L + more * curve * (1 - .67 * hair)
+    out[..., 1:] *= (1 + .1 * more / 20)                              # brighter alone would look washed out
+    out[..., 2] += warmer * soft
+    return np.clip(cv2.cvtColor(out, cv2.COLOR_LAB2RGB), 0, 1) * 255
+
+
+def _room_beside(cut: Cutout, place: dict) -> tuple[Cutout, dict]:
+    """Empty columns out to the canvas edges, or an arm that slopes out would stop at the clean window in a straight line."""
+    z, W = place["z"], cut.rgba.shape[1]
+    solid = cut.rgba[cut.chin:, :, 3] > 128
+    left = 0 if solid[:, :3].any() else max(0, int(np.ceil(place["x"] / z)))
+    right = 0 if solid[:, -3:].any() else max(0, int(np.ceil((CANVAS["9:16"][0] - place["x"]) / z)) - W)
+    rgba = np.pad(cut.rgba, ((0, 0), (left, right), (0, 0)))
+    fx, *rest = cut.face
+    return replace(cut, rgba=rgba, face=[fx + left, *rest]), {**place, "x": place["x"] - left * z}
+
+
+def compose_host(cut: Cutout, place: dict, outline: int, work: Path, settings: dict | None = None) -> None:
     """Writes host.png (and outline.png, a smooth white silhouette) at canvas size."""
     import cv2
     cw, ch = CANVAS["9:16"]
     z = place["z"]
     rows = int(np.ceil((ch - place["y"]) / z)) + 2
+    cut, place = _room_beside(cut, place)
     rgba = complete_body(cut, max(0, rows - cut.rgba.shape[0])).astype(np.float32)
     a = rgba[..., 3:] / 255
     size = (round(rgba.shape[1] * z), round(rgba.shape[0] * z))
     how = cv2.INTER_AREA if z < 1 else cv2.INTER_CUBIC
-    flat = cv2.resize(np.dstack([_lift(rgba[..., :3]) * a, a]), size, interpolation=how)      # premultiplied
+    flat = cv2.resize(np.dstack([match_skin(rgba[..., :3], cut.face, settings or resolve()) * a, a]), size, interpolation=how)      # premultiplied
     x, y = round(place["x"]), round(place["y"])
     canvas = np.zeros((ch, cw, 4), np.float32)
     x0, y0, x1, y1 = max(0, x), max(0, y), min(cw, x + size[0]), min(ch, y + size[1])
@@ -148,7 +194,7 @@ def render_cover(template: str, frame: FrameCandidate, text: str, *, out_png: Pa
     work.mkdir(parents=True, exist_ok=True)
     cut = cut or cut_host(frame.path, frame.window, frame.face, head_span=frame.head_span)
     place = place_host(cut, spec, s)
-    compose_host(cut, place, int(spec["outline"]), work)
+    compose_host(cut, place, int(spec["outline"]), work, s)
     z, (fx, fy, fw, fh) = place["z"], cut.face
     hair, chin = place["y"] + cut.hair_top * z, place["y"] + cut.chin * z
     face_box = [round(place["x"] + fx * z), round(place["y"] + fy * z), round(fw * z), round(fh * z)]

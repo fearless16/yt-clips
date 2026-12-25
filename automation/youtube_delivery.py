@@ -20,6 +20,9 @@ import requests
 from PIL import Image
 
 from automation.artifacts import atomic_json, sha256
+from utils.logger import get_logger
+
+log = get_logger("upload")
 
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
 THUMBNAIL_SIZES = ("shortsAspectRatio", "maxres", "standard", "high", "medium", "default")
@@ -45,15 +48,56 @@ def receipt_path(video):
     return video.with_name(f"{video.stem}_delivery.json")
 
 
+def process_is_alive(pid):
+    """True when unsure. `os.kill(pid, 0)` is no check on Windows: there it can stop the process."""
+    if os.name != "nt":
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except OSError:
+            pass
+        return True
+    import ctypes
+    from ctypes import wintypes
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.OpenProcess.restype = wintypes.HANDLE
+    kernel.OpenProcess.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.DWORD)
+    kernel.GetExitCodeProcess.argtypes = (wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD))
+    kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+    handle = kernel.OpenProcess(0x1000, False, pid)                   # PROCESS_QUERY_LIMITED_INFORMATION
+    if not handle:
+        return ctypes.get_last_error() != 87                          # ERROR_INVALID_PARAMETER: no such process
+    try:
+        code = wintypes.DWORD()
+        return not kernel.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == 259     # STILL_ACTIVE
+    finally:
+        kernel.CloseHandle(handle)
+
+
+def _clear_dead_lock(lock):
+    """A killed run leaves its lock behind. The receipt, not the lock, says how far the upload got."""
+    try:
+        pid = int(lock.read_text(encoding="ascii"))
+        if pid <= 0 or process_is_alive(pid):
+            return
+        lock.replace(lock.with_name(f"{lock.name}.dead-{pid}"))
+        log.warning("%s was left by a run that is gone (process %d); going on", lock.name, pid)
+    except (OSError, ValueError, OverflowError):
+        return                                                        # no lock, or one that cannot be judged
+
+
 @contextmanager
 def delivery_lock(video):
-    """Conservative cross-process exclusion. Stale locks require reconciliation."""
+    """One process at a time per clip. Only the lock of a dead process is taken away."""
     video = Path(video)
     lock = video.with_name(f"{video.stem}_delivery.lock")
+    _clear_dead_lock(lock)
     try:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except FileExistsError as exc:
-        raise DeliveryIncompleteError(None, f"Delivery is locked: {lock}; reconcile before retry") from exc
+        raise DeliveryIncompleteError(None, f"The clip is locked by another run ({lock.name}). If no run is open, "
+                                            "delete that file and try again") from exc
     try:
         with os.fdopen(fd, "w") as handle:
             handle.write(str(os.getpid()))
@@ -78,6 +122,25 @@ def validate_thumbnail(path):
         return {"path": str(path.resolve()), "sha256": sha256(path),
                 "width": image.width, "height": image.height,
                 "bytes": path.stat().st_size, "mime_type": "image/jpeg"}
+
+
+def cover_required(config):
+    """Without our cover YouTube shows a frame of its own choice. The owner does not want that (2026-12-25)."""
+    thumbnail = config.get("thumbnail", {}) or {}
+    return bool(thumbnail.get("enabled", True) and thumbnail.get("required", True))
+
+
+def cover_problem(video, config):
+    """Why this clip may not be uploaded yet because of its cover, with the way out; None when it is fine."""
+    if not cover_required(config):
+        return None
+    cover = thumbnail_path(video)
+    try:
+        validate_thumbnail(cover)
+        return None
+    except (OSError, ValueError) as exc:
+        return (f"no usable cover, so it was not uploaded ({exc}). Draw it again with `python thumbnail.py "
+                f'"{cover.parent}"` or save your own 1080x1920 JPEG as {cover.name}, then upload again')
 
 
 def stage_thumbnail(video, source, *, expected_sha256):
@@ -172,6 +235,24 @@ def require_future_schedule(intent):
         raise ValueError("Requested schedule is past/expired; explicit reconciliation is required")
 
 
+def needs_new_slot(receipt):
+    """The slot has passed and no publish request was ever sent, so the video is still private and unscheduled."""
+    return bool(isinstance(receipt, dict) and receipt.get("status") in {"THUMBNAIL_PENDING", "PUBLICATION_PENDING"}
+                and receipt.get("video_id") and (receipt.get("intent") or {}).get("privacy") == "scheduled"
+                and _publication_time(receipt["intent"]["publish_at"]) <= _utc_now())
+
+
+def wants_slot(video):
+    """A clip that was never sent, or one that waits as a private video with an expired slot."""
+    path = receipt_path(video)
+    if not path.exists():
+        return True
+    try:
+        return needs_new_slot(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError, TypeError, KeyError):
+        return False                                    # upload_video reports what is wrong with the receipt
+
+
 def load_receipt(video, artifacts, *, channel_id):
     path = receipt_path(video)
     if not path.exists():
@@ -192,7 +273,7 @@ def load_receipt(video, artifacts, *, channel_id):
             raise ValueError("Invalid delivery state; reconcile before retry")
         validate_delivery_intent(payload.get("intent"))
         if payload["status"] != "THUMBNAIL_PENDING":
-            # A failed custom cover is recorded, never a publication blocker (C8).
+            # FAILED gets this far only with `thumbnail.required: false` (C8).
             expected = {"VERIFIED", "FAILED"} if "cover" in artifacts else {"DISABLED"}
             if not isinstance(payload.get("thumbnail"), dict) or payload["thumbnail"].get("status") not in expected:
                 raise ValueError("Publication receipt is missing completed thumbnail evidence")
@@ -232,6 +313,7 @@ def _one_video(response, video_id):
     return items[0]
 
 
+THUMBNAIL_RETRY_DELAY_S = 5.0
 PUBLICATION_READBACK_ATTEMPTS = 5
 PUBLICATION_READBACK_DELAY_S = 3.0
 
@@ -406,13 +488,22 @@ def verify_thumbnail(youtube, video_id, cover, config):
     raise TimeoutError(f"Thumbnail verification deadline/attempt limit reached: {last_error}")
 
 
-def finish_thumbnail(youtube, video_id, cover, config, *, media_factory):
-    """Processing must succeed; the custom cover is best-effort.
+def finish_thumbnail(youtube, video_id, cover, config, *, media_factory, attempts=2):
+    """Set the cover and check the picture YouTube serves. Processing must succeed first.
 
-    A cover failure returns status FAILED with the real error so publication
-    proceeds. Whether the Shorts feed even shows custom covers is unverified.
+    A cover that is not proven returns status FAILED with the real error; the caller decides if that holds the video.
     """
     wait_for_processing(youtube, video_id, config)
+    for attempt in range(attempts):
+        result = _set_and_verify(youtube, video_id, cover, config, media_factory)
+        if result["status"] == "VERIFIED":
+            break
+        if attempt + 1 < attempts:
+            time.sleep(THUMBNAIL_RETRY_DELAY_S)
+    return result
+
+
+def _set_and_verify(youtube, video_id, cover, config, media_factory):
     try:
         body = media_factory(str(cover), mimetype="image/jpeg")
         try:
@@ -421,6 +512,6 @@ def finish_thumbnail(youtube, video_id, cover, config, *, media_factory):
             body.stream().close()
         return {"status": "VERIFIED", "sha256": sha256(cover), "set_response": accepted,
                 "verification": verify_thumbnail(youtube, video_id, cover, config)}
-    except Exception as exc:  # noqa: BLE001 - any cover failure is non-fatal by design
+    except Exception as exc:  # noqa: BLE001 - recorded in the receipt, judged by the caller
         return {"status": "FAILED", "sha256": sha256(cover) if Path(cover).is_file() else None,
                 "error": f"{type(exc).__name__}: {str(exc) or repr(exc)}"}

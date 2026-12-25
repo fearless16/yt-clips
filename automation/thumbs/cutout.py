@@ -152,6 +152,9 @@ def cut_host(path: Path | str, window: list[int], face: list[int], segment_fn=No
     return Cutout(rgba, k, hair_top, chin, [fx, fy, fw, fh], H, metrics)
 
 
+MIN_LEAN = .4                 # an arm that ends straight up and down would run on as a ruler line down the cover
+
+
 def complete_body(cut: Cutout, extra: int) -> np.ndarray:
     """RGBA with `extra` more rows: the jacket's own last rows carried down (soft, getting darker) and its outline
     running on at the angle it already has. It is a continuation to fade or cover, not a drawn body."""
@@ -182,8 +185,8 @@ def complete_body(cut: Cutout, extra: int) -> np.ndarray:
     upper = np.flatnonzero(solid[max(0, H - round(.25 * fh))])
     run = min(H, round(.25 * fh))
     lean = lambda now, then: float(np.clip((then - now) / run, 0, 1)) if upper.size else .5
-    left = good[0] - rows * lean(good[0], upper[0] if upper.size else 0)
-    right = good[-1] + rows * lean(-good[-1], -upper[-1] if upper.size else 0)
+    left = good[0] - rows * max(MIN_LEAN, lean(good[0], upper[0] if upper.size else 0))
+    right = good[-1] + rows * max(MIN_LEAN, lean(-good[-1], -upper[-1] if upper.size else 0))
     a = np.clip(np.minimum(cols[None] - left, right - cols[None]) + .5, 0, 1)
     if good[0] <= 2:
         a[:, :W // 2] = 1

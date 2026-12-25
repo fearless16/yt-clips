@@ -88,7 +88,7 @@ def _smoke_test_encoder(encoder: str) -> bool:
     temp_test = "temp/smoke_test.mp4"
     os.makedirs("temp", exist_ok=True)
     cmd = [
-        "ffmpeg", "-y",
+        "ffmpeg", "-y", "-nostdin",
         "-f", "lavfi", "-i", "color=c=black:s=1280x720:d=0.5",
         "-vf", "format=yuv420p", "-c:v", encoder,
     ]

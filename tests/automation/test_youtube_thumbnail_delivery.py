@@ -1,7 +1,7 @@
-import re
 """Failure-first delivery checks: real image bytes, fake API and CDN only."""
 import io
 import json
+import re
 from unittest.mock import Mock
 
 import pytest
@@ -93,8 +93,10 @@ def receipt(delivery):
 
 
 @pytest.mark.parametrize("bad_cover", ["missing", "empty", "corrupt", "landscape", "wrong-format"])
-def test_bad_cover_never_blocks_the_video(delivery, bad_cover):
-    # Cancer register C8: the custom cover is best-effort.
+@pytest.mark.parametrize("required", [True, False])
+def test_a_clip_without_a_usable_cover_is_not_uploaded(delivery, monkeypatch, bad_cover, required):
+    """Owner 2026-12-25: without our cover YouTube shows a frame of its own choice. `required: false` allows it (C8)."""
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True, "required": required})
     cover = delivery[2]
     if bad_cover == "missing":
         cover.unlink()
@@ -106,6 +108,12 @@ def test_bad_cover_never_blocks_the_video(delivery, bad_cover):
         cover.write_bytes(artwork((640, 360)))
     else:
         Image.new("RGB", (360, 640)).save(cover, format="PNG")
+    if required:
+        with pytest.raises(upload.UploadRejected, match="no usable cover.*thumbnail.py"):
+            run_upload(delivery)
+        delivery[4].assert_not_called()                          # nothing was sent, so nothing is recorded
+        assert not delivery[0].with_name("portrait_delivery.json").exists()
+        return
     assert run_upload(delivery) == VIDEO_ID
     delivery[3].thumbnails().set.assert_not_called()
     proof = receipt(delivery)
@@ -138,17 +146,46 @@ def test_processing_failure_is_incomplete_and_never_sets_cover(delivery, status)
 
 
 def cover_failed(delivery, match):
+    """The video exists, but stays private until our cover is seen on it."""
+    with pytest.raises(RuntimeError, match="stays private"):
+        run_upload(delivery)
+    delivery[3].videos().update.assert_not_called()
     proof = receipt(delivery)
-    assert proof["status"] == "COMPLETE"
+    assert proof["status"] == "THUMBNAIL_PENDING" and proof["video_id"] == VIDEO_ID
     assert proof["thumbnail"]["status"] == "FAILED"
     assert re.search(match, proof["thumbnail"]["error"])
 
 
-def test_thumbnail_error_is_recorded_and_video_still_publishes(delivery):
+def test_a_refused_cover_keeps_the_video_private_until_the_next_try(delivery):
+    works = delivery[3].thumbnails().set.side_effect
     delivery[3].thumbnails().set.side_effect = RuntimeError("fixture rejected thumbnail")
-    assert run_upload(delivery) == VIDEO_ID
     cover_failed(delivery, "fixture rejected thumbnail")
-    assert run_upload(delivery) == VIDEO_ID  # idempotent, no second insert
+    delivery[3].thumbnails().set.side_effect = works
+    assert run_upload(delivery) == VIDEO_ID  # the same video, no second insert
+    assert receipt(delivery)["thumbnail"]["status"] == "VERIFIED"
+    assert delivery[3].videos().insert.call_count == 1
+
+
+def test_one_failed_try_to_set_the_cover_is_repeated_in_the_same_run(delivery):
+    works, tries = delivery[3].thumbnails().set.side_effect, []
+
+    def flaky(**kwargs):
+        tries.append(1)
+        if len(tries) == 1:
+            raise RuntimeError("503 backend error")
+        return works(**kwargs)
+
+    delivery[3].thumbnails().set.side_effect = flaky
+    assert run_upload(delivery) == VIDEO_ID
+    assert len(tries) == 2 and receipt(delivery)["status"] == "COMPLETE"
+
+
+def test_an_upload_finished_without_a_cover_before_the_rule_stays_finished(delivery, monkeypatch):
+    delivery[2].unlink()
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True, "required": False})
+    assert run_upload(delivery) == VIDEO_ID
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
+    assert run_upload(delivery) == VIDEO_ID
     assert delivery[3].videos().insert.call_count == 1
 
 
@@ -156,13 +193,11 @@ def test_same_cdn_url_with_wrong_pixels_is_not_verified(delivery):
     bad = io.BytesIO()
     Image.new("RGB", (360, 640), "lime").save(bad, format="JPEG")
     delivery[5].iter_content.side_effect = lambda **_kw: iter([bad.getvalue()])
-    assert run_upload(delivery) == VIDEO_ID
     cover_failed(delivery, "(?i)verif|match")
 
 
 def test_malformed_set_response_cannot_claim_success(delivery):
     delivery[3].thumbnails().set.side_effect = lambda **_kw: Mock(execute=Mock(return_value={"items": []}))
-    assert run_upload(delivery) == VIDEO_ID
     cover_failed(delivery, "(?i)thumbnail")
 
 
@@ -227,7 +262,7 @@ def test_no_upload_if_receipt_cannot_be_persisted(delivery, monkeypatch):
 def test_saved_video_id_survives_thumbnail_failure_without_metadata_mutation(delivery):
     original = delivery[1].read_bytes()
     delivery[3].thumbnails().set.side_effect = RuntimeError("rejected")
-    assert run_upload(delivery) == VIDEO_ID
+    cover_failed(delivery, "rejected")
     assert receipt(delivery)["video_id"] == VIDEO_ID
     assert receipt(delivery)["artifacts"]["metadata"]["sha256"]
     assert delivery[1].read_bytes() == original
@@ -260,7 +295,6 @@ def test_missing_custom_shorts_readback_is_not_success(delivery):
         return original(**kwargs)
 
     delivery[3].videos().list.side_effect = missing
-    assert run_upload(delivery) == VIDEO_ID
     cover_failed(delivery, "not visible")
 
 

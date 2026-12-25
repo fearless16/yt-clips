@@ -159,7 +159,7 @@ def _ungrounded(meta: dict, evidence: str) -> list[str]:
 
 def _clean(text: object) -> str:
     text = _EMOJI.sub("", to_display_roman(str(text or "")))   # a viewer reads this
-    text = re.sub(r"[*_`]+", "", text)
+    text = re.sub(r"[*_`<>]+", "", text)                      # YouTube refuses < and > in a title or description
     return re.sub(r"[ \t]+", " ", text).strip()
 
 
@@ -192,7 +192,7 @@ def _pack_tags(values, max_tags: int) -> list[str]:
     tags, used, seen = [], 0, set()
     for value in values or []:
         tag = _clean(value).strip(",#")
-        tag = re.sub(r"[<>\"]", "", tag)
+        tag = tag.replace('"', "")
         key = tag.casefold()
         if not tag or key in seen or len(tag) > 100:
             continue
@@ -445,7 +445,6 @@ def build_metadata(clip_id: str, transcript: str, video_title: str = "",
 def _finish(meta: dict, transcript: str, video_title: str, video_description: str, craving: str = "") -> dict:
     meta.update(is_shorts=True, ai_generated=meta.get("seo_method") == "llm",
                 packaging_version=PACKAGING_VERSION, metadata_valid=True,
-                contains_synthetic_media=False,
                 seo_inputs={"transcript": transcript, "video_title": video_title,
                             "video_description": video_description, **({"craving": craving} if craving else {})})
     return meta

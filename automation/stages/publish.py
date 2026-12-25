@@ -61,12 +61,18 @@ def upload_clips(run: RunState) -> None:
 
 
 def _eligible_clips(run: RunState) -> list[Path]:
-    """Clips with valid metadata and, when required, a READY release review."""
+    """Clips with valid metadata, a cover and, when required, a READY release review."""
+    from automation.youtube_delivery import cover_problem, receipt_path
     result, eligible = run.result, []
     review_required = run.cfg.get("release_review", {}).get("required", False)
     for clip in result.exported:
         if read_metadata(clip) is None:
             result.failures.append(f"stage8b {clip.name}: {_metadata_error(clip)}")
+            continue
+        problem = None if receipt_path(clip).exists() else cover_problem(clip, run.cfg)
+        if problem:                                     # before a publish slot is reserved for it
+            result.release_held += 1
+            result.failures.append(f"stage8b {clip.name}: {problem}")
             continue
         if review_required:
             from automation.release_review import release_status
@@ -92,13 +98,14 @@ def _metadata_error(clip: Path) -> str:
 
 
 def _publish_slots(run: RunState, eligible: list[Path]) -> dict[str, datetime]:
-    from automation.youtube_delivery import receipt_path
+    from automation.youtube_delivery import wants_slot
     from scheduler import assign_clips_to_slots, occupied_publish_times
 
     schedule_cfg = run.cfg.get("upload_schedule", {})
     # Existing deliveries already have an authorized slot. Do not feed them a newly
     # jittered time on every retry; the uploader must validate/reuse (or hold) its receipt.
-    new_deliveries = [clip for clip in eligible if not receipt_path(clip).exists()]
+    # A private video whose slot passed while it waited does get a new one (C7b).
+    new_deliveries = [clip for clip in eligible if wants_slot(clip)]
     # Selection order is already best-first; slots are spaced against every stream's
     # reservations (shorts_root), so no time is taken twice (scheduler.generate_schedule).
     assignments = assign_clips_to_slots(

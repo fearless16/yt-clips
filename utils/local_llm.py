@@ -67,7 +67,7 @@ def ensure_ready(cfg: dict) -> str | None:
     if ai.get("provider") != "local":
         return None
     base = os.getenv("LOCAL_LLM_BASE_URL", ai.get("local_base_url", DEFAULT_BASE_URL))
-    model = ai.get("local_model") or ai.get("model") or "qwen4-35b-a3b"
+    model = ai.get("model") or "qwen4-35b-a3b"            # the key the calls use (utils/ai_client.py)
     script = ai.get("local_autostart_script") or ""
     try:
         ids = served_models(base)
@@ -96,7 +96,7 @@ def ensure_ready(cfg: dict) -> str | None:
     if model not in ids:
         raise RuntimeError(
             f"llama-swap at {base} does not serve '{model}' (configured: {', '.join(sorted(ids)) or 'none'}); "
-            "fix ai.local_model or ~/llama.cpp/llama-swap.yaml"
+            "fix ai.model or ~/llama.cpp/llama-swap.yaml"
         )
     log.info("Local LLM ready: %s serves %s", base, model)
     _base = base

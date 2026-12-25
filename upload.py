@@ -10,6 +10,7 @@ separate from the Drive auth in utils/drive_auth.py.
 import _fix_encoding  # noqa: F401 — force UTF-8 on Windows cp1252
 
 import json
+import re
 import sys
 import time
 import subprocess
@@ -23,7 +24,7 @@ from utils.logger import get_logger
 from automation.youtube_delivery import (
     DeliveryIncompleteError, artifact_hashes, delivery_lock, finish_thumbnail,
     load_receipt, receipt_path, save_receipt, thumbnail_path, validate_thumbnail, RECEIPT_VERSION,
-    delivery_intent, finish_publication, read_publication_status,
+    delivery_intent, finish_publication, read_publication_status, cover_problem, cover_required, needs_new_slot,
     require_private_staging, require_future_schedule, wait_for_processing,
 )
 
@@ -372,6 +373,9 @@ def _complete_delivery(youtube, video, metadata, cover, artifacts, receipt):
             if cover is not None:
                 receipt["thumbnail"] = finish_thumbnail(
                     youtube, video_id, cover, cfg.get("youtube", {}), media_factory=MediaFileUpload)
+                if receipt["thumbnail"]["status"] != "VERIFIED" and cover_required(cfg):
+                    raise ValueError("YouTube does not show our cover yet, so the video stays private; "
+                                     f"upload again to finish it ({receipt['thumbnail']['error']})")
             else:
                 wait_for_processing(youtube, video_id, cfg.get("youtube", {}))
                 receipt["thumbnail"] = {"status": "DISABLED"}
@@ -399,14 +403,14 @@ def _complete_delivery(youtube, video, metadata, cover, artifacts, receipt):
 
 
 def _usable_cover(video: Path) -> Optional[Path]:
-    """The clip's cover, or None: it is best-effort and never blocks the video (C8)."""
+    """The clip's cover, or None. `cover_problem` decides if a clip without one may go up (C8)."""
     if not load_config().get("thumbnail", {}).get("enabled", True):
         return None
     cover = thumbnail_path(video)
     try:
         validate_thumbnail(cover)
     except (OSError, ValueError) as exc:
-        log.warning("Custom cover unusable for %s, uploading without it: %s", video.name, exc)
+        log.warning("No usable cover for %s: %s", video.name, exc)
         return None
     return cover
 
@@ -446,6 +450,11 @@ def _resolve_intent(receipt: Optional[Dict], privacy: str, publish_at: Optional[
             previous=receipt["intent"] if receipt is not None else None)
         if receipt is None:
             require_future_schedule(intent)
+        elif intent != receipt["intent"] and needs_new_slot(receipt) \
+                and {**intent, "publish_at": None} == {**receipt["intent"], "publish_at": None}:
+            require_future_schedule(intent)
+            log.info("Slot %s has passed; %s gets %s", receipt["intent"]["publish_at"], receipt["video_id"],
+                     intent["publish_at"])
         elif intent != receipt["intent"]:
             raise ValueError("Delivery intent/settings changed (privacy, schedule or notifications); explicit reconciliation required")
         return intent
@@ -461,6 +470,7 @@ def _request_body(youtube, meta: Dict, title: str, description: str, tags: List[
     # Validate category against assignable categories (avoids invalidCategoryId).
     category_id = _assignable_category_id(
         youtube, cfg["youtube"]["category_id"], region=youtube_cfg.get("region_code", "IN"))
+    title, description = (re.sub(r"[<>]", "", text or "") for text in (title, description))    # YouTube refuses both
     return {
         "snippet": {
             "title": title[:100] if title else "Shorts",
@@ -540,6 +550,9 @@ def _upload_video(video_path, metadata_path, privacy, publish_at):
     intent = _resolve_intent(receipt, privacy, publish_at)
     if receipt is not None and receipt.get("status") == "COMPLETE":
         return receipt["video_id"]
+    problem = cover_problem(v_path, cfg)
+    if problem:
+        raise UploadRejected(problem)
 
     youtube = get_authenticated_service()
     if not youtube:
@@ -547,13 +560,13 @@ def _upload_video(video_path, metadata_path, privacy, publish_at):
                              stop_batch=True)
     if receipt is not None:
         log.info("Resuming %s for existing video %s; no video insert", receipt["status"], receipt["video_id"])
+        receipt["intent"] = intent                      # the same one, or a new slot for one that has passed
         return _complete_delivery(youtube, v_path, m_path, cover, artifacts, receipt)
 
     body = _request_body(youtube, meta, title, description, tags)
     log.info(f"🚀 Uploading to YouTube: {title[:80]}...")
 
-    chunk_mb = int(cfg.get("youtube", {}).get("upload_chunk_size_mb", 8))
-    media_body = MediaFileUpload(video_path, chunksize=chunk_mb * 1024 * 1024, resumable=False)
+    media_body = MediaFileUpload(video_path, resumable=False)
     receipt = {"schema_version": RECEIPT_VERSION, "channel_id": channel_id, "artifacts": artifacts,
                "intent": intent,
                "status": "VIDEO_UPLOAD_UNKNOWN", "video_id": None,

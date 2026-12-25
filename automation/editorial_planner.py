@@ -263,6 +263,12 @@ def _proposal(raw, segments, allowed, config):
     return item
 
 
+def _entry_score(entry) -> float:
+    score = entry.get("score") if isinstance(entry, dict) else None
+    usable = isinstance(score, (int, float)) and not isinstance(score, bool) and math.isfinite(score)
+    return float(score) if usable else -1.0
+
+
 def _finalize(response, aligned, max_selected, decision):
     primary, reserves, seen, held = [], [], set(), []
     for field, output, limit in (("selected", primary, max_selected), ("reserves", reserves, 3)):
@@ -270,7 +276,7 @@ def _finalize(response, aligned, max_selected, decision):
         if not isinstance(entries, list):
             held.append({"reason": f"Invalid {field} list"})
             continue
-        for entry in entries:
+        for entry in sorted(entries, key=_entry_score, reverse=True):       # the best ones get the places
             if not isinstance(entry, dict):
                 held.append({"reason": "Non-object selection"})
                 continue
@@ -301,6 +307,10 @@ def _finalize(response, aligned, max_selected, decision):
             set_completeness(item, "PASS", method="text_only", reason=reason)
             if len(output) < limit:
                 output.append(item)
+            elif output is primary and len(reserves) < 3:
+                reserves.append(item)
+            else:
+                held.append({"candidate_id": index+1, "reason": "Good, but better picks filled every place"})
     rejected_ids = {_coerce_candidate_index(r.get("candidate_id"), len(aligned))
                     for r in response.get("rejected", []) if isinstance(r, dict)
                     and isinstance(r.get("reason"), str) and r["reason"].strip()} if isinstance(response.get("rejected", []), list) else set()
@@ -553,7 +563,7 @@ def _heuristic_fallback(candidates, video_path, config, cache_dir, context, targ
         drafts.append(resolved)
     decision["fallback"] = {"method": "heuristic_fallback", "drafts": len(drafts)}
     if drafts:
-        log.warning("Editorial curation failed; %d heuristic draft(s) need owner review and are not exported",
+        log.warning("Editorial curation failed; %d heuristic draft(s) are made, but only the owner can release them",
                     len(drafts))
     return drafts
 

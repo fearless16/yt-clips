@@ -180,7 +180,7 @@ class _ClipRender:
 
     def command(self) -> List[str]:
         export_cfg = load_config()["export"]
-        cmd = ["ffmpeg", "-y",
+        cmd = ["ffmpeg", "-y", "-nostdin",
                "-threads", "0",
                "-ss", f"{self.input_seek:.6f}",
                "-t", f"{self.trim_start + self.duration:.6f}",

@@ -47,8 +47,8 @@ description: Exact rules for getting reliable, parseable output from the local Q
    that way. Temperature 0 only for a verbatim fix with thinking off (`transcript_fix`). The card's
    non-thinking presence_penalty 1.5 is left out: it punishes every repeated JSON key. The seed keeps a
    sampled answer repeatable; if a `seed` is sent, record it in the evidence JSON.
-6. Time budgets start when the request leaves the queue, not when it is submitted. The budget is per **request**: SEO makes up to 4
-   requests a clip and each gets the full 390 s, not `seo.clip_timeout_seconds` (register B7). Without a gate scope a local call waits at
+6. Time budgets start when the request leaves the queue, not when it is submitted. SEO makes up to 4
+   requests a clip; they share one budget (`Scope(total_s=...)`: 4 x `seo.clip_timeout_seconds` + 30 s = 390 s). Without a gate scope a local call waits at
    least `ai.local_timeout_seconds` (1200 s), whatever `timeout` you pass. Never leave an
    orphaned in-flight request (a timed-out call keeps the single slot busy for up to 1200 s).
 7. Cache by digest of (model file, system, prompt, params, seed). A timeout is never cached.

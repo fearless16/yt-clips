@@ -57,7 +57,7 @@ Every job in `automation/` also needs `shorts-automation-guardrails`.
 If either fails, DO NOT commit. Fix first.
 
 Run these two **once, at the end**. While editing, run the touched test file; after a step, add `-m "not slow"` to the first
-command (skips the 43 slow tests). Measured times, and what the LLM eval and a real run cost: `tests/README.md`.
+command (skips the 44 slow tests). Measured times, and what the LLM eval and a real run cost: `tests/README.md`.
 
 ---
 

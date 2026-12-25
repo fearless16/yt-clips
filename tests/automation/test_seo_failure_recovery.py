@@ -24,6 +24,7 @@ def existing_export(tmp_path, monkeypatch):
         },
         "download": {"output_filename": "video.mp4"},
         "youtube": {"privacy_status": "private"},
+        "thumbnail": {"required": False},                   # these runs draw no covers
         "upload_schedule": {"interval_hours": 1},
     })
     monkeypatch.setattr("thumbnail.process_all_thumbnails", lambda *_: None)

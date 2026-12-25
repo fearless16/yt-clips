@@ -38,6 +38,20 @@ uses only those.
 4. A new file also needs a place in all four lists of `TEMPLATE_ORDER`; a test checks that.
 5. Run the proof commands, then look at the PNGs at 1080x1920 and 270x480.
 
+### Where the frame comes from (owner 2026-12-25: "any frame of the whole video")
+1. `frames.scan_stream` looks at 240 frames of the WHOLE stream (`stream_frames`; 0 = clip only) and keeps the good faces: head not bent down,
+   eyes open, mouth closed, no hand or popup over the face. Eyes to the lens and room for the hair go first, then the expression score.
+2. The best 24 go through the slow overlay check, and the next 24 (3 times at most) while fewer than 6 heads are free of panels.
+3. Another clip's cover moment (30 s around it) is not used again. The second clip of a stream reuses the scan.
+4. Nothing found: the same with the looser layout, then the clip itself, then the clip with the looser layout.
+   `_cover.json["frame_search"]` names the search that worked.
+
+**Do not trust the `look_down` blendshape for the eyes:** it says 0.06 while he smiles at the chat. Use `gaze_up` (iris height between the eye
+corners: chat 0.03-0.07, lens 0.08-0.11), `lid` and `pitch` from `cover_frames.analyse_face`.
+
+**Light:** `render.match_skin` brings the skin to the median of the owner's own photos (Lab L 64, b 21; the streams give L 38-54, b 9-16, which
+was the "black" face). Never past the photos, light and warmth only, never the shape of the face; hair, beard and black clothes stay black.
+
 How the cutout works: `frames.plan_layout` finds the clean window (no chat/panels), `cutout.cut_host` separates the host with
 MediaPipe `selfie_multiclass_256x256.tflite`, `complete_body` carries the jacket below the last source row,
 `render.place_host` sets size and position. A bad cutout raises `CutoutFailed` and the engine tries the next frame; the
@@ -46,7 +60,7 @@ reasons are in `_cover_rank.json["skipped"]`.
 ## Hard rules (testable)
 | Rule | Value | Source |
 |---|---|---|
-| Host size | upscale <= 1.3x of the source pixels (4K streams land at 0.6-0.7x); head <= 1000 px, else the next frame | plan B1; `settings.py` |
+| Host size | upscale <= 1.3x of the source pixels (4K streams land at 0.6-0.7x); head <= 1000 px, else the next frame. Only when no frame passes: again with 1.5x | plan B1; `settings.py` |
 | Format | 9:16 only; the unused 16:9 layouts were removed | owner 2026-12-12 |
 | Near-tie | ranker scores within 0.02 are a tie; the better host frame (eyes, smile, gaze) installs | one misread OCR letter = 0.0125 |
 | Canvas | 9:16 = 1080x1920 (delivered). YouTube recommends 2160x3840 for Shorts; we render 1080x1920 today | thumbnail-design research |
@@ -77,7 +91,7 @@ For each clip `<stem>`:
 - `<stem>_cover_rank.json`: `{"schema_version":1,"engine":"thumbs-v1","format":"9:16","variants":[{"variant_id","template","frame_t","png","sha256","metrics":{}}],"ranking":{"order":[...],"method":"ranker-v1","weights_version":"w1"},"installed":"vNN","review_status":"NOT CHECKED"}`
 - `<stem>_thumb.jpg` (<= 2 MB) and `<stem>_cover.json` — names bound by release review; do not rename.
 - Failure: a `CoverError` subclass with `type(exc).__name__: message` in `ThumbnailBatchResult.failures`;
-  the Short still uploads without a cover (register C8). Never invent a fallback image silently.
+  the Short is then **not uploaded** (`thumbnail.required`, register C8). Never invent a fallback image silently.
 - An existing `<stem>_thumb.jpg` is never redrawn. Only `retry_failed_seo` retires one, when it writes other cover words (old files go to
   `.review-archive`). `_cover.json["cover_sha256"]` marks the picture as machine-drawn: a cover you place by hand is kept, and so are its words.
   Changing `cover_text` by hand still leaves the old words on the picture: compare it with `_cover.json["text"]`.

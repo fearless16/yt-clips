@@ -8,12 +8,20 @@ import pytest
 from rich.console import Console
 
 
-def render_record(**extra):
+@pytest.fixture(autouse=True)
+def fresh_screen(monkeypatch):
+    from utils.pipeline_display import _Screen
+
+    for name, value in (("step", 0), ("progress", 0), ("warning", None)):
+        monkeypatch.setattr(_Screen, name, value)
+
+
+def render_record(*, verbose=False, **extra):
     from utils.pipeline_display import PipelineConsoleHandler
 
     output = io.StringIO()
     console = Console(file=output, width=110, force_terminal=True, color_system="truecolor")
-    handler = PipelineConsoleHandler(console=console, show_time=False, show_path=False, show_level=False)
+    handler = PipelineConsoleHandler(console=console, show_time=False, show_path=False, show_level=False, verbose=verbose)
     record = logging.LogRecord("orchestrator", logging.INFO, "", 0, "fallback message", (), None)
     for key, value in extra.items():
         setattr(record, key, value)
@@ -27,7 +35,7 @@ def test_stage_success_has_a_green_tick_and_useful_counts():
     assert "✓" in output
     assert "COMPLETE" in output
     assert "1.2s" in output
-    assert "exported=2" in output
+    assert "2 Shorts made" in output and "2 titles written" in output
     assert "\x1b[" in output
 
 
@@ -159,8 +167,9 @@ def test_job_status_cannot_claim_work_that_was_not_completed(failures, exports, 
     assert _result_status(result, upload_requested=upload_requested) == expected
 
 
-def test_log_line_names_its_module_and_drops_emoji():
-    output = render_record(msg="✨ Export complete")
+def test_log_line_drops_emoji_and_names_its_module_only_with_verbose():
+    assert "orchestrator" not in render_record(msg="✨ Export complete")
+    output = render_record(msg="✨ Export complete", verbose=True)
     assert "orchestrator" in output
     assert "Export complete" in output
     assert "✨" not in output
@@ -189,3 +198,74 @@ def test_project_logs_reach_the_run_logger_only_for_our_own_code(monkeypatch):
     logging.getLogger("automation.display_probe").info("after the run")
     assert seen == ["ours"]
     assert root.handlers == handlers and root.level == level
+
+
+NOISE = "[youtube] eYD5a9uV8jM: Downloading webpage"
+
+
+def test_inner_talk_of_the_tools_is_hidden_but_never_a_warning():
+    assert render_record(msg=NOISE) == ""
+    assert "Downloading webpage" in render_record(msg=NOISE, verbose=True)
+    assert "Downloading webpage" in render_record(msg=NOISE, levelno=logging.WARNING)
+
+
+def test_a_message_without_a_rule_is_shown_as_it_is():
+    assert "Nobody wrote a rule for 42 this" in render_record(msg="Nobody wrote a rule for 42 this")
+
+
+def test_a_rule_that_fails_does_not_swallow_the_message(monkeypatch):
+    from utils import plain_log
+
+    monkeypatch.setattr(plain_log, "plain", lambda level, text: [][1])
+    assert "still here" in render_record(msg="still here")
+
+
+def test_download_progress_is_four_lines_for_each_file():
+    line = "{}% of ~   1.83GiB at   17.00MiB/s ETA 01:20 (frag {}/1088)"
+    first = render_record(msg="100.0% of ~   1.00KiB at    2.00KiB/s ETA Unknown (frag 0/1088)")
+    shown = [percent for percent in (3, 29, 40, 51, 76, 99.9, 100, 100) if render_record(msg=line.format(percent, 9))]
+    assert first == "" and shown == [29, 51, 76, 100]
+    assert render_record(msg=line.format(1, 9)) == ""
+    assert "1:20 left" in render_record(msg=line.format(30, 9))          # the sound, after the picture
+
+
+def test_the_same_warning_twice_in_a_row_is_shown_once():
+    messages = ("Thumbnail generation failed for clip2.mp4: no face", "[stage7b] clip2.mp4: no face")
+    shown = [render_record(msg=text, levelno=logging.WARNING) for text in messages]
+    assert "no cover. no face" in shown[0] and shown[1] == ""
+
+
+@pytest.mark.parametrize("message,words", [
+    ("clip2: 01:03:09 -> 01:03:20 (score=80.0) Virat", "clip2 picked: 1:03:09 to 1:03:20 (11 s), score 80"),
+    ("YouTube delivery complete (thumbnail FAILED): https://youtu.be/x", "WITHOUT our cover"),
+    ("SEO done (template): clip1", "Please check it"),
+    ("Thumbnail generation failed for clip2.mp4: no frame has a clean host layout (16/16 frames show a face)",
+     "clip2: no cover. In no frame the host stands clear of the chat and the graphics"),
+])
+def test_messages_in_plain_words(message, words):
+    from utils.plain_log import plain
+
+    assert words in plain(logging.INFO, message)
+
+
+def test_summary_shows_every_short_and_the_one_without_a_cover():
+    clips = [{"id": "clip1", "title": "Virat ka offer", "seconds": 24.0, "cover": True, "where": "live since Thu", "url": "https://youtu.be/a"},
+             {"id": "clip2", "title": "", "seconds": None, "cover": False, "where": "only on this computer", "url": None}]
+    output = render_record(stage="pipeline", status="partial", duration_ms=10, metadata={
+        "clips": clips, "exported": 2, "failures": ["stage7b: clip2.mp4: no face", "stage7b: clip2.mp4: no face"], "stages": []})
+    assert "Virat ka offer" in output and "https://youtu.be/a" in output
+    assert "✗ no cover" in output and "(no title)" in output
+    assert output.count("no cover could be drawn") == 1
+
+
+def test_clip_rows_come_from_the_files_beside_the_clip(tmp_path):
+    from automation.stages.finish import clip_rows
+
+    for name in ("clip1", "clip2"):
+        (tmp_path / f"{name}.mp4").write_bytes(b"x")
+    (tmp_path / "clip1_thumb.jpg").write_bytes(b"x")
+    (tmp_path / "clip1_metadata.json").write_text(json.dumps({"title": "Virat ka offer", "description": "x"}), encoding="utf-8")
+    (tmp_path / "clip2_metadata.json").write_text("not json", encoding="utf-8")
+    first, second = clip_rows([tmp_path / "clip1.mp4", tmp_path / "clip2.mp4"])
+    assert (first["id"], first["title"], first["cover"]) == ("clip1", "Virat ka offer", True)
+    assert second["cover"] is False and not second["title"] and not second.get("url")

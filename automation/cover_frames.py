@@ -15,7 +15,7 @@ an editorial approval; the evidence records every candidate for review.
 Each detector is optional at runtime. When a model is missing the analysis
 degrades to the next best signal and records what it used. The exception is
 the overlay detector: without it nothing can prove the cover is chat-free, so
-the analysis raises and the upload proceeds without a custom cover (C8).
+the analysis raises and the clip gets no cover; `thumbnail.required` then holds its upload (C8).
 """
 
 from __future__ import annotations
@@ -111,6 +111,19 @@ def analyse_face(image: np.ndarray) -> tuple[list[int] | None, dict]:
     # Nose tip (1) between cheek extremes (234, 454): 0 frontal, 1 profile.
     left, right, nose = points[234].x, points[454].x, points[1].x
     yaw = min(1.0, abs((nose - left) / max(1e-6, right - left) - .5) * 2)
+    # Head tilt from forehead (10) to chin (152), z on the scale of x: larger = head down. The eye blendshapes miss it:
+    # a head bent over the keyboard still reads look_down 0.04 (2026-12-23 clip2). It includes the camera's own angle.
+    top, chin = points[10], points[152]
+    pitch = math.degrees(math.atan2((chin.z - top.z) * w, (chin.y - top.y) * h))
+    # Eyes from the landmarks: lid opening, and how high the iris sits between the eye corners (both in eye widths;
+    # higher = eyes to the lens). The blendshapes call eyes on the chat "look_down 0.06" when he smiles (2026-12-25).
+    lid = up = 0.0
+    if len(points) > 473:
+        at = lambda i: np.array((points[i].x * w, points[i].y * h))
+        for iris, outer, inner, upper, lower in ((468, 33, 133, 159, 145), (473, 362, 263, 386, 374)):
+            wide = max(1e-6, float(np.linalg.norm(at(outer) - at(inner))))
+            lid += float(np.linalg.norm(at(upper) - at(lower))) / wide / 2
+            up += float((at(outer)[1] + at(inner)[1]) / 2 - at(iris)[1]) / wide / 2
     # Landmarks may extrapolate past the frame edge; the solver needs real pixels.
     x1, y1, x2, y2 = max(0.0, x1), max(0.0, y1), min(float(w), x2), min(float(h), y2)
     expression = {
@@ -118,6 +131,7 @@ def analyse_face(image: np.ndarray) -> tuple[list[int] | None, dict]:
         "brow_up": round(max(shapes.get("browInnerUp", 0), pair("browOuterUp")), 3),
         "eye_wide": round(pair("eyeWide"), 3), "blink": round(pair("eyeBlink"), 3),
         "look_down": round(pair("eyeLookDown"), 3), "yaw": round(yaw, 3),
+        "pitch": round(pitch, 1), "lid": round(lid, 3), "gaze_up": round(up, 3),
     }
     return [int(x1), int(y1), int(x2 - x1), int(y2 - y1)], expression
 
@@ -142,8 +156,9 @@ def score_frame(frame: FrameAnalysis, image: np.ndarray) -> float:
     e = frame.expression
     energy, eyes_open, mouth_open = face_terms(e)
     size = min(1.0, w / (image.shape[1] * .22))
+    lens = min(.05, max(-.05, e.get("gaze_up", .06) - .06))         # measured: chat 0.03-0.06, lens 0.09-0.11
     score = (2 + 1.6 * energy + .7 * eyes_open - 3.0 * mouth_open - .4 * e["look_down"] - .8 * e["yaw"]
-             + .35 * sharp + .25 * size)
+             + .35 * sharp + .25 * size + 12 * lens)
     return score * (1 if exposure_ok else .3)
 
 
@@ -276,7 +291,7 @@ def analyse_candidates(frames: list[tuple[float, Path]]) -> dict:
                 return chosen(frame, window, label)
     if faces:
         # A cover that crops away the face or shows chat is worse than none:
-        # the uploader proceeds without a custom thumbnail (cancer-register C8).
+        # the clip gets no cover, and `thumbnail.required` holds its upload (cancer-register C8).
         raise ValueError("No overlay-free window keeps the speaker's face; owner cover required")
     for frame in sorted(same, key=lambda f: f.score, reverse=True):
         window = solve_window(size, mask_for(frame), None, min_width=min_width)

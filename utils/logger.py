@@ -161,7 +161,7 @@ def _console_handler(console_format: str, level: str) -> logging.Handler:
         handler = PipelineConsoleHandler(
             console=_CONSOLE, show_time=False, show_path=False,
             rich_tracebacks=False, tracebacks_show_locals=False,
-            markup=False, show_level=False,
+            markup=False, show_level=False, verbose=level.upper() == "DEBUG",
         )
     handler.setLevel(getattr(logging, level.upper(), logging.INFO))
     return handler

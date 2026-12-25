@@ -52,10 +52,17 @@ def _valid_word_timings(segment: dict) -> list[dict]:
             end = float(word["end"])
         except (KeyError, TypeError, ValueError):
             raise ValueError("Invalid source word timing") from None
-        if not (math.isfinite(start) and math.isfinite(end) and start >= 0 and end > start):
+        if not (math.isfinite(start) and math.isfinite(end) and start >= 0 and end >= start):
             raise ValueError("Invalid source word timing")
         words.append({**word, "start": start, "end": end})
     words.sort(key=lambda item: item["start"])
+    for index, word in enumerate(words):
+        if word["end"] == word["start"]:                # Whisper does this now and then: give it the room beside it
+            after = words[index + 1]["start"] if index + 1 < len(words) else float(segment["end"])
+            before = words[index - 1]["end"] if index else float(segment["start"])
+            word["end"] = max(word["start"], min(word["start"] + .05, after))
+            if word["end"] == word["start"]:
+                word["start"] = min(word["start"], max(word["start"] - .05, before))
     if words and (words[0]["start"] < float(segment["start"]) - .02
                   or words[-1]["end"] > float(segment["end"]) + .02):
         raise ValueError("Source word timing exceeds its parent cue")
@@ -421,7 +428,7 @@ def _read_audio_rms(video_path: str, pcm_path: str, chunk_seconds: float) -> lis
     import subprocess
     import wave
     cmd = [
-        "ffmpeg", "-y", "-i", video_path,
+        "ffmpeg", "-y", "-nostdin", "-i", video_path,
         "-vn", "-acodec", "pcm_s16le", "-ar", "16000", "-ac", "1", pcm_path,
     ]
     log.info("Extracting audio for RMS analysis ...")

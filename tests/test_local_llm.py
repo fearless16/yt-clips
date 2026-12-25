@@ -5,7 +5,7 @@ import pytest
 from utils import local_llm
 
 CFG = {"ai": {"provider": "local", "local_base_url": "http://127.0.0.1:9/v1",
-              "local_model": "qwen4-35b-a3b", "local_autostart_wait_seconds": 0}}
+              "model": "qwen4-35b-a3b", "local_autostart_wait_seconds": 0}}
 
 
 @pytest.fixture(autouse=True)
@@ -206,3 +206,10 @@ def test_only_a_run_on_the_local_model_enables_it(monkeypatch):
     assert local_llm.ensure_ready(CFG) == local_llm._base
     local_llm.release({"ai": {**CFG["ai"], "local_autostop": "never"}})
     assert local_llm._base is None
+
+
+def test_the_start_check_and_the_calls_read_the_same_model_key(monkeypatch):
+    """docs/REVIEW-2026-12-23.md B12: a typo in ai.model passed the check and broke every call."""
+    monkeypatch.setattr(local_llm, "served_models", lambda *a, **k: {"qwen4-35b-a3b"})
+    with pytest.raises(RuntimeError, match="typo-model.*ai.model"):
+        local_llm.ensure_ready({"ai": {**CFG["ai"], "model": "typo-model", "local_model": "qwen4-35b-a3b"}})

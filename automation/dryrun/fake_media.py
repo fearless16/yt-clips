@@ -234,7 +234,7 @@ def build_covers(clip, *, variants=3, fmt="9:16", output_jpg=None, evidence_path
     ranking = {"order": [r["variant_id"] for r in rows], "method": "dry-run", "weights_version": None,
                "scores": {}}
     thumb.parent.mkdir(parents=True, exist_ok=True)
-    thumb.write_bytes(PNG_1X1)
+    thumb.write_bytes(jpeg((1080, 1920), (25, 35, 55)))       # a real cover: without one the uploader holds the clip
     rank_json.write_text(json.dumps({
         "schema_version": 1, "engine": "thumbs-v1", "format": fmt, "variants": rows, "ranking": ranking,
         "installed": "v01", "review_status": "NOT CHECKED"}), encoding="utf-8")

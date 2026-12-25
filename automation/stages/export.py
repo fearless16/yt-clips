@@ -43,7 +43,7 @@ def export_clips(run: RunState) -> None:
 
 
 def _record_exports(run: RunState) -> None:
-    """Tell the outcome store and the dedupe history what shipped. Neither may fail the export."""
+    """Tell the outcome store what was rendered. It may not fail the export."""
     drafts = run.highlights + run.reserve_highlights
     try:
         from shorts_intelligence.bridge import record_exported
@@ -54,9 +54,12 @@ def _record_exports(run: RunState) -> None:
     except Exception as exc:
         log.warning("[shorts_intelligence] export record failed: %s", exc)
 
-    # Remember exported moments so the next run of this match picks new ones.
-    if run.options.skip_highlight:
+
+def remember_moments(run: RunState) -> None:
+    """The next run of this match picks new moments. Runs after delivery QC, so a clip that failed there may come again."""
+    if run.options.skip_highlight or run.options.skip_export or not run.result.exported:
         return
+    drafts = run.highlights + run.reserve_highlights
     try:
         if run.dedupe_history is None:
             raise KeyError("dedupe_history")

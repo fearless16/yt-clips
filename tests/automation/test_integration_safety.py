@@ -3,6 +3,7 @@ import json
 from unittest.mock import Mock
 
 import pytest
+from PIL import Image
 from utils.config import load_config
 
 
@@ -348,3 +349,35 @@ def test_legacy_cover_extraction_owns_its_scratch(tmp_path, monkeypatch, failure
     assert original.read_bytes() == b"existing source-side photo"
     assert seen and all(path.is_relative_to(scratch) for path in seen)
     assert list(scratch.iterdir()) == []
+
+
+def test_a_clip_without_a_cover_is_held_before_it_takes_a_publish_slot(tmp_path):
+    from types import SimpleNamespace
+    from automation.stages.publish import _eligible_clips
+
+    clips = [tmp_path / "good.mp4", tmp_path / "bare.mp4", tmp_path / "sent.mp4"]
+    for clip in clips:
+        clip.write_bytes(b"video")
+        clip.with_name(f"{clip.stem}_metadata.json").write_text(json.dumps(
+            {"title": "Match quote", "description": "Grounded", "tags": ["cricket"], "seo_method": "llm"}))
+    Image.new("RGB", (360, 640), "navy").save(tmp_path / "good_thumb.jpg", format="JPEG")
+    (tmp_path / "sent_delivery.json").write_text("{}")             # already sent: the uploader judges its receipt
+    result = SimpleNamespace(exported=clips, failures=[], release_held=0, release_ready=0)
+    run = SimpleNamespace(result=result, cfg={"thumbnail": {"enabled": True}})
+    assert [clip.name for clip in _eligible_clips(run)] == ["good.mp4", "sent.mp4"]
+    assert result.release_held == 1 and "bare.mp4: no usable cover" in result.failures[0]
+
+
+def test_no_new_cover_is_drawn_for_a_clip_that_is_already_on_youtube(tmp_path, monkeypatch):
+    import thumbnail
+
+    monkeypatch.setitem(load_config(), "thumbnail", {"enabled": True})
+    draw = Mock()
+    monkeypatch.setattr(thumbnail.ThumbnailGenerator, "generate_for_clip", draw)
+    clip = tmp_path / "sent.mp4"
+    clip.write_bytes(b"video")
+    clip.with_name("sent_metadata.json").write_text(json.dumps(
+        {"title": "Match quote", "description": "Grounded", "tags": ["cricket"], "seo_method": "llm"}))
+    (tmp_path / "sent_delivery.json").write_text("{}")
+    assert thumbnail.process_all_thumbnails(str(tmp_path)).skipped == [clip]
+    draw.assert_not_called()

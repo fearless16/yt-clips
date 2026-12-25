@@ -163,7 +163,6 @@ youtube:
   region_code: "IN"                     # Region for categoryId validation
   contains_synthetic_media: false       # Default; per-clip metadata may override
   notify_subscribers: false              # Notify subs on publish
-  upload_chunk_size_mb: 8               # Resumable chunk size (finite => real progress + resume)
   thumbnail_processing_timeout_seconds: 180  # wait for succeeded before thumbnails.set
   thumbnail_verify_timeout_seconds: 90       # API + served 9:16 image propagation
   thumbnail_poll_interval_seconds: 3
@@ -204,7 +203,7 @@ seo:
   # One grounded LLM call per clip + one clarity check (+1 corrective retry of both), each with its own timeout.
   # Style is repaired, never blocking; ungrounded names or a provider outage fall
   # back to template packaging that needs owner review (release_review).
-  clip_timeout_seconds: 90              # per provider call; per-clip budget = 4x + 30s
+  clip_timeout_seconds: 90              # one clip gets 4x this + 30 s for all its LLM calls together
   title_max_chars: 80                   # cut here; the prompt asks for 60, and a longer title ranks last
   description_target_chars: 350         # editorial guideline, not a ranking claim
   max_tags: 12
@@ -217,7 +216,6 @@ ai:
   provider: "local"             # local | deepseek | opencode (Go) | nvidia
   model: "qwen4-35b-a3b"        # llama-swap model name (see ~/llama.cpp/llama-swap.yaml)
   local_base_url: "http://127.0.0.1:8081/v1"
-  local_model: "qwen4-35b-a3b"
   local_thinking: true          # reasoning_content kept out of the answer; costs tokens/time
   local_timeout_seconds: 1200   # cold load + ~60k-token Hindi transcript prefill + thinking (unmeasured at full size)
   # Single-slot gate for the SEO, edit-plan and caption calls (utils/llm_gate.py): served by priority and clip
@@ -258,6 +256,7 @@ ai:
 
 # ── Thumbnail Automation ──────────────────────────────────────────────────────
 thumbnail:
+  required: true                       # no cover = no upload; a cover YouTube does not show yet = the video stays private
   require_source_frame: true           # never use an already-captioned export frame
   add_logo: false                      # source branding may already be present
   enabled: true
@@ -267,9 +266,9 @@ thumbnail:
   text_color: "#FFFFFF"
   stroke_color: "#000000"
   stroke_width: 8
-  # Source cover (automation/cover_frames.py + cover_design.py "spotlight-v2"):
-  # frames sampled across the clip; each is scored on face expression and
-  # masked for burned-in stream text (chat, scorecard, callouts).
+  # Only for the legacy engine (cover_design.py "spotlight-v2"): frames sampled across the clip.
+  # thumbs-v1 searches the WHOLE stream for the best host frame, and the clip only when the stream
+  # gives nothing (owner 2026-12-25; stream_* and skin_* in automation/thumbs/settings.py).
   candidate_frames: 16
   # Cover engine: thumbs-v1 = the host cut out of a stream frame (hair to jacket) inside one of 5 templates
   # (glow, burst, neon, newspaper, poster; owner decision 2026-12-12), 3 ranked variants (automation/thumbs);

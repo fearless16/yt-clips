@@ -14,9 +14,9 @@ Fake failures go to `logs/tests.log`, never to `logs/pipeline.log`.
 | What | Command | Time | Run it |
 |---|---|---|---|
 | One test file | `pytest tests/<file>.py -q` | 1-50 s | while editing |
-| Fast tests, 1486 | `pytest tests/ -q --ignore=tests/test_face_detect.py -m "not slow"` | 29 s | after a step |
-| Slow tests, 43 | the same with `-m slow` | about 93 s | with the full suite |
-| Full suite, 1529 | the same without `-m` | 125-140 s | once, before a commit |
+| Fast tests, 1519 | `pytest tests/ -q --ignore=tests/test_face_detect.py -m "not slow"` | 29 s | after a step |
+| Slow tests, 44 | the same with `-m slow` | about 93 s | with the full suite |
+| Full suite, 1563 | the same without `-m` | 125-140 s; about 90 s in 4 parallel parts (2026-12-25) | once, before a commit |
 | Dry run | `dry_run.py https://youtu.be/test --skip-download --skip-transcribe` | 2 s | once, before a commit |
 | LLM eval (Qwen4) | `tools/eval_edit_plan.py --planner llm` | 16 min (42 calls) | only after a change to the edit-plan prompt, rules or model |
 | Real run, no upload | `-m automation.cli "<url>" --skip-download --source-scoped --skip-instagram` | 15 min 38 s with the long-form edit already made (long-form is deleted since 2026-12-17; not timed again) | only when the owner says yes |

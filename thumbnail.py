@@ -230,7 +230,7 @@ class ThumbnailBatchResult:
 
 def process_all_thumbnails(shorts_dir: str) -> ThumbnailBatchResult:
     from automation.artifacts import read_metadata
-    from automation.youtube_delivery import delivery_lock
+    from automation.youtube_delivery import delivery_lock, receipt_path
 
     result = ThumbnailBatchResult()
     if not load_config().get("thumbnail", {}).get("enabled", True):
@@ -251,6 +251,11 @@ def process_all_thumbnails(shorts_dir: str) -> ThumbnailBatchResult:
                     raise ValueError("Existing cover is empty or not a file; explicit rebuild required")
                 log.info("Preserving existing cover for %s; explicit rebuild required", video.name)
                 result.preserved.append(thumb_path)
+                continue
+            if receipt_path(video).exists():
+                # Its receipt binds the files as they were sent; a new cover here would only break that.
+                log.info("No new cover for %s: it is already on YouTube", video.name)
+                result.skipped.append(video)
                 continue
             # Failed/partial outputs must not become a preserved cover on retry.
             with tempfile.TemporaryDirectory(prefix=f".{video.stem}-thumbnail-", dir=shorts_path) as directory:

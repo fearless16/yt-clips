@@ -242,4 +242,3 @@ def test_upload_body_synthetic_media_from_metadata(tmp_path):
     assert kwargs["body"]["status"]["containsSyntheticMedia"] is True
     _, mk = mock_media.call_args_list[0]
     assert mk.get("resumable") is False
-    assert mk.get("chunksize", -1) > 0

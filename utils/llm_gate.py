@@ -137,13 +137,15 @@ class Scope:
 
     def __init__(self, *, priority: int, order: Any = (), seed: Optional[int] = None,
                  temperature: Optional[float] = None, budget_s: Optional[float] = None,
-                 cache_dir: Optional[Path | str] = None, gate: Optional[LLMGate] = None,
+                 total_s: Optional[float] = None, cache_dir: Optional[Path | str] = None, gate: Optional[LLMGate] = None,
                  label: str = ""):
         self.priority = priority
         self.order = order
         self.seed = seed
         self.temperature = temperature
-        self.budget_s = budget_s
+        self.budget_s = budget_s          # one request
+        self.total_s = total_s            # all requests of this scope together; waiting in the queue does not count
+        self.used_s = 0.0
         self.cache_dir = Path(cache_dir) if cache_dir else None
         self.gate = gate
         self.label = label
@@ -196,9 +198,16 @@ class Scope:
         budget = float(self.budget_s if self.budget_s else default_budget_s)
         with gate.slot(self.priority, self.order, self.label) as waited:
             # The budget starts here, when the request leaves the queue.
+            if self.total_s:
+                budget = min(budget, float(self.total_s) - self.used_s)
+                if budget <= 0:
+                    raise TimeoutError(f"the {self.total_s:.0f} s for all requests of {self.label or 'this scope'} are used up")
             started = time.monotonic()
             gate.served.append((self.label, self.priority, self.order, budget, waited))
-            content = send(budget)
+            try:
+                content = send(budget)
+            finally:
+                self.used_s += time.monotonic() - started
         self.requests.append({"digest": digest, "seed": self.seed, "cache": "miss",
                               "waited_s": round(waited, 3),
                               "service_s": round(time.monotonic() - started, 3)})

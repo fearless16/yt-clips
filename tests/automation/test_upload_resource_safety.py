@@ -49,8 +49,11 @@ def test_upload_closes_video_and_thumbnail_handles(tmp_path, monkeypatch, outcom
         if outcome in {"insert-error", "execute-error"}:
             with pytest.raises(upload.UploadRejected, match="fixture"):
                 upload.upload_video(str(video), str(metadata), privacy="private")
-        else:  # a failed cover is recorded; the video still completes (C8)
+        elif outcome != "thumbnail-error":
             assert upload.upload_video(str(video), str(metadata), privacy="private") == "fixture-id"
+        else:  # a failed cover is recorded; the video waits as private (C8)
+            with pytest.raises(upload.DeliveryIncompleteError, match="stays private.*fixture thumbnail"):
+                upload.upload_video(str(video), str(metadata), privacy="private")
         assert bodies and all(body.stream().closed for body in bodies)
         video.unlink()  # Windows must not retain an SDK-owned lock.
         cover.unlink()

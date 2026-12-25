@@ -57,6 +57,7 @@ def seo_worker(clip_id: str, info: dict, ctx: dict, gate: Optional[dict] = None)
         gate.get("fingerprint"), clip_id, "seo")
     with llm_gate.scope(priority=llm_gate.PRIORITY_SEO, order=(selection_rank(clip_id, info), "seo"),
                         seed=seed, temperature=gate.get("temperature"), budget_s=gate.get("budget_s"),
+                        total_s=gate.get("budget_s"),
                         cache_dir=gate.get("cache_dir") if gate.get("cache") else None,
                         label=f"seo:{clip_id}") as sc:
         meta = build_metadata(*args, **extra)
@@ -190,7 +191,8 @@ def collect_seo(tasks: list, context: dict, gate: Optional[dict], out_dir: Path)
     if gate:
         # Gated requests are bounded by their own HTTP timeout once they leave
         # the queue, so no per-clip deadline from submit exists. This cap only
-        # stops a hang outside the HTTP call: every request served alone, to its full budget.
+        # stops a hang outside the HTTP call: every clip to its full budget, and as much again for the edit
+        # plan and caption calls that take the same slot in between.
         gate_cap = len(tasks) * 2 * budget + 30.0
         wait([task[0] for task in tasks], timeout=gate_cap)
         tasks = sorted(tasks, key=lambda task: selection_rank(task[1], task[2]))
